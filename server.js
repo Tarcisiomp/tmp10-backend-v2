@@ -3,6 +3,13 @@ const express = require('express')
 const cors = require('cors')
 const axios = require('axios')
 const cron = require('node-cron')
+// ETAPA 2 (02/12/2026): travas contra sobreposição — uma rotina nunca roda 2× ao mesmo tempo (ver src/rotinas.js)
+const { criarRotinas, pararSeCancelado } = require('./src/rotinas')
+const rotinas = criarRotinas()
+const MIN = 60 * 1000
+// limite de segurança de cada rotina: passou disso, a trava é liberada (com aviso) para nunca ficar bloqueada
+const LIMITE_ROTINA = { pedidos: 15 * MIN, conferenciaML: 60 * MIN, conferenciaShopee: 90 * MIN, fila: 10 * MIN, entregas: 30 * MIN, rastreio: 20 * MIN,
+  perguntas: 20 * MIN, custos: 30 * MIN, tokenShopee: 20 * MIN, reclassificar: 30 * MIN, financeiro: 180 * MIN, diaria: 360 * MIN, inteligencia: 120 * MIN }
 const { createClient } = require('@supabase/supabase-js')
 const webpush = require('web-push')
 const ws = require('ws')
@@ -244,7 +251,7 @@ console.log(`📦 [ESTOQUE] envio aos marketplaces: ${process.env.ESTOQUE_ENVIO_
 // Rotina automática (desligada por padrão): INTELIGENCIA_AGENDADA=1 no Railway roda os agentes de hora em hora
 // para as empresas com acesso. Sem ela, os agentes rodam quando o admin abre a Central (relatório com mais de 60 min).
 if (process.env.INTELIGENCIA_AGENDADA === '1') {
-  cron.schedule('7 * * * *', async () => {
+  cron.schedule('7 * * * *', rotinas.agendada('inteligencia-agendada', async () => {
     try {
       const { data: emps, error } = await sb.from('empresas').select('id, status')
       if (error) throw new Error(error.message)
@@ -252,7 +259,7 @@ if (process.env.INTELIGENCIA_AGENDADA === '1') {
         try { await inteligencia.servico.rodarAgentes(e.id) } catch (err) { console.log(`[INTELIGENCIA] rotina: empresa ${e.id}: ${err.message}`) }
       }
     } catch (err) { console.log(`[INTELIGENCIA] rotina automática falhou: ${err.message}`) }
-  })
+  }, { limiteMs: LIMITE_ROTINA.inteligencia }))
 }
 
 // ── Fase 2: proteção das rotas antigas do Mercado Livre / Shopee (achados A1–A4) ──
@@ -449,19 +456,19 @@ async function getShopeeToken(account) {
 }
 
 // Renova os tokens da Shopee automaticamente antes de vencerem (o access_token dura só algumas horas)
-cron.schedule('*/10 * * * *', async () => {
+cron.schedule('*/10 * * * *', rotinas.agendada('token-shopee', async () => {
   const { data: contas } = await sb.from('ml_accounts').select('*').eq('platform', 'shopee').eq('active', true)
   for (const acc of (contas || [])) {
     if (acc.access_token && acc.refresh_token) await getShopeeToken(acc)
   }
-})
+}, { limiteMs: LIMITE_ROTINA.tokenShopee }))
 
 // ── Sincronização de pedidos da Shopee ──────────────────────────────
 // Busca pedidos dos últimos 15 dias por vez (limite da API da Shopee), pega os detalhes em lote
 // e classifica o tipo de envio: FBS (Fulfillment by Shopee) = equivalente ao FULL do ML, senão NORMAL.
 // Busca os valores financeiros REAIS do pedido (comissão, taxa de serviço, frete suportado pelo vendedor, valor líquido recebido)
 // Nunca inventa porcentagem fixa — usa exatamente o que a Shopee devolve pra esse pedido específico.
-async function getShopeeEscrowDetail(account, orderSn, token) {
+async function getShopeeEscrowDetail(account, orderSn, token, signal) {
   try {
     const shopId = Number(account.ml_user_id)
     const path = '/api/v2/payment/get_escrow_detail'
@@ -475,7 +482,8 @@ async function getShopeeEscrowDetail(account, orderSn, token) {
         shop_id: shopId,
         access_token: token,
         order_sn: orderSn
-      }
+      },
+      signal // revisão 03/12: cancelável quando a rotina de pedidos passa do limite
     })
     if (data.error) {
       console.error(`[Shopee] get_escrow_detail erro (${orderSn}):`, data.error, data.message)
@@ -500,7 +508,7 @@ async function getShopeeEscrowDetail(account, orderSn, token) {
 
 // Busca o código de rastreamento do pedido — só fica disponível depois que a Shopee (ou o vendedor)
 // processa o envio, então pode não vir nada ainda na primeira tentativa (normal, tentamos de novo depois)
-async function getShopeeTrackingNumber(account, orderSn, token) {
+async function getShopeeTrackingNumber(account, orderSn, token, signal) {
   try {
     const shopId = Number(account.ml_user_id)
     const path = '/api/v2/logistics/get_tracking_number'
@@ -514,7 +522,8 @@ async function getShopeeTrackingNumber(account, orderSn, token) {
         shop_id: shopId,
         access_token: token,
         order_sn: orderSn
-      }
+      },
+      signal // revisão 03/12: cancelável quando a rotina de pedidos passa do limite
     })
     // 🔎 DEBUG TEMPORÁRIO — mostra a resposta crua da Shopee, pra ver o formato real que ela usa
     console.log(`🔎 [Shopee Rastreio DEBUG] ${orderSn} — resposta completa:`, JSON.stringify(data))
@@ -533,7 +542,26 @@ async function getShopeeTrackingNumber(account, orderSn, token) {
   }
 }
 
-async function syncShopeeOrders(account) {
+// ── ETAPA 3 (02/12/2026): "estes pedidos já existem no TMP10?" em LOTE ─────────────────────────────────────────────
+// Antes: 1 consulta ao banco POR PEDIDO varrido (até ~1.000 por conta ML e 1 por pedido Shopee a cada 2 min).
+// Agora: 1 consulta por PÁGINA (até 50 pedidos, o tamanho da página do ML e da Shopee). Mesmo filtro, mesmas colunas.
+// Mesmo resultado da consulta antiga (.maybeSingle()): 1 linha → existe; 0 linhas → não existe; 2+ linhas → tratado
+// como "não encontrado" (era o que acontecia antes, porque maybeSingle dá erro com 2 linhas).
+// Se a consulta em lote falhar, devolve null e o chamador volta para a consulta individual antiga (nada se perde).
+async function pedidosExistentesEmLote(ids, campos, empresaId) {
+  const lista = [...new Set((ids || []).map((x) => String(x)))]
+  if (!lista.length) return new Map()
+  let q = sb.from('ml_orders').select(campos).in('ml_order_id', lista)
+  if (empresaId !== undefined) q = q.eq('empresa_id', empresaId)
+  const { data, error } = await q
+  if (error) { console.error(`[PEDIDOS] consulta em lote falhou (${error.message}) — usando a consulta individual nesta página`); return null }
+  const porId = new Map()
+  for (const r of (data || [])) { const k = String(r.ml_order_id); porId.set(k, porId.has(k) ? 'ambiguo' : r) }
+  return porId
+}
+const doLote = (mapa, id) => { const r = mapa.get(String(id)); return r && r !== 'ambiguo' ? r : null }
+
+async function syncShopeeOrders(account, { signal } = {}) {
   try {
     if (!account.access_token || !account.refresh_token) return 0
     const token = await getShopeeToken(account)
@@ -548,10 +576,12 @@ async function syncShopeeOrders(account) {
     ]
 
     for (const janela of janelas) {
+      if (signal && signal.aborted) break // cancelamento pedido: ponto seguro (nada pela metade)
       let cursor = ''
       let hasMore = true
 
       while (hasMore) {
+        if (signal && signal.aborted) break
         const path = '/api/v2/order/get_order_list'
         const timestamp = Math.floor(Date.now() / 1000)
         const sign = shopeeSign(path, timestamp, token, shopId)
@@ -569,7 +599,9 @@ async function syncShopeeOrders(account) {
               time_to: janela.to,
               page_size: 50,
               cursor
-            }
+            },
+            timeout: 20000,
+            signal
           })
           data = resp.data
         } catch (e) {
@@ -600,7 +632,9 @@ async function syncShopeeOrders(account) {
               access_token: token,
               order_sn_list: orderSns.join(','),
               response_optional_fields: 'buyer_username,item_list,total_amount,fulfillment_flag,shipping_carrier,order_status,create_time'
-            }
+            },
+            timeout: 20000,
+            signal
           })
           detailData = respDetail.data
         } catch (e) {
@@ -608,13 +642,21 @@ async function syncShopeeOrders(account) {
           detailData = null
         }
 
-        for (const order of (detailData?.response?.order_list || [])) {
+        // ETAPA 3: 1 consulta para a página inteira (antes: 1 por pedido)
+        const pedidosDaPagina = detailData?.response?.order_list || []
+        const existentesShopee = pedidosDaPagina.length
+          ? await pedidosExistentesEmLote(pedidosDaPagina.map((o) => o.order_sn), 'id, ml_order_id, tracking_number, platform, empresa_id, status', account.empresa_id)
+          : new Map()
+        for (const order of pedidosDaPagina) {
+          if (signal && signal.aborted) break // ponto seguro: entre um pedido e outro
           try {
-            const { data: existing } = await sb.from('ml_orders')
+            let existing
+            if (existentesShopee && existentesShopee.get(String(order.order_sn)) !== 'consultar') existing = doLote(existentesShopee, order.order_sn)
+            else ({ data: existing } = await sb.from('ml_orders')
               .select('id, tracking_number, platform, empresa_id, status')
               .eq('ml_order_id', String(order.order_sn))
               .eq('empresa_id', account.empresa_id)
-              .maybeSingle()
+              .maybeSingle())
 
             // IMPORTANTE: um pedido Shopee pode ser criado antes do rastreio existir.
             // Não podemos simplesmente ignorar pedidos já existentes, porque isso deixaria
@@ -635,7 +677,7 @@ async function syncShopeeOrders(account) {
                 }
               }
               if (existing.platform === 'shopee' && !existing.tracking_number) {
-                const trackingNumberAtualizado = await getShopeeTrackingNumber(account, order.order_sn, token)
+                const trackingNumberAtualizado = await getShopeeTrackingNumber(account, order.order_sn, token, signal)
                 if (trackingNumberAtualizado) {
                   const { error: trackingUpdateError } = await sb.from('ml_orders')
                     .update({
@@ -675,9 +717,11 @@ async function syncShopeeOrders(account) {
             const totalAmount = order.total_amount || 0
 
             // Busca os valores financeiros reais desse pedido específico (comissão, taxa, frete do vendedor, valor líquido)
-            const escrow = await getShopeeEscrowDetail(account, order.order_sn, token)
+            const escrow = await getShopeeEscrowDetail(account, order.order_sn, token, signal)
             // Busca o rastreamento — só vem se o pedido já foi processado pra envio, senão fica null (tentamos de novo depois)
-            const trackingNumber = await getShopeeTrackingNumber(account, order.order_sn, token)
+            const trackingNumber = await getShopeeTrackingNumber(account, order.order_sn, token, signal)
+            // cancelado durante as consultas acima: NÃO grava este pedido com dados incompletos — o próximo ciclo importa
+            if (signal && signal.aborted) break
 
             const { error: insertErr } = await sb.from('ml_orders').insert({
               ml_order_id: String(order.order_sn),
@@ -705,6 +749,8 @@ async function syncShopeeOrders(account) {
             // desconta o estoque central na hora — não espera o próximo ciclo.
             // Pedidos FULL (fulfillment da própria Shopee) não descontam daqui, porque esse estoque já
             // fica fisicamente no centro de distribuição da Shopee, fora do controle do TMP10.
+            // o mesmo pedido repetido nesta página volta a ser conferido no banco (como antes), já com a linha recém-gravada
+            if (existentesShopee) existentesShopee.set(String(order.order_sn), 'consultar')
             if (!insertErr && !isFBS) {
               await processarBaixaEstoque(items, account.empresa_id, account, 'shopee', order.order_sn)
             }
@@ -905,7 +951,7 @@ async function processarBaixaEstoque(items, empresaId, contaOrigem, plataformaOr
 }
 
 // ── Sync ──────────────────────────────────────────────────────────
-async function syncMLOrders(account) {
+async function syncMLOrders(account, { signal } = {}) {
   try {
     const token = await getToken(account)
     let totalNew = 0
@@ -915,17 +961,19 @@ async function syncMLOrders(account) {
     const dateFromStr = dateFrom.toISOString().slice(0, 19) + '.000-00:00'
 
     for (const mlStatus of ['paid', 'payment_in_process']) {
+      if (signal && signal.aborted) break // cancelamento pedido: ponto seguro (nada pela metade)
       let offset = 0
       let hasMore = true
 
       while (hasMore) {
+        if (signal && signal.aborted) break
         try {
           if (offset > 0) await new Promise(r => setTimeout(r, 400)); // evita bater no limite de requisições do ML
           let data;
           try {
             ({ data } = await axios.get(
               `https://api.mercadolibre.com/orders/search?seller=${account.ml_user_id}&order.status=${mlStatus}&order.date_created.from=${encodeURIComponent(dateFromStr)}&sort=date_desc&limit=50&offset=${offset}`,
-              { headers: { Authorization: `Bearer ${token}` } }
+              { headers: { Authorization: `Bearer ${token}` }, timeout: 20000, signal }
             ))
           } catch (e429) {
             if (e429.response?.status === 429) {
@@ -933,7 +981,7 @@ async function syncMLOrders(account) {
               await new Promise(r => setTimeout(r, 2000));
               ({ data } = await axios.get(
                 `https://api.mercadolibre.com/orders/search?seller=${account.ml_user_id}&order.status=${mlStatus}&order.date_created.from=${encodeURIComponent(dateFromStr)}&sort=date_desc&limit=50&offset=${offset}`,
-                { headers: { Authorization: `Bearer ${token}` } }
+                { headers: { Authorization: `Bearer ${token}` }, timeout: 20000, signal }
               ))
             } else {
               throw e429;
@@ -943,10 +991,15 @@ async function syncMLOrders(account) {
           const results = data.results || []
           const total = data.paging?.total || 0
 
+          // ETAPA 3: 1 consulta para a página inteira de até 50 pedidos (antes: 1 por pedido)
+          const existentesML = results.length ? await pedidosExistentesEmLote(results.map((o) => o.id), 'id, ml_order_id') : new Map()
           for (const order of results) {
+            if (signal && signal.aborted) break // ponto seguro: entre um pedido e outro
             try {
-              const { data: existing } = await sb.from('ml_orders')
-                .select('id').eq('ml_order_id', String(order.id)).maybeSingle()
+              let existing
+              if (existentesML && existentesML.get(String(order.id)) !== 'consultar') existing = doLote(existentesML, order.id)
+              else ({ data: existing } = await sb.from('ml_orders')
+                .select('id').eq('ml_order_id', String(order.id)).maybeSingle())
               if (existing) continue
 
               const orderType = await detectOrderType(order, token)
@@ -1015,6 +1068,7 @@ async function syncMLOrders(account) {
               // Se realmente inseriu agora (não era duplicado), desconta o estoque central na hora.
               // Pedidos FULL (fulfillment do próprio ML) não descontam daqui — o estoque físico já está
               // no centro de distribuição do ML, fora do controle direto do TMP10.
+              if (existentesML) existentesML.set(String(order.id), 'consultar') // repetido nesta página → confere no banco, como antes
               if (!insertErrML && !isFull) {
                 await processarBaixaEstoque(items, account.empresa_id, account, 'mercadolivre', String(order.id))
               }
@@ -1063,16 +1117,20 @@ async function syncMLOrders(account) {
   }
 }
 
-async function syncAll() {
+// revisão 03/12: recebe o AbortSignal da trava (src/rotinas.js). Se o cancelamento for pedido, para entre uma conta e
+// outra (e dentro de cada conta, entre um pedido e outro) — nunca entre gravar um pedido e baixar o estoque dele.
+async function syncAll({ signal } = {}) {
   const { data: accounts } = await sb.from('ml_accounts').select('*').eq('active', true)
   if (!accounts?.length) return
   for (const acc of accounts) {
+    pararSeCancelado(signal)
     if (acc.platform === 'shopee') {
-      await syncShopeeOrders(acc)
+      await syncShopeeOrders(acc, { signal })
     } else {
-      await syncMLOrders(acc)
+      await syncMLOrders(acc, { signal })
     }
   }
+  pararSeCancelado(signal)
 }
 
 // ── Reclassificar pedidos ─────────────────────────────────────────
@@ -1677,24 +1735,25 @@ async function gerarContasRecorrentes() {
   }
 }
 
-cron.schedule('*/2 * * * *', syncAll)
-cron.schedule('*/30 * * * *', syncEstoqueML)
-cron.schedule('20 */2 * * *', conferirEstoqueShopee)
+// ETAPA 2 (02/12/2026): mesmas rotinas, mesmos horários — cada uma agora com trava (não se sobrepõe a si mesma)
+cron.schedule('*/2 * * * *', rotinas.agendada('pedidos', syncAll, { limiteMs: LIMITE_ROTINA.pedidos }))
+cron.schedule('*/30 * * * *', rotinas.agendada('conferencia-estoque-ml', syncEstoqueML, { limiteMs: LIMITE_ROTINA.conferenciaML }))
+cron.schedule('20 */2 * * *', rotinas.agendada('conferencia-estoque-shopee', conferirEstoqueShopee, { limiteMs: LIMITE_ROTINA.conferenciaShopee }))
 // fila de sincronização de estoque: a cada minuto (além do disparo imediato depois de cada movimento)
-cron.schedule('* * * * *', async () => {
+cron.schedule('* * * * *', rotinas.agendada('fila-estoque', async () => {
   try { await estoque.processarMovimentosPendentes(); await estoque.processarFila({ limite: 30 }) } catch (e) { console.log('[ESTOQUE] fila:', e.message) }
-})
-cron.schedule('*/15 * * * *', checkDeliveries)
-cron.schedule('*/5 * * * *', retentarRastreioShopee)
-cron.schedule('*/5 * * * *', syncPerguntas)
-cron.schedule('*/10 * * * *', recalcularPedidosRecentesAutomatico)
-cron.schedule('0 */6 * * *', gerarContasRecorrentes)
-cron.schedule('0 */6 * * *', gerarFaturasCartao)
-cron.schedule('0 8 * * *', alertarContasVencendoHoje)
-cron.schedule('0 3 * * *', medirArmazenamentoTodasEmpresas)
-cron.schedule('0 4 * * *', processarFechamentosDoDia)
+}, { limiteMs: LIMITE_ROTINA.fila }))
+cron.schedule('*/15 * * * *', rotinas.agendada('entregas', checkDeliveries, { limiteMs: LIMITE_ROTINA.entregas }))
+cron.schedule('*/5 * * * *', rotinas.agendada('rastreio-shopee', retentarRastreioShopee, { limiteMs: LIMITE_ROTINA.rastreio }))
+cron.schedule('*/5 * * * *', rotinas.agendada('perguntas', syncPerguntas, { limiteMs: LIMITE_ROTINA.perguntas }))
+cron.schedule('*/10 * * * *', rotinas.agendada('custos-recentes', recalcularPedidosRecentesAutomatico, { limiteMs: LIMITE_ROTINA.custos }))
+cron.schedule('0 */6 * * *', rotinas.agendada('contas-recorrentes', gerarContasRecorrentes, { limiteMs: LIMITE_ROTINA.financeiro }))
+cron.schedule('0 */6 * * *', rotinas.agendada('faturas-cartao', gerarFaturasCartao, { limiteMs: LIMITE_ROTINA.financeiro }))
+cron.schedule('0 8 * * *', rotinas.agendada('alerta-vencimento', alertarContasVencendoHoje, { limiteMs: LIMITE_ROTINA.diaria }))
+cron.schedule('0 3 * * *', rotinas.agendada('medir-armazenamento', medirArmazenamentoTodasEmpresas, { limiteMs: LIMITE_ROTINA.diaria }))
+cron.schedule('0 4 * * *', rotinas.agendada('fechamentos', processarFechamentosDoDia, { limiteMs: LIMITE_ROTINA.diaria }))
 // Bloqueio/desbloqueio automático por pagamento (06:30 de Brasília, depois dos fechamentos do dia)
-cron.schedule('30 6 * * *', () => assinatura.verificarAgendado(), { timezone: 'America/Sao_Paulo' })
+cron.schedule('30 6 * * *', rotinas.agendada('assinatura', () => assinatura.verificarAgendado(), { limiteMs: LIMITE_ROTINA.diaria }), { timezone: 'America/Sao_Paulo' })
 
 // ── Webhook ML ────────────────────────────────────────────────────
 app.post('/ml/notifications', async (req, res) => {
@@ -1766,7 +1825,7 @@ app.post('/ml/notifications', async (req, res) => {
 // ── Endpoints ─────────────────────────────────────────────────────
 app.post('/api/sync-perguntas', guarda.sessaoOuToken, async (req, res) => {
   res.json({ ok: true })
-  syncPerguntas()
+  rotinas.manual('perguntas', syncPerguntas, { limiteMs: LIMITE_ROTINA.perguntas }).catch((e) => console.log('Erro sync perguntas:', e.message))
 })
 
 app.post('/api/pergunta-respondida/:id', guarda.sessaoOperacional, async (req, res) => {
@@ -1780,32 +1839,32 @@ app.post('/api/pergunta-respondida/:id', guarda.sessaoOperacional, async (req, r
 })
 
 app.post('/api/check-deliveries', guarda.sessaoOuToken, async (req, res) => {
-  await checkDeliveries()
+  await rotinas.manual('entregas', checkDeliveries, { limiteMs: LIMITE_ROTINA.entregas })
   res.json({ ok: true })
 })
 
 app.get('/api/shopee/check-tracking', guarda.sessaoOuToken, async (req, res) => {
-  await retentarRastreioShopee()
+  await rotinas.manual('rastreio-shopee', retentarRastreioShopee, { limiteMs: LIMITE_ROTINA.rastreio })
   res.json({ ok: true })
 })
 
 app.post('/api/shopee/check-tracking', guarda.sessaoOuToken, async (req, res) => {
-  await retentarRastreioShopee()
+  await rotinas.manual('rastreio-shopee', retentarRastreioShopee, { limiteMs: LIMITE_ROTINA.rastreio })
   res.json({ ok: true })
 })
 
 app.post('/api/fin/gerar-recorrencias', exigirAdmin, async (req, res) => {
-  await gerarContasRecorrentes()
+  await rotinas.manual('contas-recorrentes', gerarContasRecorrentes, { limiteMs: LIMITE_ROTINA.financeiro })
   res.json({ ok: true })
 })
 
 app.post('/api/fin/gerar-faturas', exigirAdmin, async (req, res) => {
-  await gerarFaturasCartao()
+  await rotinas.manual('faturas-cartao', gerarFaturasCartao, { limiteMs: LIMITE_ROTINA.financeiro })
   res.json({ ok: true })
 })
 
 app.post('/api/fin/alertar-vencimento', exigirAdmin, async (req, res) => {
-  await alertarContasVencendoHoje()
+  await rotinas.manual('alerta-vencimento', alertarContasVencendoHoje, { limiteMs: LIMITE_ROTINA.diaria })
   res.json({ ok: true })
 })
 
@@ -1816,12 +1875,12 @@ app.get('/api/faturamento/medir-armazenamento/:empresaId', exigirAdmin, async (r
 })
 
 app.get('/api/faturamento/medir-todas', exigirAdmin, async (req, res) => {
-  medirArmazenamentoTodasEmpresas() // não aguarda — roda em segundo plano, pode demorar se tiver muita empresa
+  rotinas.manual('medir-armazenamento', medirArmazenamentoTodasEmpresas, { limiteMs: LIMITE_ROTINA.diaria }).catch((e) => console.log('Erro medição:', e.message)) // não aguarda — roda em segundo plano, pode demorar se tiver muita empresa
   res.json({ ok: true, message: 'Medição iniciada em segundo plano pra todas as empresas.' })
 })
 
 app.get('/api/faturamento/processar-fechamentos', exigirAdmin, async (req, res) => {
-  await processarFechamentosDoDia()
+  await rotinas.manual('fechamentos', processarFechamentosDoDia, { limiteMs: LIMITE_ROTINA.diaria })
   res.json({ ok: true, message: 'Fechamentos processados. Confere a tabela faturas.' })
 })
 
@@ -1986,7 +2045,7 @@ app.get('/api/faturamento/verificar-fatura/:empresaId', exigirAdmin, async (req,
 
 app.post('/api/sync-estoque', guarda.sessaoOuToken, async (req, res) => {
   // com sessão: confere SÓ a empresa da sessão (ML + Shopee); com o token da plataforma: todas as empresas (ML)
-  if (req.viaTokenAdmin) { res.json({ ok: true }); return syncEstoqueML() }
+  if (req.viaTokenAdmin) { res.json({ ok: true }); return rotinas.manual('conferencia-estoque-ml', syncEstoqueML, { limiteMs: LIMITE_ROTINA.conferenciaML }) }
   const t = estoque.iniciarConferencia(req.empresaId, { registrar: true })
   res.json({ ok: true, conferencia: { rodando: t.rodando, iniciado_em: t.iniciado_em } })
 })
@@ -2295,7 +2354,7 @@ app.post('/api/recalcular-custos', guarda.sessaoOuToken, async (req, res) => {
 })
 
 app.post('/api/reclassify', exigirAdmin, async (req, res) => {
-  await reclassifyOrders()
+  await rotinas.manual('reclassificar', reclassifyOrders, { limiteMs: LIMITE_ROTINA.reclassificar })
   res.json({ ok: true })
 })
 
@@ -2430,13 +2489,14 @@ async function totalPedidos(req) {
   const { count } = await q
   return count
 }
+// ETAPA 2: o botão "Sincronizar" usa a MESMA trava do cron — se a sincronização já estiver rodando, espera ela terminar
 app.get('/api/sync', guarda.sessaoOuToken, async (req, res) => {
-  await syncAll()
+  await rotinas.manual('pedidos', syncAll, { limiteMs: LIMITE_ROTINA.pedidos })
   res.json({ ok: true, total: await totalPedidos(req) })
 })
 
 app.post('/api/sync', guarda.sessaoOuToken, async (req, res) => {
-  await syncAll()
+  await rotinas.manual('pedidos', syncAll, { limiteMs: LIMITE_ROTINA.pedidos })
   res.json({ ok: true, total: await totalPedidos(req) })
 })
 
@@ -2772,9 +2832,10 @@ app.listen(PORT, () => {
   const rawKey = process.env.SHOPEE_PARTNER_KEY || ''
   console.log(`🔍 [Shopee] Partner ID: ${SHOPEE_PARTNER_ID ? SHOPEE_PARTNER_ID.length + ' caracteres' : 'NÃO CONFIGURADO'}${rawId !== SHOPEE_PARTNER_ID ? ' ⚠️ tinha espaço/quebra de linha sobrando (já removido automaticamente)' : ''}`)
   console.log(`🔍 [Shopee] Partner Key: ${SHOPEE_PARTNER_KEY ? SHOPEE_PARTNER_KEY.length + ' caracteres' : 'NÃO CONFIGURADO'}${rawKey !== SHOPEE_PARTNER_KEY ? ' ⚠️ tinha espaço/quebra de linha sobrando (já removido automaticamente)' : ''}`)
-  setTimeout(syncAll, 3000)
-  setTimeout(reclassifyOrders, 10000)
-  setTimeout(checkDeliveries, 20000)
+  // ETAPA 2: o disparo inicial usa a mesma trava (antes, ele e o cron do minuto par podiam rodar juntos)
+  setTimeout(rotinas.agendada('pedidos', syncAll, { limiteMs: LIMITE_ROTINA.pedidos }), 3000)
+  setTimeout(rotinas.agendada('reclassificar', reclassifyOrders, { limiteMs: LIMITE_ROTINA.reclassificar }), 10000)
+  setTimeout(rotinas.agendada('entregas', checkDeliveries, { limiteMs: LIMITE_ROTINA.entregas }), 20000)
 })
 
 // Exportado só para os testes automáticos (test/). Não muda o funcionamento do servidor.
