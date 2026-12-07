@@ -561,12 +561,84 @@ async function pedidosExistentesEmLote(ids, campos, empresaId) {
 }
 const doLote = (mapa, id) => { const r = mapa.get(String(id)); return r && r !== 'ambiguo' ? r : null }
 
+// ── FOTO DA VARIAÇÃO nos pedidos da Shopee (03/12/2026) ──────────────────────────────────────────────────────────
+// A Shopee guarda a imagem da variação na OPÇÃO do 1º nível de variação (ex.: a cor), e cada modelo aponta para as suas
+// opções pelo tier_index (v2.product.get_model_list: tier_variation[].option_list[].image.image_url + model[].tier_index).
+// O vínculo é feito SEMPRE pelos identificadores (item_id + model_id → tier_index) — nunca pelo nome ou pela posição
+// do texto da variação. Só LEITURA na Shopee. Nada aqui mexe em estoque, vínculo, quantidade ou na baixa.
+async function getShopeeModelos(account, itemId, token, signal) {
+  try {
+    const shopId = Number(account.ml_user_id)
+    const path = '/api/v2/product/get_model_list'
+    const timestamp = Math.floor(Date.now() / 1000)
+    const sign = shopeeSign(path, timestamp, token, shopId)
+    const { data } = await axios.get(`${SHOPEE_HOST}${path}`, {
+      params: { partner_id: Number(SHOPEE_PARTNER_ID), timestamp, sign, shop_id: shopId, access_token: token, item_id: itemId },
+      timeout: 15000, signal
+    })
+    if (!data || data.error) { console.log(`⚠️ [Shopee] variações do anúncio ${itemId} indisponíveis: ${(data && (data.message || data.error)) || 'sem resposta'}`); return null }
+    const tiers = Array.isArray(data.response?.tier_variation) ? data.response.tier_variation : []
+    const porModelo = new Map()
+    for (const m of (data.response?.model || [])) {
+      if (m == null || m.model_id == null) continue
+      const idx = Array.isArray(m.tier_index) ? m.tier_index : []
+      const atributos = idx.map((op, t) => {
+        const opcao = tiers[t] && Array.isArray(tiers[t].option_list) ? tiers[t].option_list[op] : null
+        return opcao ? { nome: String(tiers[t].name || '').trim(), valor: String(opcao.option || '').trim() } : null
+      }).filter((a) => a && a.valor)
+      // imagem: só a da opção do 1º nível (é onde a Shopee guarda a imagem da variação)
+      const opcao1 = idx.length && tiers[0] && Array.isArray(tiers[0].option_list) ? tiers[0].option_list[idx[0]] : null
+      const imagem = opcao1 && opcao1.image && opcao1.image.image_url ? String(opcao1.image.image_url) : null
+      porModelo.set(String(m.model_id), { atributos, imagem, model_sku: m.model_sku ? String(m.model_sku).trim() : null })
+    }
+    return porModelo
+  } catch (e) {
+    console.log(`⚠️ [Shopee] variações do anúncio ${itemId} indisponíveis: ${e.message}`)
+    return null
+  }
+}
+
+// Acrescenta aos itens de um pedido NOVO os dados da variação comprada (só campos NOVOS; sku, name, qty, ml_item_id e
+// thumbnail continuam exatamente como antes — são eles que a baixa de estoque usa):
+//   model_id · variacao (texto da Shopee) · variacao_atributos [{ nome, valor }] · foto_variacao ·
+//   sku_estoque (o SKU que a baixa usa no estoque central — mesmo cálculo da baixa, inclusive agrupamento) ·
+//   sku_estoque_pendente (o item cai em pendência de agrupamento: a baixa não acontece automaticamente).
+// Qualquer falha aqui só deixa o item sem os campos novos (a tela usa a foto do SKU ou a do anúncio, como antes).
+async function enriquecerItensShopee(account, itemList, items, token, ctx) {
+  for (let i = 0; i < items.length; i++) {
+    const origem = itemList[i] || {}; const it = items[i]
+    try {
+      const modelId = origem.model_id !== undefined && origem.model_id !== null && String(origem.model_id) !== '0' ? String(origem.model_id) : null
+      it.model_id = modelId
+      it.variacao = origem.model_name ? String(origem.model_name) : null
+      it.variacao_atributos = []
+      it.foto_variacao = null
+      if (modelId && origem.item_id) {
+        const chave = String(origem.item_id)
+        if (!ctx.modelos.has(chave)) ctx.modelos.set(chave, await getShopeeModelos(account, origem.item_id, token, ctx.signal))
+        const mapa = ctx.modelos.get(chave)
+        const m = mapa ? mapa.get(modelId) : null
+        if (m) { it.variacao_atributos = m.atributos; it.foto_variacao = m.imagem }
+      }
+    } catch (e) { console.log(`⚠️ [Shopee] variação do item ${origem.item_id} não lida: ${e.message}`) }
+    try {
+      if (account.empresa_id) {
+        if (ctx.grupos === undefined) ctx.grupos = await estoque.grupos.carregar(account.empresa_id)
+        const r = ctx.grupos.resolverVenda('shopee', it)
+        it.sku_estoque = r.sku || null
+        it.sku_estoque_pendente = !!r.pendencia
+      }
+    } catch (e) { ctx.grupos = null; console.log(`⚠️ [Shopee] SKU do estoque central do item ${it.sku} não calculado: ${e.message}`) }
+  }
+}
+
 async function syncShopeeOrders(account, { signal } = {}) {
   try {
     if (!account.access_token || !account.refresh_token) return 0
     const token = await getShopeeToken(account)
     const shopId = Number(account.ml_user_id)
     let totalNew = 0
+    const ctxVariacoes = { modelos: new Map(), grupos: undefined, signal } // 1 consulta de variações por anúncio por ciclo
 
     // A Shopee só deixa buscar 15 dias por chamada — busca em 2 janelas pra cobrir os últimos 30 dias
     const agora = Math.floor(Date.now() / 1000)
@@ -713,6 +785,8 @@ async function syncShopeeOrders(account, { signal } = {}) {
               ml_item_id: item.item_id,
               thumbnail: item.image_info?.image_url || null
             }))
+            // 03/12: foto e dados da variação comprada (só campos novos — a baixa continua usando sku/qty/ml_item_id)
+            await enriquecerItensShopee(account, order.item_list || [], items, token, ctxVariacoes)
 
             const totalAmount = order.total_amount || 0
 
@@ -1853,6 +1927,66 @@ app.post('/api/shopee/check-tracking', guarda.sessaoOuToken, async (req, res) =>
   res.json({ ok: true })
 })
 
+// ── 03/12 — OPCIONAL: completar foto/variação dos pedidos Shopee AINDA NÃO ENVIADOS importados antes da correção ──
+// Só roda quando um ADMIN da empresa chamar (nunca sozinho). Só ACRESCENTA campos novos aos itens (model_id, variacao,
+// variacao_atributos, foto_variacao, sku_estoque, sku_estoque_pendente). Nunca muda sku, nome, quantidade, preço,
+// status ou rastreio, e nunca mexe em estoque. Confere item a item com a Shopee (item_id + SKU + quantidade): se
+// qualquer item não bater, aquele pedido NÃO é alterado. Pedidos Full/FBS ficam como estão.
+const CAMPOS_BASE_ITEM = ['sku', 'name', 'qty', 'ml_item_id', 'thumbnail']
+async function completarFotosVariacaoShopee(empresaId) {
+  const r = { verificados: 0, atualizados: 0, ja_completos: 0, fbs_nao_alterados: 0, divergentes: 0, nao_encontrados: 0, erros: 0 }
+  const { data: contas, error: eC } = await sb.from('ml_accounts').select('*').eq('empresa_id', empresaId).eq('platform', 'shopee').eq('active', true)
+  if (eC) throw new Error(eC.message)
+  const { data: pedidos, error: eP } = await sb.from('ml_orders').select('id, ml_order_id, account_nickname, items, is_fulfillment')
+    .eq('empresa_id', empresaId).eq('platform', 'shopee').in('status', ['aguardando', 'separando', 'conferindo', 'embalado']).limit(1000)
+  if (eP) throw new Error(eP.message)
+  const pendentes = []
+  for (const o of (pedidos || [])) {
+    r.verificados++
+    const itens = Array.isArray(o.items) ? o.items : []
+    if (o.is_fulfillment === true) { r.fbs_nao_alterados++; continue }
+    if (!itens.length || itens.every((i) => i && Object.prototype.hasOwnProperty.call(i, 'model_id'))) { r.ja_completos++; continue }
+    pendentes.push(o)
+  }
+  for (const conta of (contas || [])) {
+    const daConta = pendentes.filter((o) => o.account_nickname === conta.nickname)
+    if (!daConta.length || !conta.access_token) continue
+    const token = await getShopeeToken(conta); const shopId = Number(conta.ml_user_id)
+    const ctx = { modelos: new Map(), grupos: undefined, signal: undefined }
+    for (let i = 0; i < daConta.length; i += 50) {
+      const lote = daConta.slice(i, i + 50)
+      let detalhes = []
+      try {
+        const path = '/api/v2/order/get_order_detail'; const timestamp = Math.floor(Date.now() / 1000)
+        const { data } = await axios.get(`${SHOPEE_HOST}${path}`, { params: { partner_id: Number(SHOPEE_PARTNER_ID), timestamp, sign: shopeeSign(path, timestamp, token, shopId), shop_id: shopId,
+          access_token: token, order_sn_list: lote.map((o) => o.ml_order_id).join(','), response_optional_fields: 'item_list' }, timeout: 20000 })
+        if (data && data.error) throw new Error(data.message || data.error)
+        detalhes = data?.response?.order_list || []
+      } catch (e) { r.erros += lote.length; console.log(`⚠️ [Shopee] completar fotos (${conta.nickname}): ${e.message}`); continue }
+      for (const o of lote) {
+        const det = detalhes.find((d) => String(d.order_sn) === String(o.ml_order_id))
+        if (!det) { r.nao_encontrados++; continue }
+        const lista = det.item_list || []; const itens = o.items
+        const confere = lista.length === itens.length && lista.every((d, k) => String(d.item_id) === String(itens[k].ml_item_id)
+          && String(d.model_sku || d.item_sku || d.item_id).trim() === String(itens[k].sku) && Number(d.model_quantity_purchased || 1) === Number(itens[k].qty))
+        if (!confere) { r.divergentes++; console.log(`⚠️ [Shopee] pedido ${o.ml_order_id}: itens não batem com a Shopee — NÃO alterado`); continue }
+        const novos = itens.map((x) => ({ ...x }))
+        await enriquecerItensShopee(conta, lista, novos, token, ctx)
+        // garantia: os campos que a baixa e as telas usam continuam idênticos
+        if (!novos.every((x, k) => CAMPOS_BASE_ITEM.every((c) => JSON.stringify(x[c]) === JSON.stringify(itens[k][c])))) { r.erros++; continue }
+        const { error } = await sb.from('ml_orders').update({ items: novos }).eq('id', o.id).eq('empresa_id', empresaId)
+        if (error) { r.erros++; console.log(`⚠️ [Shopee] pedido ${o.ml_order_id}: ${error.message}`) } else r.atualizados++
+      }
+    }
+  }
+  console.log(`🖼️ [Shopee] completar foto da variação (empresa ${empresaId}): ${JSON.stringify(r)} — nada de estoque alterado`)
+  return r
+}
+app.post('/api/shopee/completar-fotos-variacao', guarda.sessaoAdmin, async (req, res) => {
+  try { res.json({ ok: true, resultado: await rotinas.manual('completar-fotos-shopee-' + req.empresaId, () => completarFotosVariacaoShopee(req.empresaId), { limiteMs: 30 * MIN }) }) }
+  catch (e) { res.status(500).json({ ok: false, error: e.message }) }
+})
+
 app.post('/api/fin/gerar-recorrencias', exigirAdmin, async (req, res) => {
   await rotinas.manual('contas-recorrentes', gerarContasRecorrentes, { limiteMs: LIMITE_ROTINA.financeiro })
   res.json({ ok: true })
@@ -2717,6 +2851,7 @@ async function rodarImportProductsShopee(empresa_id) {
             for (const item of (detailData.response?.item_list || [])) {
               // Tenta buscar as variações (model) desse item — se não tiver nenhuma, usa o item direto
               let modelos = []
+              let tiersModelo = []
               try {
                 const pathModel = '/api/v2/product/get_model_list'
                 const timestampModel = Math.floor(Date.now() / 1000)
@@ -2732,6 +2867,7 @@ async function rodarImportProductsShopee(empresa_id) {
                   }
                 })
                 modelos = modelData.response?.model || []
+                tiersModelo = Array.isArray(modelData.response?.tier_variation) ? modelData.response.tier_variation : []
               } catch (e) { /* item sem variação, segue sem modelo */ }
 
               const imagem = item.image?.image_url_list?.[0] || null
@@ -2741,11 +2877,14 @@ async function rodarImportProductsShopee(empresa_id) {
                 for (const modelo of modelos) {
                   const sku = String(modelo.model_sku || `${item.item_id}-${modelo.model_id}`).trim()
                   const estoque = modelo.stock_info_v2?.summary_info?.total_available_stock || 0
+                  // 03/12: foto da VARIAÇÃO (opção do 1º nível apontada pelo tier_index do modelo); sem ela, a do anúncio
+                  const opcao1 = Array.isArray(modelo.tier_index) && modelo.tier_index.length && tiersModelo[0] && Array.isArray(tiersModelo[0].option_list) ? tiersModelo[0].option_list[modelo.tier_index[0]] : null
+                  const imagemVariacao = opcao1 && opcao1.image && opcao1.image.image_url ? String(opcao1.image.image_url) : null
                   await salvarProdutoImportado({
                     sku,
                     empresa_id,
                     name: `${item.item_name} - ${modelo.model_name || ''}`.trim(),
-                    photo: imagem,
+                    photo: imagemVariacao || imagem,
                     active: true,
                     source: 'shopee'
                   }, estoque)
