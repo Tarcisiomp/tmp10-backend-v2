@@ -92,13 +92,20 @@ test('config: modo inválido é recusado', () => {
 })
 
 // ── 2. Inventário de rotas (nenhuma rota esquecida) ─────────────────
-test('as 48 rotas continuam registradas e todas estão classificadas', () => {
+test('as 49 rotas continuam registradas e todas estão classificadas', () => {
   const regs = [...SERVER.matchAll(/app\.(get|post|put|patch|delete|all)\('([^']+)'/g)]
   // 44 + 2 do push definitivo: GET /api/push/chave-publica (aberta: chave PÚBLICA) e POST /api/push/testar (exige sessão)
   // + 2 da Fase 2: POST /api/ml/auth-link e POST /api/shopee/auth-link (exigem sessão de administrador)
-  assert.equal(regs.length, 48, 'número de rotas mudou — revisar a classificação')
+  // + 1 de 03/12: POST /api/shopee/completar-fotos-variacao (exige sessão de ADMINISTRADOR da empresa — guarda.sessaoAdmin)
+  assert.equal(regs.length, 49, 'número de rotas mudou — revisar a classificação')
+  assert.ok(SERVER.includes("app.post('/api/shopee/completar-fotos-variacao', guarda.sessaoAdmin,"), 'rota nova protegida por sessão de administrador')
   const comAdmin = [...SERVER.matchAll(/app\.(get|post|put|patch|delete|all)\('([^']+)', exigirAdmin,/g)]
   assert.equal(comAdmin.length, ROTAS_ADMIN.length, 'quantidade de rotas protegidas')
+})
+
+test('03/12 — POST /api/shopee/completar-fotos-variacao sem sessão → 401 (não executa nada)', async () => {
+  const r = await chamar(app, 'POST', '/api/shopee/completar-fotos-variacao')
+  assert.equal(r.status, 401)
 })
 
 // ── 3. Rotas admin ──────────────────────────────────────────────────
