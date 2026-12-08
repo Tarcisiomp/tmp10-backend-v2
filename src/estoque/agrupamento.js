@@ -37,7 +37,13 @@ const ehUuid = (v) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 const chaveDe = (a) => `${a.plataforma}|${a.conta_ref}|${a.anuncio_id}|${a.variacao_id || ''}`
 const JANELA_DIAS = 30
 
-function criarAgrupamento({ sb, ml, shopee, grupos, q, rpc, lerConfig, ajusteMassa, full = null, log = console.log, agora = () => new Date(), dormir = () => Promise.resolve() }) {
+function criarAgrupamento({ sb, ml, shopee, grupos, q, rpc, lerConfig, ajusteMassa, full = null, log = console.log, agora = () => new Date(), dormir = () => Promise.resolve(), sincronizarSkus = null }) {
+  // 07/12/2026 — REGRA NOVA: salvar o agrupamento / editar a quantidade é alteração manual de estoque → fila de sincronização.
+  // Nunca derruba a gravação: se enfileirar falhar, o agrupamento continua gravado e o erro vai para o log.
+  async function sincronizarDepois(empresaId, skus, motivo) {
+    if (!sincronizarSkus) return 0
+    try { return await sincronizarSkus(empresaId, skus, motivo) } catch (e) { log(`⚠️ [ESTOQUE] agrupamento gravado, mas não entrou na fila de sincronização: ${e.message}`); return 0 }
+  }
   async function lerTodos(montar, contexto) {
     const todos = []
     for (let de = 0; ; de += 1000) {
@@ -580,9 +586,10 @@ function criarAgrupamento({ sb, ml, shopee, grupos, q, rpc, lerConfig, ajusteMas
       }
     }
     const sd = r && r.saldo ? r.saldo : null
+    const naFila = r && r.duplicado ? 0 : await sincronizarDepois(empresaId, [pv.principal.sku, ...pv.remover.map((m) => m.sku_original)], `Agrupamento ${acao} (operação ${op})`)
     log(`🔗 [ESTOQUE] agrupamento ${acao} — ${pv.principal.sku}: +${pv.adicionar.length} / -${pv.remover.length} anúncio(s) (operação ${op}, usuário ${usuarioId || '-'})` +
-      (sd ? ` · quantidade ${sd.modo === 'contagem' ? `CONTADA ${sd.anterior ?? 'sem estoque'} → ${sd.novo} (diferença ${sd.diferenca})` : `CONFIRMADA ${sd.novo}`} · nada enviado` : ''))
-    return { ok: true, operacao_id: op, acao, duplicado: !!(r && r.duplicado), adicionados: pv.adicionar.length, removidos: pv.remover.length, saldo: sd, enviado: false,
+      (sd ? ` · quantidade ${sd.modo === 'contagem' ? `CONTADA ${sd.anterior ?? 'sem estoque'} → ${sd.novo} (diferença ${sd.diferenca})` : `CONFIRMADA ${sd.novo}`}` : '') + ` · ${naFila} anúncio(s) na fila de sincronização`)
+    return { ok: true, operacao_id: op, acao, duplicado: !!(r && r.duplicado), adicionados: pv.adicionar.length, removidos: pv.remover.length, saldo: sd, enviado: false, fila_anuncios: naFila,
       resumo: { avisos: pv.alertas, full_fbs: (pv.full_fbs || []).length, divergencias_mantidas: (pv.divergencias_mantidas || []).length, incluidos_automaticamente: (pv.incluidos_automaticamente || []).length },
       grupo: await detalheGrupo({ empresaId, produtoSku: pv.principal.sku }) }
   }
@@ -606,8 +613,9 @@ function criarAgrupamento({ sb, ml, shopee, grupos, q, rpc, lerConfig, ajusteMas
     const r = await aplicarComSaldo({ p_empresa: empresaId, p_operacao: op, p_produto: sku, p_usuario: usuarioId || null, p_acao: 'editar',
       p_adicionar: [], p_remover: [], p_detalhe: { tipo: 'editar_quantidade', principal: { sku, nome: p.name }, modo: cfg.modo }, p_saldo: pSaldo })
     const sd = r && r.saldo ? r.saldo : null
-    log(`✏️ [ESTOQUE] quantidade do grupo ${sku}: ${sd ? `${sd.anterior ?? 'sem estoque'} → ${sd.novo} (diferença ${sd.diferenca})` : '-'} (operação ${op}, usuário ${usuarioId || '-'}) · nada enviado`)
-    return { ok: true, operacao_id: op, duplicado: !!(r && r.duplicado), saldo: sd, enviado: false, grupo: await detalheGrupo({ empresaId, produtoSku: sku }) }
+    const naFila = r && r.duplicado ? 0 : await sincronizarDepois(empresaId, [sku], `Quantidade do grupo ${sku} (operação ${op})`)
+    log(`✏️ [ESTOQUE] quantidade do grupo ${sku}: ${sd ? `${sd.anterior ?? 'sem estoque'} → ${sd.novo} (diferença ${sd.diferenca})` : '-'} (operação ${op}, usuário ${usuarioId || '-'}) · ${naFila} anúncio(s) na fila de sincronização`)
+    return { ok: true, operacao_id: op, duplicado: !!(r && r.duplicado), saldo: sd, enviado: false, fila_anuncios: naFila, grupo: await detalheGrupo({ empresaId, produtoSku: sku }) }
   }
 
   // ── Tela PRODUTOS → "Agrupar selecionados": para cada PRODUTO selecionado, os anúncios vinculados a ele (ML e Shopee,

@@ -63,8 +63,9 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
   const erroAgrupado = (sku, principal) => Object.assign(new Error(`O SKU ${sku} está agrupado no produto principal ${principal}: o estoque oficial é o do principal. Ajuste pelo produto ${principal}.`), { status: 409, principal })
 
   // ── Movimentação oficial ─────────────────────────────────────────────────────────────────────────────
-  // enfileirar=false: o movimento é registrado (auditado) mas NÃO vai para a fila de envio — usado pela contagem física
-  // (revisão por contagem): alterar quantidade nunca dispara sincronização; o envio é uma etapa separada (Sincronizar Agora).
+  // REGRA 07/12/2026: o estoque central é a fonte oficial — todo movimento aplicado põe os anúncios vinculados na fila de
+  // sincronização (vendas, cancelamentos, ajuste manual, contagem, estoque inicial, agrupamento). O envio REAL continua só
+  // com as travas (ESTOQUE_ENVIO_HABILITADO=1 + modo ativo/PILOTO). enfileirar=false fica só para uso interno excepcional.
   async function movimentar({ empresaId, sku, tipo, quantidade, origem, motivo = null, referencia = null, usuarioId = null, processo = null, esperado = null, enfileirar = true }) {
     const r = await rpc('estoque_movimentar', {
       p_empresa: empresaId, p_sku: String(sku), p_tipo: tipo, p_quantidade: quantidade, p_origem: origem,
@@ -170,7 +171,8 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
   }
 
   // Estoque INICIAL de um produto recém-cadastrado (produto sem estoque oficial → número contado/digitado), pela função
-  // oficial: 1 movimento auditado (usuário, motivo, referência única). NÃO põe nada na fila. Produto que já tem estoque usa "ajustar"/"revisar".
+  // oficial: 1 movimento auditado (usuário, motivo, referência única). 07/12/2026: como toda alteração manual, põe os anúncios
+  // vinculados na fila de sincronização (a fila decide envio real × simulação). Produto que já tem estoque usa "ajustar"/"revisar".
   async function estoqueInicial({ empresaId, sku, quantidade, motivo, usuarioId, idOperacao }) {
     const qtd = inteiro(quantidade)
     if (qtd === null || qtd < 0 || qtd > 1000000) throw Object.assign(new Error('Informe um estoque inicial entre 0 e 1.000.000.'), { status: 400 })
@@ -187,7 +189,7 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
     if (principal) throw erroAgrupado(sku, principal)
     const r = await movimentar({
       empresaId, sku: String(sku), tipo: 'definir', quantidade: qtd, origem: 'cadastro_estoque_inicial',
-      motivo: String(motivo || 'Estoque inicial informado no cadastro do produto').slice(0, 200), referencia: `cadastro:${op}`, usuarioId, processo: 'erp-cadastro', esperado: 0, enfileirar: false   // como a contagem: não envia; o envio é "Sincronizar Estoque Agora" (com prévia)
+      motivo: String(motivo || 'Estoque inicial informado no cadastro do produto').slice(0, 200), referencia: `cadastro:${op}`, usuarioId, processo: 'erp-cadastro', esperado: 0   // 07/12: entra na fila como toda alteração manual (envio real só com as travas)
     })
     if (r && r.erro === 'estoque_mudou') throw Object.assign(new Error(`O estoque de ${sku} mudou para ${r.anterior} enquanto você cadastrava. Confira antes de informar o estoque inicial.`), { status: 409, atual: r.anterior })
     if (r && r.erro === 'produto_inexistente') throw Object.assign(new Error('Produto não encontrado nesta empresa.'), { status: 404 })
@@ -234,7 +236,7 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
   // V4: movimentos "pendentes de sincronização" só nascem do RASTRO do banco (alteração feita FORA da função oficial:
   // 'alteracao_direta' / 'cadastro_produto' da migração 21, ou 'alteracao_administrativa' da 30). Eles NUNCA são enviados
   // aos anúncios: só ficam no histórico e geram um aviso no log. Toda alteração legítima passa por movimentar(), que
-  // decide sozinha se enfileira (vendas, cancelamentos, ajuste manual) ou não (contagem, estoque inicial, agrupamento).
+  // põe os anúncios na fila (07/12/2026: vendas, cancelamentos, ajuste, contagem, estoque inicial e agrupamento).
   async function processarMovimentosPendentes() {
     const pend = await q(sb.from('estoque_movimentos').select('id, empresa_id, sku, origem').eq('sincronizacao_pendente', true).limit(500), 'movimentos pendentes')
     if (!pend || !pend.length) return 0
@@ -962,7 +964,15 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
   const fullMod = full
 
   // Agrupar anúncios por produto principal (decisão manual; só grava o agrupamento — nenhum saldo muda aqui)
-  const agrupamento = criarAgrupamento({ sb, ml, shopee, grupos, q, rpc, lerConfig, ajusteMassa, full, log, dormir: () => dormir(esperaEntreEnviosMs) })
+  // 07/12/2026: depois de salvar um agrupamento ou editar a quantidade do grupo, os anúncios afetados vão para a fila
+  // (o principal com todos os anúncios dele + os SKUs dos anúncios que SAÍRAM do grupo, que voltam a usar o próprio estoque)
+  async function sincronizarSkus(empresaId, skus, motivo) {
+    let n = 0
+    for (const sku of [...new Set((skus || []).filter(Boolean).map(String))]) n += await enfileirarSku(empresaId, sku, motivo)
+    agendarProcessamento()
+    return n
+  }
+  const agrupamento = criarAgrupamento({ sb, ml, shopee, grupos, q, rpc, lerConfig, ajusteMassa, full, log, dormir: () => dormir(esperaEntreEnviosMs), sincronizarSkus })
 
   // Diagnóstico único (só leitura) antes de agrupar — mesmas regras da prévia
   // Revisão manual auditada (contagem) e devolução recebida — nada automático

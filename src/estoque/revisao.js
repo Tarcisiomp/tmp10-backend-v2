@@ -2,8 +2,9 @@
 // e DEVOLUÇÃO RECEBIDA (entrada manual). Nada aqui é automático: toda escrita exige confirmação explícita do operador
 // ("conferido") e passa pela função oficial estoque_movimentar (movimento com usuário, motivo, referência idempotente e
 // "estoque esperado" — se o número mudou enquanto a pessoa contava, a revisão é recusada).
-// A REVISÃO POR CONTAGEM NÃO ENVIA NADA: o movimento é registrado sem ir para a fila (enfileirar:false). Alterar quantidade
-// nunca dispara sincronização; mandar o número aos anúncios é uma etapa separada ("Sincronizar Agora", com prévia).
+// 07/12/2026 — REGRA NOVA (estoque central = fonte oficial): a revisão por contagem é uma alteração MANUAL do estoque e,
+// como todo ajuste manual, coloca os anúncios vinculados ao SKU na FILA de sincronização. A fila decide o envio real
+// (ESTOQUE_ENVIO_HABILITADO=1 + modo da empresa 'ativo', ou 'piloto' com o SKU na lista); fora disso fica em SIMULAÇÃO.
 // 999 ou mais exige a confirmação extra "acima999"; o SKU que está na lista do PILOTO só aceita 0–998.
 //
 // DEVOLUÇÃO: o TMP10 NÃO trata devolução como cancelamento e NÃO dá entrada sozinho. A doc do Mercado Livre ("Gerenciar
@@ -54,11 +55,11 @@ function criarRevisao({ sb, q, grupos, movimentar, lerConfig = null, log = conso
     const op = /^[A-Za-z0-9_-]{8,64}$/.test(String(idOperacao || '')) ? String(idOperacao) : crypto.randomUUID()
     const r = await movimentar({ empresaId, sku: s, tipo: 'definir', quantidade: n, origem: 'revisao_contagem',
       motivo: `Revisão por contagem física: ${mot} · saldo anterior ${viu ?? 'sem estoque oficial'} → contado ${n} (diferença ${n - (viu ?? 0) > 0 ? '+' : ''}${n - (viu ?? 0)})`.slice(0, 300),
-      referencia: `revisao:${op}`, usuarioId, processo: 'erp', esperado: viu === null ? 0 : viu, enfileirar: false })
+      referencia: `revisao:${op}`, usuarioId, processo: 'erp', esperado: viu === null ? 0 : viu })
     if (r && r.erro === 'estoque_mudou') throw Object.assign(erroHttp(`O estoque mudou para ${r.anterior} enquanto você contava. Confira e revise de novo.`, 409), { atual: r.anterior })
     if (r && !r.aplicado && !r.duplicado) throw erroHttp(`Revisão não aplicada: ${r.erro || 'erro'}`, 409)
-    log(`📝 [ESTOQUE] revisão por contagem — ${s}: ${viu ?? 'sem estoque'} → ${n} (usuário ${usuarioId || '-'}; ${mot.slice(0, 80)}) · nada enviado às plataformas`)
-    return { ok: true, sku: s, anterior: viu, novo: n, diferenca: n - (viu ?? 0), duplicado: !!(r && r.duplicado), movimento_id: r && r.movimento_id, enviado: false }
+    log(`📝 [ESTOQUE] revisão por contagem — ${s}: ${viu ?? 'sem estoque'} → ${n} (usuário ${usuarioId || '-'}; ${mot.slice(0, 80)}) · anúncios vinculados na fila de sincronização`)
+    return { ok: true, sku: s, anterior: viu, novo: n, diferenca: n - (viu ?? 0), duplicado: !!(r && r.duplicado), movimento_id: r && r.movimento_id, enviado: false, sincronizacao: 'fila' }
   }
 
   // DEVOLUÇÃO RECEBIDA (manual, auditada): entrada no produto que a venda REALMENTE baixou
