@@ -41,7 +41,7 @@ function criarRotasEstoque({ sb, estoque, autenticar, exigirPapel, log = console
   // Versão do módulo de estoque publicada (SEM login; não expõe dados): serve para conferir, depois do deploy, se o
   // Railway está rodando o código novo — antes de publicar a interface. commit = RAILWAY_GIT_COMMIT_SHA (variável do Railway).
   router.get('/api/estoque/versao', (req, res) => res.json({ ok: true, modulo: 'estoque', versao: VERSAO_ESTOQUE, agrupamento: true,
-    agrupamento_produtos: true, estoque_full_por_anuncio: true, diagnostico: true, revisao: true, agrupamento_quantidade: true, revisao_sem_envio: false, sincronizacao_central_automatica: true, importacao_plataforma: false, estoque_inicial_oficial: true, alteracao_direta_bloqueada: true, alteracao_direta_nunca_enviada: true, devolucao_manual: true, correcao: '2026-12-09-sincronizar-tudo', sincronizar_tudo: true, ml_items_bulk: true, auditoria_ativacao: true, shopee_envio_separado: true, bloqueio_quantidade_suspeita: true, bloqueio_sku_diferente: true, agrupamento_saiu_do_full: true, agrupamento_salvar: true, full_por_logistica_e_saldo: true, diagnostico_envio: true, erro_consulta_nao_e_full: true, estoque_por_origem: true, arquivos: ARQUIVOS_ESTOQUE, commit: process.env.RAILWAY_GIT_COMMIT_SHA ? String(process.env.RAILWAY_GIT_COMMIT_SHA).slice(0, 7) : null }))
+    agrupamento_produtos: true, estoque_full_por_anuncio: true, diagnostico: true, revisao: true, agrupamento_quantidade: true, revisao_sem_envio: false, sincronizacao_central_automatica: true, importacao_plataforma: false, estoque_inicial_oficial: true, alteracao_direta_bloqueada: true, alteracao_direta_nunca_enviada: true, devolucao_manual: true, correcao: '2026-12-10-problemas-sincronizacao', problemas_sincronizacao: true, reprocessar_corrigidos: true, ml_politica_403: true, sincronizar_tudo: true, ml_items_bulk: true, auditoria_ativacao: true, shopee_envio_separado: true, bloqueio_quantidade_suspeita: true, bloqueio_sku_diferente: true, agrupamento_saiu_do_full: true, agrupamento_salvar: true, full_por_logistica_e_saldo: true, diagnostico_envio: true, erro_consulta_nao_e_full: true, estoque_por_origem: true, arquivos: ARQUIVOS_ESTOQUE, commit: process.env.RAILWAY_GIT_COMMIT_SHA ? String(process.env.RAILWAY_GIT_COMMIT_SHA).slice(0, 7) : null }))
   const responder = (fn) => async (req, res) => {
     try {
       const r = await fn(req, res)
@@ -176,11 +176,20 @@ function criarRotasEstoque({ sb, estoque, autenticar, exigirPapel, log = console
 
   // 🔄 SINCRONIZAR TODO O ESTOQUE (botão único) — inicia em segundo plano; a tela acompanha; pode interromper
   router.post('/api/estoque/sincronizar-tudo', ...admin, responder(async (req) => {
-    await estoque.sincronizacaoTotal.iniciar({ empresaId: req.empresaId, usuarioId: req.usuario.id })
+    // skus (opcional) = REPROCESSAR só estes produtos (os que tiveram o problema corrigido); mesma verificação e travas
+    const b = corpo(req)
+    await estoque.sincronizacaoTotal.iniciar({ empresaId: req.empresaId, usuarioId: req.usuario.id, skus: Array.isArray(b.skus) ? b.skus : null })
     return { sincronizacao: estoque.sincronizacaoTotal.status(req.empresaId) }
   }))
   router.get('/api/estoque/sincronizar-tudo', ...admin, responder(async (req) => ({ sincronizacao: estoque.sincronizacaoTotal.status(req.empresaId) })))
   router.post('/api/estoque/sincronizar-tudo/interromper', ...admin, responder(async (req) => { estoque.sincronizacaoTotal.interromper(req.empresaId); return { sincronizacao: estoque.sincronizacaoTotal.status(req.empresaId) } }))
+
+  // 🩺 Problemas da sincronização (10/12/2026) — SÓ LEITURA: causa exata anúncio por anúncio, histórico e ação recomendada
+  router.post('/api/estoque/problemas', ...admin, responder(async (req) => {
+    const t = estoque.problemas.iniciar(req.empresaId, { lerPlataformas: corpo(req).ler_plataformas !== false })
+    return { analise: { rodando: t.rodando, iniciado_em: t.iniciado_em } }
+  }))
+  router.get('/api/estoque/problemas', ...admin, responder(async (req) => ({ analise: estoque.problemas.status(req.empresaId) })))
 
   // 🔎 Auditoria para ATIVAR a sincronização (08/12/2026) — SÓ LEITURA: todos os produtos e vínculos, elegíveis × bloqueados
   router.post('/api/estoque/ativacao/auditoria', ...admin, responder(async (req) => {

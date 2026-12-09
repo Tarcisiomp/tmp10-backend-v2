@@ -39,6 +39,10 @@ function entradasItensML(data) {
     return { id, codigo: st === undefined || st === null ? null : Number(st), corpo, erro: corpo ? null : (e && (e.error || e.message)) || null }
   })
 }
+// 403 do PolicyAgent do ML ("At least one policy returned UNAUTHORIZED"). Doc "Permissões funcionais": o app não tem a
+// permissão funcional/escopo para o recurso (ex.: "Publicação e sincronização" ou leitura e escrita), ou o token é inválido.
+// O TMP10 NÃO contorna: renova o token UMA vez (token inválido é causa documentada); se continuar, erro PERMANENTE e claro.
+const recusaPoliticaML = (corpo) => !!corpo && typeof corpo === 'object' && (corpo.code === 'PA_UNAUTHORIZED_RESULT_FROM_POLICIES' || corpo.blocked_by === 'PolicyAgent')
 const endpointDescontinuado = (corpo) => /deprecat/i.test(typeof corpo === 'string' ? corpo : JSON.stringify(corpo || {}))
 
 class ErroPlataforma extends Error {
@@ -78,6 +82,7 @@ function classificarErroHttp(e, contexto) {
   const dados = corpo && typeof corpo === 'object' ? corpo : null
   if (!st) return new ErroPlataforma(msg, { tipo: 'temporario', http: null, resposta: resumir(e && e.message), categoria: 'comunicacao' })
   if (st === 401) return new ErroPlataforma(msg, { tipo: 'token', http: st, resposta: resumir(corpo), categoria: 'autenticacao', dados })
+  if (st === 403 && recusaPoliticaML(corpo)) return new ErroPlataforma(`MERCADO LIVRE RECUSOU POR AUTORIZAÇÃO/POLÍTICA (PA_UNAUTHORIZED_RESULT_FROM_POLICIES) — ${msg}`, { tipo: 'token', http: st, resposta: resumir(corpo), categoria: 'autorizacao_ml', dados })
   // 403 "ResourceDeprecated": o ENDPOINT foi descontinuado pelo ML (não é token nem permissão). Permanente: não repete sozinho.
   if (st === 403 && endpointDescontinuado(corpo)) return new ErroPlataforma(`ENDPOINT DESCONTINUADO PELO MERCADO LIVRE — ${msg}`, { tipo: 'permanente', http: st, resposta: resumir(corpo), categoria: 'endpoint_descontinuado', dados })
   if (st === 429 || st >= 500) return new ErroPlataforma(msg, { tipo: 'temporario', http: st, resposta: resumir(corpo), categoria: 'comunicacao', dados })
@@ -91,8 +96,11 @@ const skuDeclaradoML = (corpo) => {
   return v ? String(v).trim() : null
 }
 
-function criarMercadoLivre({ axios, getToken, refreshToken, timeout = 8000 }) {
-  // Executa com o token da conta; se o ML responder 401, renova o token UMA vez e tenta de novo.
+function criarMercadoLivre({ axios, getToken, refreshToken, timeout = 8000, agora = () => Date.now() }) {
+  // conta cuja recusa por política CONTINUOU depois de renovar o token: nos próximos 10 min não renova de novo (falha direto)
+  const politicaRecusada = new Map()
+  const chaveConta = (c) => String((c && (c.ml_user_id || c.nickname)) || '')
+  // Executa com o token da conta; se o ML responder 401 (ou 403 do PolicyAgent), renova o token UMA vez e tenta de novo.
   async function comToken(conta, fn, contexto) {
     let token = await getToken(conta)
     if (!token) throw new ErroPlataforma(`${contexto}: conta ${conta.nickname} sem token`, { tipo: 'permanente' })
@@ -101,11 +109,13 @@ function criarMercadoLivre({ axios, getToken, refreshToken, timeout = 8000 }) {
     } catch (e) {
       const erro = e instanceof ErroPlataforma ? e : classificarErroHttp(e, contexto)
       if (erro.tipo !== 'token') throw erro
+      if (erro.categoria === 'autorizacao_ml' && agora() - (politicaRecusada.get(chaveConta(conta)) || 0) < 10 * 60 * 1000) { erro.tipo = 'permanente'; throw erro }
       token = await refreshToken(conta)
       if (token) conta.access_token = token // as próximas chamadas deste envio já usam o token novo
       try { return await fn(token) } catch (e2) {
         const erro2 = e2 instanceof ErroPlataforma ? e2 : classificarErroHttp(e2, contexto)
-        if (erro2.tipo === 'token') erro2.tipo = 'temporario'
+        if (erro2.tipo === 'token' && erro2.categoria === 'autorizacao_ml') { erro2.tipo = 'permanente'; politicaRecusada.set(chaveConta(conta), agora()) }
+        else if (erro2.tipo === 'token') erro2.tipo = 'temporario'
         throw erro2
       }
     }
@@ -393,4 +403,4 @@ function criarShopee({ axios, host, partnerId, assinar, getToken, refreshToken, 
   return { lerItens, lerModelos, enviar, lerPromocoes, ehSandbox, buscarPedidos, detalharPedidos }
 }
 
-module.exports = { criarMercadoLivre, criarShopee, ErroPlataforma, classificarErroHttp, resumir, motivosFalha, reservaDoTexto, skuDeclaradoML, urlItensML, entradasItensML }
+module.exports = { criarMercadoLivre, criarShopee, ErroPlataforma, classificarErroHttp, resumir, motivosFalha, reservaDoTexto, skuDeclaradoML, urlItensML, entradasItensML, recusaPoliticaML }

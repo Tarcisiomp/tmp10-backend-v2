@@ -52,6 +52,7 @@ const LIMITE_SUSPEITO = 999
 const ORIGENS_DEFINIDAS_POR_PESSOA = ['ajuste_manual', 'revisao_contagem', 'cadastro_estoque_inicial']
 const { criarAtivacao } = require('./ativacao')
 const { criarSincronizacaoTotal } = require('./sincronizacaoTotal')
+const { criarProblemas } = require('./problemas')
 const inteiro = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Math.trunc(Number(v)))
 
 function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitado = () => false, permitirSandbox = false,
@@ -1019,10 +1020,11 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
   // Auditoria para ativar a sincronização (só leitura) — 08/12/2026
   const ativacao = criarAtivacao({ sb, q, grupos, conferir, full, lerConfig, envioHabilitado, envioShopeeHabilitado, log })
   // 🔄 Sincronizar TODO o estoque — botão único (09/12/2026): verifica, atualiza em lotes, tenta de novo, pode interromper
+  const problemas = criarProblemas({ sb, q, ativacao, log })   // 🩺 problemas da sincronização (só leitura) — 10/12/2026
   const sincronizacaoTotal = criarSincronizacaoTotal({ sb, q, rpc, conferir, processarFila, lerConfig, envioHabilitado, log, ...(opcoesSincronizacaoTotal || {}) })
   const diagnostico = criarDiagnostico({ sb, ml, grupos, q, lerConfig, envioHabilitado, agrupamento, ajusteMassa, full, log })
 
-  return { grupos, agrupamento, full, diagnostico, revisao, ativacao, sincronizacaoTotal, registrarPendenciaVenda, ajusteMassa, diagnosticoShopee, tentarShopeeUmaVez, movimentar, registrarVenda, registrarCancelamento, ajustar, estoqueInicial, enfileirarSku, processarMovimentosPendentes, processarFila, processarItem,
+  return { grupos, agrupamento, full, diagnostico, revisao, ativacao, sincronizacaoTotal, problemas, registrarPendenciaVenda, ajusteMassa, diagnosticoShopee, tentarShopeeUmaVez, movimentar, registrarVenda, registrarCancelamento, ajustar, estoqueInicial, enfileirarSku, processarMovimentosPendentes, processarFila, processarItem,
     conferir, iniciarConferencia, statusConferencia, conferirTodas, previa, sincronizar, diagnosticoEnvio, resolverDivergencia, salvarConfig, lerConfig, painel,
     movimentosDoSku, liberarPausa, agendarProcessamento }
 }

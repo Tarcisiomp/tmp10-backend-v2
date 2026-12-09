@@ -20,7 +20,7 @@ const BLOQUEIO_DA_CONFERENCIA = {
   desligado: 'sincronização desligada neste anúncio'
 }
 const CANDIDATAS = ['diferente', 'em_envio', 'erro_leitura']
-const NAO_REPETE = /ENDPOINT DESCONTINUADO|pausado para conferência/i
+const NAO_REPETE = /ENDPOINT DESCONTINUADO|pausado para conferência|AUTORIZAÇÃO\/POLÍTICA|PA_UNAUTHORIZED/i
 
 function criarSincronizacaoTotal({ sb, q, rpc, conferir, processarFila, lerConfig, envioHabilitado, log = console.log,
   loteSkus = 10, pausaMs = 1000, esperaMaxTemporarioMs = 7 * 60 * 1000, agora = () => new Date() }) {
@@ -42,7 +42,8 @@ function criarSincronizacaoTotal({ sb, q, rpc, conferir, processarFila, lerConfi
   async function processarAteTerminar(t, empresaId, linhas) {
     for (let volta = 0; volta < 2000; volta++) {
       const f = await filaDos(empresaId, linhas)
-      const abertos = linhas.filter((l) => { const x = f.get(l.chave); return x && ['pendente', 'enviando'].includes(x.status) })
+      // aberto = ainda vai ser processado agora: pendente/enviando, ou falha passageira cuja nova tentativa JÁ venceu
+      const abertos = linhas.filter((l) => { const x = f.get(l.chave); return x && (['pendente', 'enviando'].includes(x.status) || (x.status === 'erro_temporario' && x.proxima_tentativa && new Date(x.proxima_tentativa) <= agora())) })
       if (!abertos.length) return f
       const r = await processarFila({ limite: 20 })
       if (r && r.ignorado) await dormir(Math.min(pausaMs, 500))
@@ -67,7 +68,7 @@ function criarSincronizacaoTotal({ sb, q, rpc, conferir, processarFila, lerConfi
   async function executar(t, empresaId) {
     // 1) VERIFICAR (só leitura)
     t.fase = 'verificando'
-    const conf = await conferir({ empresaId, registrar: false, progresso: (n) => { t.verificados = n } })
+    const conf = await conferir({ empresaId, skus: t.skus, registrar: false, progresso: (n) => { t.verificados = n } })
     t.total = conf.total; t.verificados = conf.total
     t.ja_certos = conf.linhas.filter((l) => l.situacao === 'igual').length
     t.bloqueados_conferencia = conf.linhas.filter((l) => BLOQUEIO_DA_CONFERENCIA[l.situacao]).map((l) => ({ sku: l.sku, plataforma: l.destino, conta: l.conta_nome || l.conta_ref,
@@ -128,18 +129,31 @@ function criarSincronizacaoTotal({ sb, q, rpc, conferir, processarFila, lerConfi
     log(`🔄 [ESTOQUE] sincronizar todo o estoque — empresa ${empresaId}: ${t.fase} · total ${t.total} · atualizados ${t.resultado.atualizados} · erros ${t.resultado.erros} · bloqueados ${t.resultado.bloqueados}${t.resultado.nao_processados ? ' · não processados ' + t.resultado.nao_processados : ''}`)
   }
 
-  async function iniciar({ empresaId, usuarioId }) {
+  // skus (opcional): REPROCESSAR só estes produtos (ex.: os que tiveram o problema corrigido) — mesma verificação e travas
+  async function iniciar({ empresaId, usuarioId, skus = null }) {
     const atual = trabalhos.get(empresaId)
     if (atual && atual.rodando) return atual
-    const cfg = await lerConfig(empresaId)
-    if (!envioHabilitado() || cfg.modo !== 'ativo') {
-      throw Object.assign(new Error('O envio de estoque para o Mercado Livre e a Shopee está desligado. Nada foi feito. Para sincronizar, ative o envio (modo ATIVO).'), { status: 409, codigo: 'ENVIO_DESLIGADO' })
-    }
-    const t = { rodando: true, fase: 'iniciando', iniciado_em: agora().toISOString(), terminado_em: null, usuario_id: usuarioId || null, total: null, verificados: 0,
+    if (reservando.has(empresaId)) return reservando.get(empresaId)   // dois cliques ao mesmo tempo → a MESMA execução
+    let liberar
+    reservando.set(empresaId, new Promise((ok) => { liberar = ok }).then(() => trabalhos.get(empresaId)))
+    try {
+      const cfg = await lerConfig(empresaId)
+      if (!envioHabilitado() || cfg.modo !== 'ativo') {
+        throw Object.assign(new Error('O envio de estoque para o Mercado Livre e a Shopee está desligado. Nada foi feito. Para sincronizar, ative o envio (modo ATIVO).'), { status: 409, codigo: 'ENVIO_DESLIGADO' })
+      }
+      return comecar({ empresaId, usuarioId, skus })
+    } finally { reservando.delete(empresaId); liberar() }
+  }
+  const reservando = new Map()
+  function comecar({ empresaId, usuarioId, skus }) {
+    const lista = Array.isArray(skus) ? [...new Set(skus.map((x) => String(x || '').trim()).filter(Boolean))] : null
+    if (lista && !lista.length) throw Object.assign(new Error('Nenhum produto para reprocessar.'), { status: 400 })
+    if (lista && lista.length > 5000) throw Object.assign(new Error('No máximo 5.000 produtos por reprocessamento.'), { status: 400 })
+    const t = { rodando: true, fase: 'iniciando', tipo: lista ? 'reprocessar' : 'tudo', skus: lista, iniciado_em: agora().toISOString(), terminado_em: null, usuario_id: usuarioId || null, total: null, verificados: 0,
       a_atualizar: 0, processados: 0, repetidos: 0, ja_certos: 0, bloqueados_conferencia: [], candidatas: [], enfileiradas: new Set(), ultimaFila: null,
       resultado: { atualizados: 0, erros: 0, bloqueados: 0, nao_processados: 0 }, detalhes: [], erro: null, interromper: false, aguardando_ate: null }
     trabalhos.set(empresaId, t)
-    log(`🔄 [ESTOQUE] sincronizar todo o estoque — empresa ${empresaId}: iniciado por ${usuarioId || '-'}`)
+    log(`🔄 [ESTOQUE] ${lista ? `reprocessar ${lista.length} produto(s)` : 'sincronizar todo o estoque'} — empresa ${empresaId}: iniciado por ${usuarioId || '-'}`)
     executar(t, empresaId)
       .catch((e) => { t.erro = e.message; t.fase = 'falhou'; log(`❌ [ESTOQUE] sincronizar todo o estoque ${empresaId}: ${e.message}`) })
       .finally(() => { t.rodando = false; t.terminado_em = agora().toISOString() })
@@ -154,7 +168,7 @@ function criarSincronizacaoTotal({ sb, q, rpc, conferir, processarFila, lerConfi
   function status(empresaId) {
     const t = trabalhos.get(empresaId)
     if (!t) return { rodando: false, fase: null }
-    return { rodando: t.rodando, fase: t.fase, iniciado_em: t.iniciado_em, terminado_em: t.terminado_em, interrompendo: t.interromper && t.rodando,
+    return { rodando: t.rodando, fase: t.fase, tipo: t.tipo, produtos: t.skus ? t.skus.length : null, iniciado_em: t.iniciado_em, terminado_em: t.terminado_em, interrompendo: t.interromper && t.rodando,
       total: t.total, verificados: t.verificados, a_atualizar: t.a_atualizar, processados: t.processados, aguardando_ate: t.aguardando_ate,
       resultado: t.resultado, erro: t.erro, detalhes: t.rodando ? [] : t.detalhes }
   }
