@@ -1,7 +1,10 @@
 // Estoque Central — chamadas às plataformas (Mercado Livre e Shopee).
 //
 // Só usa endpoints e campos que o TMP10 JÁ usa hoje (server.js), sem inventar contrato:
-//   Mercado Livre: GET /items?ids=<até 20>  (campo available_quantity — usado em syncEstoqueML e na importação)
+//   Mercado Livre: GET /items/bulk?ids=<até 20>  (campo available_quantity). 09/12/2026: o multiget antigo GET /items?ids=
+//                  foi DESCONTINUADO pelo ML (HTTP 403 "ResourceDeprecated — client no longer allowed to consume this
+//                  resource"; doc "Itens e buscas": migrar para /items/bulk?ids= até 25/10/2026). Formato novo de cada
+//                  elemento: { id, status_code, body } (o antigo era { code, body }); não encontrado: { id, status_code, error }.
 //                  PUT /items/{id} com { available_quantity }  (era o envio de pushEstoqueParaML)
 //   Shopee:        GET /api/v2/product/get_item_base_info   (stock_info_v2.summary_info.total_available_stock — usado na importação)
 //                  GET /api/v2/product/get_model_list       (model[].stock_info_v2.summary_info.total_available_stock — idem)
@@ -22,6 +25,21 @@
 //   • Shopee: total_available_stock é o número certo para comparar com o estoque enviado (seller_stock)?
 
 const ML_API = 'https://api.mercadolibre.com'
+
+// ── Consulta múltipla de anúncios do ML (substituto oficial do multiget descontinuado) ─────────────────────────────
+// Sem o parâmetro attributes (com ele o ML muda o formato da resposta). No máximo 20 IDs por chamada (mesmo lote de antes).
+const urlItensML = (ids) => `${ML_API}/items/bulk?ids=${ids.map((i) => encodeURIComponent(String(i))).join(',')}`
+// Normaliza a resposta: [{ id, codigo, corpo }]. Aceita o formato novo ({ id, status_code, body }) e, por segurança, o
+// antigo ({ code, body }) — o código decide pelo status de CADA elemento; elemento sem corpo/ID nunca vira anúncio.
+function entradasItensML(data) {
+  return (Array.isArray(data) ? data : []).map((e) => {
+    const corpo = e && e.body && typeof e.body === 'object' ? e.body : null
+    const st = e ? (e.status_code !== undefined && e.status_code !== null ? e.status_code : e.code) : null
+    const id = e && e.id !== undefined && e.id !== null ? String(e.id) : (corpo && corpo.id ? String(corpo.id) : null)
+    return { id, codigo: st === undefined || st === null ? null : Number(st), corpo, erro: corpo ? null : (e && (e.error || e.message)) || null }
+  })
+}
+const endpointDescontinuado = (corpo) => /deprecat/i.test(typeof corpo === 'string' ? corpo : JSON.stringify(corpo || {}))
 
 class ErroPlataforma extends Error {
   // tipo: 'temporario' (tenta de novo depois) | 'permanente' (precisa de atenção) | 'token' (renovar e tentar 1 vez)
@@ -60,6 +78,8 @@ function classificarErroHttp(e, contexto) {
   const dados = corpo && typeof corpo === 'object' ? corpo : null
   if (!st) return new ErroPlataforma(msg, { tipo: 'temporario', http: null, resposta: resumir(e && e.message), categoria: 'comunicacao' })
   if (st === 401) return new ErroPlataforma(msg, { tipo: 'token', http: st, resposta: resumir(corpo), categoria: 'autenticacao', dados })
+  // 403 "ResourceDeprecated": o ENDPOINT foi descontinuado pelo ML (não é token nem permissão). Permanente: não repete sozinho.
+  if (st === 403 && endpointDescontinuado(corpo)) return new ErroPlataforma(`ENDPOINT DESCONTINUADO PELO MERCADO LIVRE — ${msg}`, { tipo: 'permanente', http: st, resposta: resumir(corpo), categoria: 'endpoint_descontinuado', dados })
   if (st === 429 || st >= 500) return new ErroPlataforma(msg, { tipo: 'temporario', http: st, resposta: resumir(corpo), categoria: 'comunicacao', dados })
   return new ErroPlataforma(msg, { tipo: 'permanente', http: st, resposta: resumir(corpo), categoria: st === 403 ? 'autenticacao' : 'negocio', dados })
 }
@@ -96,12 +116,12 @@ function criarMercadoLivre({ axios, getToken, refreshToken, timeout = 8000 }) {
     if (!ids.length) return new Map()
     if (ids.length > 20) throw new Error('lerAnuncios: no máximo 20 por vez')
     return comToken(conta, async (token) => {
-      const { data } = await axios.get(`${ML_API}/items?ids=${ids.map(encodeURIComponent).join(',')}`, { headers: { Authorization: `Bearer ${token}` }, timeout })
+      const { data } = await axios.get(urlItensML(ids), { headers: { Authorization: `Bearer ${token}` }, timeout })
       const mapa = new Map(); const recusas = []
-      for (const entrada of (Array.isArray(data) ? data : [])) {
-        const corpo = entrada && entrada.body
+      for (const entrada of entradasItensML(data)) {
+        const corpo = entrada.corpo
         const id = corpo && corpo.id ? String(corpo.id) : null
-        if (!entrada || entrada.code !== 200 || !id) { recusas.push(`${entrada && entrada.code}: ${resumir(corpo)}`); continue }
+        if (entrada.codigo !== 200 || !id || (entrada.id && entrada.id !== id)) { recusas.push(`${entrada.codigo}: ${resumir(corpo || entrada.erro)}`); continue }
         mapa.set(id, {
           quantidade: Number.isFinite(Number(corpo.available_quantity)) && corpo.available_quantity !== null ? Number(corpo.available_quantity) : null,
           // PRECISA CONFIRMAR: "variations" — só usado para BLOQUEAR envio em anúncio com variação
@@ -126,7 +146,7 @@ function criarMercadoLivre({ axios, getToken, refreshToken, timeout = 8000 }) {
       // anúncio que o ML não devolveu para esta conta (de outra conta, apagado, sem permissão)
       for (const id of ids) if (!mapa.has(String(id))) mapa.set(String(id), { erro: `ML não devolveu o anúncio ${id} para a conta ${conta.nickname}${recusas.length ? ' (' + recusas.join(' | ').slice(0, 400) + ')' : ''}` })
       return mapa
-    }, `ML GET /items (${conta.nickname})`)
+    }, `ML GET /items/bulk (${conta.nickname})`)
   }
 
   // Envia o número absoluto para um anúncio SEM variação (contrato já usado pelo TMP10)
@@ -373,4 +393,4 @@ function criarShopee({ axios, host, partnerId, assinar, getToken, refreshToken, 
   return { lerItens, lerModelos, enviar, lerPromocoes, ehSandbox, buscarPedidos, detalharPedidos }
 }
 
-module.exports = { criarMercadoLivre, criarShopee, ErroPlataforma, classificarErroHttp, resumir, motivosFalha, reservaDoTexto, skuDeclaradoML }
+module.exports = { criarMercadoLivre, criarShopee, ErroPlataforma, classificarErroHttp, resumir, motivosFalha, reservaDoTexto, skuDeclaradoML, urlItensML, entradasItensML }
