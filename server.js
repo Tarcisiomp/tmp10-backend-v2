@@ -237,7 +237,7 @@ app.use(inteligencia.router)
 // o número do TMP10 por uma fila. ENVIO REAL só com ESTOQUE_ENVIO_HABILITADO=1 E a empresa em 'piloto' (SKUs da
 // lista) ou 'ativo' — fora disso tudo roda em SIMULAÇÃO (nada é enviado ao Mercado Livre / Shopee).
 const { criarServicoEstoque } = require('./src/estoque/servico')
-const { criarMercadoLivre, criarShopee } = require('./src/estoque/plataformas')
+const { criarMercadoLivre, criarShopee, urlItensML, entradasItensML } = require('./src/estoque/plataformas')
 const { criarRotasEstoque } = require('./src/estoque/rotas')
 const estoque = criarServicoEstoque({
   sb,
@@ -2701,17 +2701,14 @@ async function rodarImportProducts(empresa_id) {
           if (!data.results?.length) break
         } while (scrollId && allIds.length < 2000)
 
-        // Busca detalhes em lotes de 20 (multiget)
+        // Busca detalhes em lotes de 20 — GET /items/bulk?ids= (09/12/2026: o multiget /items?ids= foi descontinuado pelo ML)
         for (let i = 0; i < allIds.length; i += 20) {
           const batchIds = allIds.slice(i, i + 20)
           try {
-            const { data: items } = await axios.get(
-              `https://api.mercadolibre.com/items?ids=${batchIds.join(',')}`,
-              { headers: { Authorization: `Bearer ${token}` } }
-            )
-            for (const entry of items || []) {
-              if (entry.code !== 200) continue
-              const item = entry.body
+            const { data: items } = await axios.get(urlItensML(batchIds), { headers: { Authorization: `Bearer ${token}` } })
+            for (const entry of entradasItensML(items)) {
+              if (entry.codigo !== 200 || !entry.corpo || !entry.corpo.id) continue
+              const item = entry.corpo
               const skuAttr = (item.attributes || []).find(a => a.id === 'SELLER_SKU')
               const skuReal = skuAttr?.value_name || item.seller_custom_field || null
               const sku = String(skuReal || item.id).trim()
