@@ -71,9 +71,11 @@ test('venda nova do ML (não Full): baixa pelo serviço oficial, com a referênc
 test('importar produtos do ML: produto que já existe NÃO tem o estoque sobrescrito; produto novo começa com o número do anúncio', async () => {
   registro.axiosGet = async (url) => {
     if (url.includes('/items/search')) return url.includes('scroll_id') ? { data: { results: [] } } : { data: { results: ['MLB1', 'MLB2'], scroll_id: 's1' } }
-    if (url.includes('/items?ids=')) return { data: [
-      { code: 200, body: { id: 'MLB1', title: 'Existe', available_quantity: 7, attributes: [{ id: 'SELLER_SKU', value_name: 'EXISTE' }] } },
-      { code: 200, body: { id: 'MLB2', title: 'Novo', available_quantity: 9, attributes: [{ id: 'SELLER_SKU', value_name: 'NOVO' }] } }] }
+    // 09/12/2026: multiget antigo descontinuado pelo ML (403); a importação usa GET /items/bulk?ids= ({ id, status_code, body })
+    if (url.includes('/items?ids=')) throw Object.assign(new Error('HTTP 403'), { response: { status: 403, data: { message: 'Resource deprecated - client no longer allowed to consume this resource', error: 'ResourceDeprecated' } } })
+    if (url.includes('/items/bulk?ids=')) return { data: [
+      { id: 'MLB1', status_code: 200, body: { id: 'MLB1', title: 'Existe', available_quantity: 7, attributes: [{ id: 'SELLER_SKU', value_name: 'EXISTE' }] } },
+      { id: 'MLB2', status_code: 200, body: { id: 'MLB2', title: 'Novo', available_quantity: 9, attributes: [{ id: 'SELLER_SKU', value_name: 'NOVO' }] } }] }
     return { data: {} }
   }
   await chamar(app, 'POST', '/api/ml/import-products', { headers: { 'x-admin-token': TOKEN_ADMIN }, body: { empresa_id: A } })
