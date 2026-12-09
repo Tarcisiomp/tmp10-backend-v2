@@ -47,9 +47,16 @@ const { criarAgrupamento } = require('./agrupamento')
 const { criarFull } = require('./full')
 const { criarDiagnostico } = require('./diagnostico')
 const { criarRevisao } = require('./revisao')
+// 08/12/2026: 999 ou mais = quantidade suspeita (número de preenchimento), a menos que uma pessoa a tenha definido
+const LIMITE_SUSPEITO = 999
+const ORIGENS_DEFINIDAS_POR_PESSOA = ['ajuste_manual', 'revisao_contagem', 'cadastro_estoque_inicial']
+const { criarAtivacao } = require('./ativacao')
 const inteiro = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Math.trunc(Number(v)))
 
 function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitado = () => false, permitirSandbox = false,
+  // 08/12/2026: a Shopee só recebe envio REAL com ESTOQUE_SHOPEE_ENVIO_HABILITADO=1 (liga depois que o app for aprovado e as
+  // credenciais de produção estiverem no Railway). Desligada: os anúncios da Shopee ficam em SIMULAÇÃO, mesmo no modo ATIVO.
+  envioShopeeHabilitado = () => process.env.ESTOQUE_SHOPEE_ENVIO_HABILITADO === '1',
   agendar = true, esperaEntreEnviosMs = 300, limiteAjusteMassa = 999 }) {
   const dormir = (ms) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve())
 
@@ -264,8 +271,26 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
   // real só com ESTOQUE_ENVIO_HABILITADO=1 E (empresa 'ativo' OU 'piloto' com o SKU na lista, comparação exata).
   // { agrupado: true } = anúncio que pertence ao SKU por AGRUPAMENTO (vínculo com outro SKU original): em PILOTO ele
   // NUNCA herda a autorização do principal — só os anúncios com o próprio SKU do piloto recebem envio real.
-  function decidirEnvio(cfg, sku, { agrupado = false } = {}) {
+  // SKU que o anúncio declara × SKU do vínculo: diferente = bloqueio (texto); vazio ou igual = null
+  function skuDivergente(declarado, doVinculo) {
+    const d = declarado === null || declarado === undefined ? '' : String(declarado).trim()
+    const v = doVinculo === null || doVinculo === undefined ? '' : String(doVinculo).trim()
+    if (!d || !v || d === v) return null
+    return `SKU DIFERENTE: o anúncio declara o SKU "${d}", mas o vínculo do TMP10 é "${v}" — nada enviado. Corrija o SKU no anúncio ou o vínculo no TMP10.`
+  }
+  const skuDeclaradoShopee = (l, variacao) => { const b = l && l.bruto ? l.bruto : null; const v = b ? (variacao ? b.model_sku : b.item_sku) : null; return v ? String(v).trim() : null }
+  // O número atual foi DEFINIDO por uma pessoa? (último movimento "definir" do SKU = ajuste manual, contagem ou estoque inicial,
+  // com usuário). Vendas/cancelamentos depois dele só somam/subtraem — continuam valendo.
+  async function saldoDefinidoPorPessoa(empresaId, sku) {
+    const m = await q(sb.from('estoque_movimentos').select('origem, usuario_id, tipo, aplicado').eq('empresa_id', empresaId).eq('sku', sku).eq('tipo', 'definir').eq('aplicado', true)
+      .order('criado_em', { ascending: false }).limit(1), 'último movimento definir')
+    const u = m && m[0]
+    return !!(u && u.usuario_id && ORIGENS_DEFINIDAS_POR_PESSOA.includes(u.origem))
+  }
+
+  function decidirEnvio(cfg, sku, { agrupado = false, destino = null } = {}) {
     if (!envioHabilitado()) return { real: false, motivo: 'envio desligado no servidor (ESTOQUE_ENVIO_HABILITADO≠1)' }
+    if (destino === 'shopee' && !envioShopeeHabilitado()) return { real: false, motivo: 'Shopee aguardando liberação (ESTOQUE_SHOPEE_ENVIO_HABILITADO≠1)' }
     if (cfg.modo === 'ativo') return { real: true, motivo: 'modo ativo' }
     if (cfg.modo === 'piloto' && agrupado) return { real: false, motivo: 'anúncio agrupado — em PILOTO só o anúncio com o próprio SKU do piloto recebe envio real' }
     if (cfg.modo === 'piloto') return (cfg.skus_piloto || []).includes(sku) ? { real: true, motivo: 'SKU no piloto' } : { real: false, motivo: 'SKU fora do piloto' }
@@ -343,9 +368,14 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
       return concluir('bloqueado', { alvo, erro: item.destino === 'shopee' ? 'anúncio com vendas FBS (Full da Shopee) — estoque fica com a Shopee' : 'anúncio com vendas Full — estoque fica com o Mercado Livre' })
     }
     if (item.destino === 'shopee' && shopee.ehSandbox() && !permitirSandbox) return concluir('bloqueado', { alvo, erro: 'SHOPEE_HOST aponta para o ambiente de TESTE (sandbox) — envio bloqueado' })
+    // 3b) 08/12/2026 — QUANTIDADE SUSPEITA: 999 ou mais só é enviada se o número foi DEFINIDO por uma pessoa (ajuste manual,
+    // contagem ou estoque inicial, com usuário). Saldo antigo/importado (ex.: 9.999 de preenchimento) nunca vai sozinho.
+    if (alvo >= LIMITE_SUSPEITO && !(await saldoDefinidoPorPessoa(item.empresa_id, item.sku))) {
+      return concluir('bloqueado', { alvo, erro: `QUANTIDADE SUSPEITA: o TMP10 tem ${alvo} (999 ou mais) e esse número não foi definido por uma contagem/ajuste manual — nada enviado. Confira a peça e use "Revisar contagem" (ou o ajuste manual) para confirmar o número.` })
+    }
     // 4) modo de envio
     const cfg = await lerConfig(item.empresa_id)
-    const decisao = decidirEnvio(cfg, item.sku, { agrupado: !!(destino.link && destino.link.sku && destino.link.sku !== item.sku) })
+    const decisao = decidirEnvio(cfg, item.sku, { agrupado: !!(destino.link && destino.link.sku && destino.link.sku !== item.sku), destino: item.destino })
     if (!decisao.real) return concluir('simulado', { alvo, erro: `SIMULAÇÃO — enviaria ${alvo}. Não enviado: ${decisao.motivo}` })
     // 5) proteção contra loop: envios demais no mesmo anúncio em pouco tempo
     const desde = new Date(Date.now() - LIMITE_LOOP.minutos * 60000).toISOString()
@@ -360,6 +390,9 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
         const antes = (await ml.lerAnuncios(destino.conta, [item.anuncio_id])).get(item.anuncio_id)
         if (!antes || antes.erro) return concluir('erro', { alvo, erro: (antes && antes.erro) || 'anúncio não encontrado no Mercado Livre' })
         if (antes.variacoes > 0) return concluir('bloqueado', { alvo, erro: `anúncio com ${antes.variacoes} variação(ões) no ML — PRECISA CONFIRMAR o envio por variação` })
+        // 08/12/2026 — vínculo validado: o anúncio tem de declarar o MESMO SKU do vínculo (SKU original, se agrupado)
+        const skuErrado = skuDivergente(antes.sku_declarado, destino.link.sku)
+        if (skuErrado) return concluir('bloqueado', { alvo, erro: skuErrado })
         // 2026-11-25: Full = logística Full OU saldo no Full (regra única em full.classificarEnvioML). Anúncio com Full
         // habilitado mas VAZIO, que vende do depósito, é NORMAL e recebe o principal. Na dúvida (indefinido), NÃO envia.
         const cls = await full.classificarEnvioML(destino.conta, antes, item.anuncio_id)
@@ -376,6 +409,8 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
       const lerShopee = () => item.variacao_id ? shopee.lerModelos(destino.conta, item.anuncio_id) : shopee.lerItens(destino.conta, [item.anuncio_id])
       const antesSh = (await lerShopee()).get(item.variacao_id || item.anuncio_id)
       if (!antesSh || antesSh.quantidade === null) return concluir('erro', { alvo, erro: `item${item.variacao_id ? '/variação' : ''} não encontrado na loja Shopee ${destino.conta.nickname} — envio não feito` })
+      const skuErradoSh = skuDivergente(skuDeclaradoShopee(antesSh, !!item.variacao_id), destino.link.sku)
+      if (skuErradoSh) return concluir('bloqueado', { alvo, erro: skuErradoSh })
       // estoque no armazém da Shopee (FBS): o anúncio é atendido pela Shopee — o TMP10 não envia (mesma regra do Full do ML)
       if (antesSh.fbs > 0) return concluir('bloqueado', { alvo, erro: `item/variação com ${antesSh.fbs} unidade(s) no armazém da Shopee (FBS) — o estoque FBS fica com a Shopee; o TMP10 não envia o estoque normal para ele` })
       if (!item.variacao_id && antesSh.tem_variacao) return concluir('bloqueado', { alvo, erro: 'item com variações na Shopee, mas o vínculo está sem model_id — vincule a variação certa (envio não feito)' })
@@ -464,12 +499,14 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
       const p = produtos.get(base.sku)
       const chave = `${base.destino}:${base.conta_ref}:${base.anuncio_id}:${base.variacao_id}`
       const f = filaPor.get(chave)
-      const envioAgora = decidirEnvio(cfgAgora, base.sku, { agrupado: !!base.sku_original })
+      const envioAgora = decidirEnvio(cfgAgora, base.sku, { agrupado: !!base.sku_original, destino: base.destino })
       const linha = { ...base, chave, nome: p ? p.name : null, tmp10: p ? p.estoque_atual : null, plataforma_qtd: leitura && !leitura.erro ? leitura.quantidade : null,
         fila_status: f ? f.status : null, fila_erro: f ? f.ultimo_erro : null, fila_atualizado_em: f ? f.atualizado_em : null,
         // decisão com a configuração de AGORA (o texto da fila é do último processamento e pode ser de antes do piloto)
         envio_agora: envioAgora,
-        fila_desatualizada: !!(f && f.status === 'simulado' && envioAgora.real) }
+        fila_desatualizada: !!(f && f.status === 'simulado' && envioAgora.real),
+        // SKU que o anúncio declara (só leitura; a fila bloqueia o envio se for diferente do vínculo)
+        sku_declarado: leitura && !leitura.erro ? (base.destino === 'shopee' ? skuDeclaradoShopee(leitura, !!base.variacao_id) : (leitura.sku_declarado ?? null)) : null }
       if (!p) linha.situacao = 'sem_produto'
       else if (p.duplicado) linha.situacao = 'sku_duplicado'
       else if (p.estoque_atual === null || p.estoque_atual === undefined) linha.situacao = 'sem_estoque_oficial'
@@ -677,7 +714,7 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
         else cat = 'nao_conferido'
       }
       categorias[cat]++
-      if (cat !== 'bloqueado') { if (decidirEnvio(cfgAgora, d.sku, { agrupado: !!(d.sku_original && d.sku_original !== d.sku) }).real) envioReal++; else envioSimulado++ }
+      if (cat !== 'bloqueado') { if (decidirEnvio(cfgAgora, d.sku, { agrupado: !!(d.sku_original && d.sku_original !== d.sku), destino: d.destino }).real) envioReal++; else envioSimulado++ }
       if (motivo) motivosBloqueio[motivo] = (motivosBloqueio[motivo] || 0) + 1
       if (porSku.has(d.sku)) porSku.get(d.sku).anuncios++
     }
@@ -764,7 +801,7 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
       log(`[ESTOQUE] painel: ${e.message}`)
     }
     const movimentos = await q(sb.from('estoque_movimentos').select('id, sku, estoque_anterior, estoque_novo, quantidade, origem, motivo, aplicado, observacao, criado_em').eq('empresa_id', empresaId).order('criado_em', { ascending: false }).limit(50), 'movimentos')
-    return { config, envio_habilitado: envioHabilitado(), shopee_sandbox: shopee.ehSandbox(), fila: fila || [], fila_contagem: contagem,
+    return { config, envio_habilitado: envioHabilitado(), envio_shopee_habilitado: !!envioShopeeHabilitado(), shopee_sandbox: shopee.ehSandbox(), fila: fila || [], fila_contagem: contagem,
       divergencias: divergencias || [], divergencias_erro: divergenciasErro, divergencias_legado_abertas: await contarLegado(empresaId), movimentos: movimentos || [] }
   }
 
@@ -828,7 +865,7 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
           message: o.message ?? (o.resposta && o.resposta.message) ?? null,
           failure_list: o.failure_list || (o.resposta && o.resposta.response && o.resposta.response.failure_list) || [], texto: typeof j === 'string' ? j : null }
       })
-      const linha = { ...base, sku_original: l.sku, fila: fila[0] || null, tentativas, envio_agora: decidirEnvio(cfg, sku, { agrupado: l.sku !== sku }) }
+      const linha = { ...base, sku_original: l.sku, fila: fila[0] || null, tentativas, envio_agora: decidirEnvio(cfg, sku, { agrupado: l.sku !== sku, destino: 'shopee' }) }
       const conta = contas.find((c) => c.active === true && String(c.ml_user_id) === base.shop_id)
       if (!conta) { anuncios.push({ ...linha, erro: 'loja Shopee não conectada/ativa nesta empresa', conclusao: { pode_enviar: false, motivo: 'loja não conectada' } }); continue }
       linha.loja = conta.nickname
@@ -869,7 +906,7 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
     const recente = await q(sb.from('estoque_sync_log').select('id').eq('fila_id', filaId).not('http_status', 'is', null).gte('criado_em', desde).limit(1), 'tentativa recente')
     if ((recente || []).length) throw Object.assign(new Error('Houve um envio para este anúncio há menos de 1 minuto — aguarde antes de tentar de novo.'), { status: 429 })
     const gTentar = await grupos.carregar(empresaId)
-    const envioAgora = decidirEnvio(await lerConfig(empresaId), f.sku, { agrupado: !!gTentar.doAnuncio('shopee', f.anuncio_id, f.variacao_id || '') })
+    const envioAgora = decidirEnvio(await lerConfig(empresaId), f.sku, { agrupado: !!gTentar.doAnuncio('shopee', f.anuncio_id, f.variacao_id || ''), destino: 'shopee' })
     await q(sb.from('estoque_sync_fila').update({ status: 'pendente', tentativas: 0, proxima_tentativa: new Date().toISOString(), atualizado_em: new Date().toISOString() })
       .eq('id', filaId).eq('empresa_id', empresaId).not('status', 'in', '(pendente,enviando)'), 'tentar 1 vez')
     log(`🔁 [ESTOQUE] tentativa manual (1 vez) — fila ${filaId}, SKU ${f.sku}: ${envioAgora.real ? 'envio real' : 'simulação'} (${envioAgora.motivo})`)
@@ -929,7 +966,7 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
         if (linha.tipo === 'normal' && await rpc('estoque_anuncio_tem_full', { p_empresa: empresaId, p_anuncio: d.anuncio_id, p_dias: 90 }))
           Object.assign(linha, { tipo: 'full', motivo: 'vendas Full/FBS nos últimos 90 dias' })
       } catch (e) { Object.assign(linha, { tipo: 'erro_consulta', consulta: 'anuncio', motivo: `leitura do anúncio falhou: ${e.message}`, plataforma_agora: linha.plataforma_agora ?? null }) }
-      const decisao = decidirEnvio(cfg, sku, { agrupado: linha.papel === 'secundario' })
+      const decisao = decidirEnvio(cfg, sku, { agrupado: linha.papel === 'secundario', destino: linha.plataforma })
       linha.proximo_envio = alvo === null ? { acao: 'bloqueado', texto: 'produto sem estoque oficial' }
         : linha.tipo === 'erro_consulta' ? { acao: 'erro_consulta', texto: `não recebe agora (erro de consulta, NÃO é Full): ${linha.motivo}` }
         : linha.tipo !== 'normal' ? { acao: 'bloqueado', texto: `não recebe: ${linha.motivo}` }
@@ -977,9 +1014,11 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
   // Diagnóstico único (só leitura) antes de agrupar — mesmas regras da prévia
   // Revisão manual auditada (contagem) e devolução recebida — nada automático
   const revisao = criarRevisao({ sb, q, grupos, movimentar, lerConfig, log })
+  // Auditoria para ativar a sincronização (só leitura) — 08/12/2026
+  const ativacao = criarAtivacao({ sb, q, grupos, conferir, full, lerConfig, envioHabilitado, envioShopeeHabilitado, log })
   const diagnostico = criarDiagnostico({ sb, ml, grupos, q, lerConfig, envioHabilitado, agrupamento, ajusteMassa, full, log })
 
-  return { grupos, agrupamento, full, diagnostico, revisao, registrarPendenciaVenda, ajusteMassa, diagnosticoShopee, tentarShopeeUmaVez, movimentar, registrarVenda, registrarCancelamento, ajustar, estoqueInicial, enfileirarSku, processarMovimentosPendentes, processarFila, processarItem,
+  return { grupos, agrupamento, full, diagnostico, revisao, ativacao, registrarPendenciaVenda, ajusteMassa, diagnosticoShopee, tentarShopeeUmaVez, movimentar, registrarVenda, registrarCancelamento, ajustar, estoqueInicial, enfileirarSku, processarMovimentosPendentes, processarFila, processarItem,
     conferir, iniciarConferencia, statusConferencia, conferirTodas, previa, sincronizar, diagnosticoEnvio, resolverDivergencia, salvarConfig, lerConfig, painel,
     movimentosDoSku, liberarPausa, agendarProcessamento }
 }
