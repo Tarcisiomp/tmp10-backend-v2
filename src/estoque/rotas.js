@@ -41,7 +41,7 @@ function criarRotasEstoque({ sb, estoque, autenticar, exigirPapel, log = console
   // Versão do módulo de estoque publicada (SEM login; não expõe dados): serve para conferir, depois do deploy, se o
   // Railway está rodando o código novo — antes de publicar a interface. commit = RAILWAY_GIT_COMMIT_SHA (variável do Railway).
   router.get('/api/estoque/versao', (req, res) => res.json({ ok: true, modulo: 'estoque', versao: VERSAO_ESTOQUE, agrupamento: true,
-    agrupamento_produtos: true, estoque_full_por_anuncio: true, diagnostico: true, revisao: true, agrupamento_quantidade: true, revisao_sem_envio: false, sincronizacao_central_automatica: true, importacao_plataforma: false, estoque_inicial_oficial: true, alteracao_direta_bloqueada: true, alteracao_direta_nunca_enviada: true, devolucao_manual: true, correcao: '2026-12-08-liberacao-sincronizacao', auditoria_ativacao: true, shopee_envio_separado: true, bloqueio_quantidade_suspeita: true, bloqueio_sku_diferente: true, agrupamento_saiu_do_full: true, agrupamento_salvar: true, full_por_logistica_e_saldo: true, diagnostico_envio: true, erro_consulta_nao_e_full: true, estoque_por_origem: true, arquivos: ARQUIVOS_ESTOQUE, commit: process.env.RAILWAY_GIT_COMMIT_SHA ? String(process.env.RAILWAY_GIT_COMMIT_SHA).slice(0, 7) : null }))
+    agrupamento_produtos: true, estoque_full_por_anuncio: true, diagnostico: true, revisao: true, agrupamento_quantidade: true, revisao_sem_envio: false, sincronizacao_central_automatica: true, importacao_plataforma: false, estoque_inicial_oficial: true, alteracao_direta_bloqueada: true, alteracao_direta_nunca_enviada: true, devolucao_manual: true, correcao: '2026-12-09-sincronizar-tudo', sincronizar_tudo: true, ml_items_bulk: true, auditoria_ativacao: true, shopee_envio_separado: true, bloqueio_quantidade_suspeita: true, bloqueio_sku_diferente: true, agrupamento_saiu_do_full: true, agrupamento_salvar: true, full_por_logistica_e_saldo: true, diagnostico_envio: true, erro_consulta_nao_e_full: true, estoque_por_origem: true, arquivos: ARQUIVOS_ESTOQUE, commit: process.env.RAILWAY_GIT_COMMIT_SHA ? String(process.env.RAILWAY_GIT_COMMIT_SHA).slice(0, 7) : null }))
   const responder = (fn) => async (req, res) => {
     try {
       const r = await fn(req, res)
@@ -173,6 +173,14 @@ function criarRotasEstoque({ sb, estoque, autenticar, exigirPapel, log = console
     return { conferencia: { rodando: t.rodando, iniciado_em: t.iniciado_em } }
   }))
   router.get('/api/estoque/conferir/status', ...admin, responder(async (req) => ({ conferencia: estoque.statusConferencia(req.empresaId) })))
+
+  // 🔄 SINCRONIZAR TODO O ESTOQUE (botão único) — inicia em segundo plano; a tela acompanha; pode interromper
+  router.post('/api/estoque/sincronizar-tudo', ...admin, responder(async (req) => {
+    await estoque.sincronizacaoTotal.iniciar({ empresaId: req.empresaId, usuarioId: req.usuario.id })
+    return { sincronizacao: estoque.sincronizacaoTotal.status(req.empresaId) }
+  }))
+  router.get('/api/estoque/sincronizar-tudo', ...admin, responder(async (req) => ({ sincronizacao: estoque.sincronizacaoTotal.status(req.empresaId) })))
+  router.post('/api/estoque/sincronizar-tudo/interromper', ...admin, responder(async (req) => { estoque.sincronizacaoTotal.interromper(req.empresaId); return { sincronizacao: estoque.sincronizacaoTotal.status(req.empresaId) } }))
 
   // 🔎 Auditoria para ATIVAR a sincronização (08/12/2026) — SÓ LEITURA: todos os produtos e vínculos, elegíveis × bloqueados
   router.post('/api/estoque/ativacao/auditoria', ...admin, responder(async (req) => {

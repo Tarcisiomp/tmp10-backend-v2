@@ -51,12 +51,14 @@ const { criarRevisao } = require('./revisao')
 const LIMITE_SUSPEITO = 999
 const ORIGENS_DEFINIDAS_POR_PESSOA = ['ajuste_manual', 'revisao_contagem', 'cadastro_estoque_inicial']
 const { criarAtivacao } = require('./ativacao')
+const { criarSincronizacaoTotal } = require('./sincronizacaoTotal')
 const inteiro = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Math.trunc(Number(v)))
 
 function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitado = () => false, permitirSandbox = false,
   // 08/12/2026: a Shopee só recebe envio REAL com ESTOQUE_SHOPEE_ENVIO_HABILITADO=1 (liga depois que o app for aprovado e as
   // credenciais de produção estiverem no Railway). Desligada: os anúncios da Shopee ficam em SIMULAÇÃO, mesmo no modo ATIVO.
   envioShopeeHabilitado = () => process.env.ESTOQUE_SHOPEE_ENVIO_HABILITADO === '1',
+  opcoesSincronizacaoTotal = null,   // só testes (tempo de pausa/espera)
   agendar = true, esperaEntreEnviosMs = 300, limiteAjusteMassa = 999 }) {
   const dormir = (ms) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve())
 
@@ -1016,9 +1018,11 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
   const revisao = criarRevisao({ sb, q, grupos, movimentar, lerConfig, log })
   // Auditoria para ativar a sincronização (só leitura) — 08/12/2026
   const ativacao = criarAtivacao({ sb, q, grupos, conferir, full, lerConfig, envioHabilitado, envioShopeeHabilitado, log })
+  // 🔄 Sincronizar TODO o estoque — botão único (09/12/2026): verifica, atualiza em lotes, tenta de novo, pode interromper
+  const sincronizacaoTotal = criarSincronizacaoTotal({ sb, q, rpc, conferir, processarFila, lerConfig, envioHabilitado, log, ...(opcoesSincronizacaoTotal || {}) })
   const diagnostico = criarDiagnostico({ sb, ml, grupos, q, lerConfig, envioHabilitado, agrupamento, ajusteMassa, full, log })
 
-  return { grupos, agrupamento, full, diagnostico, revisao, ativacao, registrarPendenciaVenda, ajusteMassa, diagnosticoShopee, tentarShopeeUmaVez, movimentar, registrarVenda, registrarCancelamento, ajustar, estoqueInicial, enfileirarSku, processarMovimentosPendentes, processarFila, processarItem,
+  return { grupos, agrupamento, full, diagnostico, revisao, ativacao, sincronizacaoTotal, registrarPendenciaVenda, ajusteMassa, diagnosticoShopee, tentarShopeeUmaVez, movimentar, registrarVenda, registrarCancelamento, ajustar, estoqueInicial, enfileirarSku, processarMovimentosPendentes, processarFila, processarItem,
     conferir, iniciarConferencia, statusConferencia, conferirTodas, previa, sincronizar, diagnosticoEnvio, resolverDivergencia, salvarConfig, lerConfig, painel,
     movimentosDoSku, liberarPausa, agendarProcessamento }
 }
