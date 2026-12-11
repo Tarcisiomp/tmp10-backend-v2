@@ -41,7 +41,7 @@ function criarRotasEstoque({ sb, estoque, autenticar, exigirPapel, log = console
   // Versão do módulo de estoque publicada (SEM login; não expõe dados): serve para conferir, depois do deploy, se o
   // Railway está rodando o código novo — antes de publicar a interface. commit = RAILWAY_GIT_COMMIT_SHA (variável do Railway).
   router.get('/api/estoque/versao', (req, res) => res.json({ ok: true, modulo: 'estoque', versao: VERSAO_ESTOQUE, agrupamento: true,
-    agrupamento_produtos: true, estoque_full_por_anuncio: true, diagnostico: true, revisao: true, agrupamento_quantidade: true, revisao_sem_envio: false, sincronizacao_central_automatica: true, importacao_plataforma: false, estoque_inicial_oficial: true, alteracao_direta_bloqueada: true, alteracao_direta_nunca_enviada: true, devolucao_manual: true, correcao: '2026-12-10-problemas-sincronizacao', problemas_sincronizacao: true, reprocessar_corrigidos: true, ml_politica_403: true, sincronizar_tudo: true, ml_items_bulk: true, auditoria_ativacao: true, shopee_envio_separado: true, bloqueio_quantidade_suspeita: true, bloqueio_sku_diferente: true, agrupamento_saiu_do_full: true, agrupamento_salvar: true, full_por_logistica_e_saldo: true, diagnostico_envio: true, erro_consulta_nao_e_full: true, estoque_por_origem: true, arquivos: ARQUIVOS_ESTOQUE, commit: process.env.RAILWAY_GIT_COMMIT_SHA ? String(process.env.RAILWAY_GIT_COMMIT_SHA).slice(0, 7) : null }))
+    agrupamento_produtos: true, estoque_full_por_anuncio: true, diagnostico: true, revisao: true, agrupamento_quantidade: true, revisao_sem_envio: false, sincronizacao_central_automatica: true, importacao_plataforma: false, estoque_inicial_oficial: true, alteracao_direta_bloqueada: true, alteracao_direta_nunca_enviada: true, devolucao_manual: true, correcao: '2026-12-11-variacoes-zero', ml_variacoes_zero: true, aviso_apos_salvar: true, problemas_sincronizacao: true, reprocessar_corrigidos: true, ml_politica_403: true, sincronizar_tudo: true, ml_items_bulk: true, auditoria_ativacao: true, shopee_envio_separado: true, bloqueio_quantidade_suspeita: true, bloqueio_sku_diferente: true, agrupamento_saiu_do_full: true, agrupamento_salvar: true, full_por_logistica_e_saldo: true, diagnostico_envio: true, erro_consulta_nao_e_full: true, estoque_por_origem: true, arquivos: ARQUIVOS_ESTOQUE, commit: process.env.RAILWAY_GIT_COMMIT_SHA ? String(process.env.RAILWAY_GIT_COMMIT_SHA).slice(0, 7) : null }))
   const responder = (fn) => async (req, res) => {
     try {
       const r = await fn(req, res)
@@ -161,6 +161,9 @@ function criarRotasEstoque({ sb, estoque, autenticar, exigirPapel, log = console
 
   // Diagnóstico ML (SÓ LEITURA): quantidade atual de cada anúncio vinculado — GET /api/estoque/diagnostico-ml?skus=A,B
   router.get('/api/estoque/diagnostico-ml', ...admin, responder(async (req) => ({ diagnostico: await estoque.ajusteMassa.diagnosticoML({ empresaId: req.empresaId, skus: String(req.query.skus || '') }) })))
+
+  // Resultado do envio de um produto (11/12/2026) — a tela mostra depois de salvar o estoque
+  router.get('/api/estoque/sincronizacao-produto', ...admin, responder(async (req) => ({ resultado: await estoque.sincronizacaoDoProduto(req.empresaId, String(req.query.sku || '')) })))
 
   // Histórico de um SKU
   router.get('/api/estoque/movimentos', ...admin, responder(async (req) => ({ movimentos: await estoque.movimentosDoSku(req.empresaId, String(req.query.sku || '')) })))

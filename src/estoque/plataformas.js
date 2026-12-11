@@ -150,7 +150,12 @@ function criarMercadoLivre({ axios, getToken, refreshToken, timeout = 8000, agor
           // prévia do agrupamento para reconhecer o anúncio que SAIU do Full mas manteve o inventory_id antigo (2026-11-16).
           logistica: corpo.shipping && corpo.shipping.logistic_type ? String(corpo.shipping.logistic_type).toLowerCase() : null,
           // user_product_id (modelo "user products" do ML): identifica o estoque POR ORIGEM do anúncio (2026-11-26, só leitura)
-          user_product_id: corpo.user_product_id ? String(corpo.user_product_id) : null
+          user_product_id: corpo.user_product_id ? String(corpo.user_product_id) : null,
+          // 11/12/2026 — variações (doc "Variações": variations[].id, available_quantity, inventory_id; SKU da variação no atributo
+          // SELLER_SKU dela ou em seller_custom_field). Usado no envio do ZERO para todas as variações e no anúncio de variação única.
+          variacoes_detalhe: Array.isArray(corpo.variations) ? corpo.variations.map((v) => ({ id: v && v.id !== undefined && v.id !== null ? String(v.id) : null,
+            quantidade: v && Number.isFinite(Number(v.available_quantity)) && v.available_quantity !== null ? Number(v.available_quantity) : null,
+            inventory_id: v && v.inventory_id ? String(v.inventory_id) : null, sku: skuDeclaradoML(v) })) : []
         })
       }
       // anúncio que o ML não devolveu para esta conta (de outra conta, apagado, sem permissão)
@@ -166,6 +171,17 @@ function criarMercadoLivre({ axios, getToken, refreshToken, timeout = 8000, agor
         { headers: { Authorization: `Bearer ${token}` }, timeout })
       return { http: r && r.status ? r.status : 200 }
     }, `ML PUT /items/${itemId} (${conta.nickname})`)
+  }
+
+  // 11/12/2026 — estoque de anúncio COM VARIAÇÕES (doc "Variações": PUT /items/{id} com "variations", cada uma com o seu id e o
+  // available_quantity novo). Vai SEMPRE a lista completa das variações lidas agora: a que não muda vai só com o id (nunca
+  // é omitida — assim nenhuma variação some). Só id + available_quantity: preço, atributos e fotos NÃO são enviados.
+  async function enviarVariacoes(conta, itemId, variacoes) {
+    const corpo = { variations: variacoes.map((v) => (v.available_quantity === undefined ? { id: Number(v.id) || v.id } : { id: Number(v.id) || v.id, available_quantity: v.available_quantity })) }
+    return comToken(conta, async (token) => {
+      const r = await axios.put(`${ML_API}/items/${encodeURIComponent(itemId)}`, corpo, { headers: { Authorization: `Bearer ${token}` }, timeout })
+      return { http: r && r.status ? r.status : 200, corpo }
+    }, `ML PUT /items/${itemId} variações (${conta.nickname})`)
   }
 
   // Pedidos do vendedor por status, desde uma data (SÓ LEITURA). Mesma URL e parâmetros do syncMLOrders (server.js):
@@ -248,7 +264,7 @@ function criarMercadoLivre({ axios, getToken, refreshToken, timeout = 8000, agor
     }, `ML GET /user-products/${userProductId}/stock (${conta.nickname})`)
   }
 
-  return { lerAnuncios, enviar, buscarPedidos, lerPedido, lerEnvio, lerEstoqueFull, lerEstoqueUserProduct }
+  return { lerAnuncios, enviar, enviarVariacoes, buscarPedidos, lerPedido, lerEnvio, lerEstoqueFull, lerEstoqueUserProduct }
 }
 
 function criarShopee({ axios, host, partnerId, assinar, getToken, refreshToken, timeout = 10000 }) {

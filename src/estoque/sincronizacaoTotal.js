@@ -13,7 +13,7 @@
 
 const BLOQUEIO_DA_CONFERENCIA = {
   full: 'Full / FBS — o estoque fica com a plataforma',
-  variacao_ml: 'anúncio com variações no Mercado Livre (fora desta versão)',
+  variacao_ml: 'anúncio com várias variações vinculado como um produto — só o zero é enviado',
   sem_estoque_oficial: 'produto sem estoque oficial (pendente de contagem)',
   sem_produto: 'SKU do vínculo não cadastrado no TMP10',
   sku_duplicado: 'SKU cadastrado mais de uma vez',

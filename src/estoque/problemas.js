@@ -28,7 +28,7 @@ const TIPOS = {
   RESERVA_SHOPEE: ['bloqueado', 'Reserva de promoção da Shopee maior que o TMP10', 'Reduza a reserva ou tire o item da promoção na Shopee.'],
   FULL_INCERTO: ['bloqueado', 'Não foi possível confirmar se é Full', 'Tente de novo depois; sem confirmar, o TMP10 não envia.'],
   FULL_FBS: ['bloqueado', 'Full / FBS — estoque controlado pela plataforma', 'Nada a fazer: o estoque próprio nunca é enviado para Full/FBS.'],
-  VARIACAO_ML: ['bloqueado', 'Anúncio com variações no Mercado Livre (ainda não suportado)', 'Aguardando o suporte a variações (plano apresentado). Nada é enviado.'],
+  VARIACAO_ML: ['bloqueado', 'Anúncio com várias variações vinculado como um produto', 'Com estoque 0 o TMP10 zera todas as variações sozinho. Outros números não são enviados: o TMP10 não sabe quantos são de cada tamanho/cor. Ajuste direto no Mercado Livre ou separe as variações em SKUs próprios.'],
   SHOPEE_AGUARDANDO: ['bloqueado', 'Shopee aguardando autorização administrativa', 'O envio à Shopee está desligado (ESTOQUE_SHOPEE_ENVIO_HABILITADO≠1). Liga só depois da aprovação do app e da sua autorização.'],
   DESLIGADO: ['bloqueado', 'Sincronização desligada neste anúncio', 'Foi desligada de propósito no vínculo.'],
   BLOQUEADO_OUTRO: ['bloqueado', 'Bloqueado pela fila', 'Leia o motivo.'],

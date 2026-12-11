@@ -344,6 +344,30 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
     return { conta: contas[0], link }
   }
 
+  async function enviarAnuncioComVariacoes(item, destino, antes, alvo, concluir) {
+    const vs = (antes.variacoes_detalhe || []).filter((v) => v.id)
+    if (vs.length !== antes.variacoes) return concluir('bloqueado', { alvo, erro: `anúncio com ${antes.variacoes} variação(ões) no ML, mas não foi possível ler todas — nada enviado` })
+    if (vs.length > 1 && alvo !== 0) {
+      return concluir('bloqueado', { alvo, erro: `anúncio com ${vs.length} variações no ML vinculado como UM produto: o TMP10 tem ${alvo} no total e não sabe quantos são de cada variação — nada enviado. Com estoque 0, o TMP10 zera todas as variações. Para enviar outros números, cada variação precisa de um SKU próprio no TMP10.` })
+    }
+    // Full: logística do anúncio e o Full de CADA variação (inventory_id por variação) — mesma regra única da fila
+    const clsItem = await full.classificarEnvioML(destino.conta, { ...antes, inventory_id: null }, item.anuncio_id)
+    if (clsItem.tipo === 'full') return concluir('bloqueado', { alvo, erro: `anúncio Full no Mercado Livre (logística Full) — o estoque fica com o ML; o TMP10 não envia para ele (variações incluídas)` })
+    for (const v of vs.filter((x) => x.inventory_id)) {
+      const c = await full.classificarEnvioML(destino.conta, { ...antes, inventory_id: v.inventory_id }, item.anuncio_id)
+      if (c.tipo === 'full') return concluir('bloqueado', { alvo, erro: `variação ${v.id} é Full no Mercado Livre (inventory_id ${v.inventory_id}) — o estoque dela fica com o ML; nada enviado para o anúncio` })
+      if (c.tipo !== 'normal') return concluir('bloqueado', { alvo, erro: `ERRO DE CONSULTA (não é Full) na variação ${v.id}: ${c.motivo}. Nada enviado; tenta de novo no próximo envio` })
+    }
+    const lista = vs.map((v) => ({ id: v.id, available_quantity: vs.length === 1 ? alvo : 0 }))
+    const r = await ml.enviarVariacoes(destino.conta, item.anuncio_id, lista)
+    const depois = (await ml.lerAnuncios(destino.conta, [item.anuncio_id]).catch(() => new Map())).get(item.anuncio_id)
+    const lidas = depois && !depois.erro ? (depois.variacoes_detalhe || []) : null
+    const confirmada = lidas && lidas.length && lidas.every((v) => v.quantidade !== null) ? lidas.reduce((t, v) => t + v.quantidade, 0) : (depois && !depois.erro ? depois.quantidade : null)
+    const resumoAntes = vs.map((v) => `${v.id}:${v.quantidade ?? '?'}`).join(' ')
+    return concluir('ok', { alvo, enviada: alvo, confirmada, http: r.http, resposta: `variações (${vs.length}) antes ${resumoAntes} → enviado ${vs.length === 1 ? alvo : 'ZERO em todas'} → lido total ${confirmada}`,
+      erro: confirmada !== null && confirmada !== alvo ? `enviado ${alvo}, o ML mostra ${confirmada} — conferir` : null })
+  }
+
   async function processarItem(item) {
     const concluir = async (status, { alvo = null, enviada = null, confirmada = null, erro = null, atraso = 0, http = null, resposta = null } = {}) => {
       const final = await rpc('estoque_fila_concluir', { p_id: item.id, p_versao: item.versao, p_status: status, p_alvo: alvo,
@@ -392,10 +416,14 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
       if (item.destino === 'mercadolivre') {
         const antes = (await ml.lerAnuncios(destino.conta, [item.anuncio_id])).get(item.anuncio_id)
         if (!antes || antes.erro) return concluir('erro', { alvo, erro: (antes && antes.erro) || 'anúncio não encontrado no Mercado Livre' })
-        if (antes.variacoes > 0) return concluir('bloqueado', { alvo, erro: `anúncio com ${antes.variacoes} variação(ões) no ML — PRECISA CONFIRMAR o envio por variação` })
         // 08/12/2026 — vínculo validado: o anúncio tem de declarar o MESMO SKU do vínculo (SKU original, se agrupado)
         const skuErrado = skuDivergente(antes.sku_declarado, destino.link.sku)
         if (skuErrado) return concluir('bloqueado', { alvo, erro: skuErrado })
+        // 11/12/2026 — ANÚNCIO COM VARIAÇÕES vinculado como UM produto (o estoque do TMP10 é o total do anúncio):
+        //   • estoque 0 → ZERA todas as variações (zero vale para todas — não há o que dividir);
+        //   • anúncio com UMA variação → ela recebe o número;
+        //   • outro número com 2+ variações → BLOQUEADO (o TMP10 não sabe dividir entre tamanhos/cores; nunca adivinha).
+        if (antes.variacoes > 0) return enviarAnuncioComVariacoes(item, destino, antes, alvo, concluir)
         // 2026-11-25: Full = logística Full OU saldo no Full (regra única em full.classificarEnvioML). Anúncio com Full
         // habilitado mas VAZIO, que vende do depósito, é NORMAL e recebe o principal. Na dúvida (indefinido), NÃO envia.
         const cls = await full.classificarEnvioML(destino.conta, antes, item.anuncio_id)
@@ -525,7 +553,8 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
         // Shopee com estoque no armazém dela (FBS): o número não é comparável com o estoque normal
         linha.situacao = 'full'; linha.erro = `${leitura.fbs} unidade(s) no armazém da Shopee (FBS) — não é comparado com o estoque normal do TMP10`
       }
-      else if (leitura.variacoes > 0) { linha.situacao = 'variacao_ml'; linha.erro = `anúncio com ${leitura.variacoes} variação(ões) no ML — envio bloqueado (PRECISA CONFIRMAR)` }
+      // 11/12/2026: anúncio com variações é comparado (e enviado) quando o TMP10 tem 0 (zera todas) ou quando tem UMA variação
+      else if (leitura.variacoes > 1 && Math.max(0, p.estoque_atual) !== 0) { linha.situacao = 'variacao_ml'; linha.erro = `anúncio com ${leitura.variacoes} variações no ML vinculado como um produto: o TMP10 só envia o ZERO para todas — outros números precisam de um SKU por variação` }
       else if (f && ['pendente', 'enviando', 'erro_temporario'].includes(f.status)) linha.situacao = 'em_envio'
       else if (leitura.quantidade === Math.max(0, p.estoque_atual)) {
         linha.situacao = 'igual'
@@ -827,6 +856,19 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
     }
   }
 
+  // 11/12/2026 — resultado do envio de UM produto (a tela mostra logo depois de salvar: atualizado / não atualizado e por quê)
+  async function sincronizacaoDoProduto(empresaId, sku) {
+    const s = String(sku || '').trim()
+    if (!s) throw Object.assign(new Error('Informe o SKU.'), { status: 400 })
+    const efetivo = (await grupos.carregar(empresaId)).principalDe(s) || s
+    const fila = await q(sb.from('estoque_sync_fila').select('destino, conta_ref, anuncio_id, variacao_id, status, quantidade_alvo, quantidade_enviada, quantidade_confirmada, ultimo_erro, atualizado_em')
+      .eq('empresa_id', empresaId).eq('sku', efetivo).order('atualizado_em', { ascending: false }).limit(200), 'fila do produto')
+    const contas = await q(sb.from('ml_accounts').select('nickname, ml_user_id').eq('empresa_id', empresaId), 'contas')
+    const nome = (ref) => { const c = (contas || []).find((x) => String(x.ml_user_id) === String(ref)); return c ? c.nickname : ref }
+    return { sku: efetivo, anuncios: (fila || []).map((f) => ({ plataforma: f.destino, conta: nome(f.conta_ref), anuncio_id: f.anuncio_id, variacao_id: f.variacao_id || '', status: f.status,
+      quantidade: f.quantidade_alvo, confirmada: f.quantidade_confirmada, motivo: f.ultimo_erro ? String(f.ultimo_erro).replace(/^SIMULAÇÃO — enviaria \d+\. Não enviado: /, '').slice(0, 300) : null, atualizado_em: f.atualizado_em })) }
+  }
+
   async function movimentosDoSku(empresaId, sku) {
     return q(sb.from('estoque_movimentos').select('*').eq('empresa_id', empresaId).eq('sku', String(sku)).order('criado_em', { ascending: false }).limit(200), 'movimentos do SKU')
   }
@@ -955,7 +997,7 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
           const l = (await ml.lerAnuncios(conta, [d.anuncio_id])).get(d.anuncio_id)
           if (!l || l.erro) throw new Error((l && l.erro) || 'anúncio não devolvido pelo ML')
           linha.plataforma_agora = l.quantidade
-          if (l.variacoes > 0) Object.assign(linha, { tipo: 'variacao', motivo: `anúncio com ${l.variacoes} variação(ões) — envio por variação fora desta versão` })
+          if (l.variacoes > 1 && alvo !== 0) Object.assign(linha, { tipo: 'variacao', motivo: `anúncio com ${l.variacoes} variações vinculado como um produto — o TMP10 só envia o ZERO para todas; outros números precisam de um SKU por variação` })
           else { const c = await full.classificarEnvioML(conta, l, d.anuncio_id); Object.assign(linha, { tipo: c.tipo, motivo: c.motivo, inventory_id: c.inventory_id, logistica: c.logistica, full_total: c.full_total, user_product_id: c.user_product_id, consulta: c.consulta }) }
         } else {
           const conta = (contas || []).find((c) => ehShopee(c) && c.active === true && String(c.ml_user_id) === d.conta_ref)
@@ -1026,7 +1068,7 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
 
   return { grupos, agrupamento, full, diagnostico, revisao, ativacao, sincronizacaoTotal, problemas, registrarPendenciaVenda, ajusteMassa, diagnosticoShopee, tentarShopeeUmaVez, movimentar, registrarVenda, registrarCancelamento, ajustar, estoqueInicial, enfileirarSku, processarMovimentosPendentes, processarFila, processarItem,
     conferir, iniciarConferencia, statusConferencia, conferirTodas, previa, sincronizar, diagnosticoEnvio, resolverDivergencia, salvarConfig, lerConfig, painel,
-    movimentosDoSku, liberarPausa, agendarProcessamento }
+    movimentosDoSku, sincronizacaoDoProduto, liberarPausa, agendarProcessamento }
 }
 
 module.exports = { criarServicoEstoque, ESPERAS, MAX_TENTATIVAS, LIMITE_LOOP }

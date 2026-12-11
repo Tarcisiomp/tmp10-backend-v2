@@ -27,7 +27,7 @@ const MOTIVOS = {
   SECUNDARIO_AGRUPADO: ['info', 'SKU agrupado — os anúncios usam o estoque do principal', null],
   CONTA_DESCONECTADA: ['bloqueado', 'conta/loja do anúncio não conectada nesta empresa', 'Reconecte a conta ou remova o vínculo.'],
   VINCULO_AMBIGUO: ['bloqueado', 'o mesmo anúncio está ligado a mais de um produto', 'Deixe o anúncio ligado a um único SKU.'],
-  VARIACAO_ML: ['bloqueado', 'anúncio com variações no Mercado Livre (ainda não suportado)', 'Fica fora da sincronização nesta versão.'],
+  VARIACAO_ML: ['bloqueado', 'anúncio com várias variações vinculado como um produto (só o zero é enviado)', 'Com estoque 0 o TMP10 zera todas as variações. Para enviar outros números, cada variação precisa de um SKU próprio.'],
   SKU_DIFERENTE: ['bloqueado', 'o anúncio declara outro SKU', 'Corrija o SKU no anúncio ou o vínculo no TMP10.'],
   LEITURA_FALHOU: ['bloqueado', 'não foi possível ler o anúncio agora', 'Rode a auditoria de novo; se persistir, confira a conta.'],
   FULL_FBS: ['excluido', 'Full / FBS — o estoque fica com a plataforma (nunca recebe o TMP10)', null],
