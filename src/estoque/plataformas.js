@@ -96,6 +96,12 @@ const skuDeclaradoML = (corpo) => {
   return v ? String(v).trim() : null
 }
 
+// variações do anúncio no formato do TMP10 (id, quantidade, inventory_id, SKU da variação, nome "Cor | Tamanho")
+const variacoesML = (corpo) => Array.isArray(corpo && corpo.variations) ? corpo.variations.map((v) => ({ id: v && v.id !== undefined && v.id !== null ? String(v.id) : null,
+  quantidade: v && Number.isFinite(Number(v.available_quantity)) && v.available_quantity !== null ? Number(v.available_quantity) : null,
+  inventory_id: v && v.inventory_id ? String(v.inventory_id) : null, sku: skuDeclaradoML(v),
+  nome: v && Array.isArray(v.attribute_combinations) ? v.attribute_combinations.map((x) => x && x.value_name).filter(Boolean).join(' | ') || null : null })) : []
+
 function criarMercadoLivre({ axios, getToken, refreshToken, timeout = 8000, agora = () => Date.now() }) {
   // conta cuja recusa por política CONTINUOU depois de renovar o token: nos próximos 10 min não renova de novo (falha direto)
   const politicaRecusada = new Map()
@@ -153,15 +159,28 @@ function criarMercadoLivre({ axios, getToken, refreshToken, timeout = 8000, agor
           user_product_id: corpo.user_product_id ? String(corpo.user_product_id) : null,
           // 11/12/2026 — variações (doc "Variações": variations[].id, available_quantity, inventory_id; SKU da variação no atributo
           // SELLER_SKU dela ou em seller_custom_field). Usado no envio do ZERO para todas as variações e no anúncio de variação única.
-          variacoes_detalhe: Array.isArray(corpo.variations) ? corpo.variations.map((v) => ({ id: v && v.id !== undefined && v.id !== null ? String(v.id) : null,
-            quantidade: v && Number.isFinite(Number(v.available_quantity)) && v.available_quantity !== null ? Number(v.available_quantity) : null,
-            inventory_id: v && v.inventory_id ? String(v.inventory_id) : null, sku: skuDeclaradoML(v) })) : []
+          variacoes_detalhe: variacoesML(corpo)
         })
       }
       // anúncio que o ML não devolveu para esta conta (de outra conta, apagado, sem permissão)
       for (const id of ids) if (!mapa.has(String(id))) mapa.set(String(id), { erro: `ML não devolveu o anúncio ${id} para a conta ${conta.nickname}${recusas.length ? ' (' + recusas.join(' | ').slice(0, 400) + ')' : ''}` })
       return mapa
     }, `ML GET /items/bulk (${conta.nickname})`)
+  }
+
+  // 11/12/2026 — UM anúncio com os atributos de CADA variação (SÓ LEITURA). Doc "Variações": para ver os atributos dentro de cada
+  // variação (onde fica o SELLER_SKU dela) a consulta precisa de include_attributes=all. Usado para ligar cada variação ao seu
+  // produto e para conferir o SKU da variação antes de enviar.
+  async function lerVariacoes(conta, itemId) {
+    return comToken(conta, async (token) => {
+      const { data } = await axios.get(`${ML_API}/items/${encodeURIComponent(itemId)}?include_attributes=all`, { headers: { Authorization: `Bearer ${token}` }, timeout })
+      if (!data || String(data.id) !== String(itemId)) throw new ErroPlataforma(`ML GET /items/${itemId}: resposta sem o anúncio pedido`, { tipo: 'permanente', categoria: 'negocio', dados: data })
+      return { id: String(data.id), titulo: data.title ?? null, status: data.status ?? null, sku_declarado: skuDeclaradoML(data),
+        quantidade: Number.isFinite(Number(data.available_quantity)) && data.available_quantity !== null ? Number(data.available_quantity) : null,
+        logistica: data.shipping && data.shipping.logistic_type ? String(data.shipping.logistic_type).toLowerCase() : null,
+        inventory_id: data.inventory_id ? String(data.inventory_id) : null, imagem: data.secure_thumbnail || data.thumbnail || null,
+        variacoes: Array.isArray(data.variations) ? data.variations.length : 0, variacoes_detalhe: variacoesML(data) }
+    }, `ML GET /items/${itemId} (${conta.nickname})`)
   }
 
   // Envia o número absoluto para um anúncio SEM variação (contrato já usado pelo TMP10)
@@ -264,7 +283,7 @@ function criarMercadoLivre({ axios, getToken, refreshToken, timeout = 8000, agor
     }, `ML GET /user-products/${userProductId}/stock (${conta.nickname})`)
   }
 
-  return { lerAnuncios, enviar, enviarVariacoes, buscarPedidos, lerPedido, lerEnvio, lerEstoqueFull, lerEstoqueUserProduct }
+  return { lerAnuncios, lerVariacoes, enviar, enviarVariacoes, buscarPedidos, lerPedido, lerEnvio, lerEstoqueFull, lerEstoqueUserProduct }
 }
 
 function criarShopee({ axios, host, partnerId, assinar, getToken, refreshToken, timeout = 10000 }) {

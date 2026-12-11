@@ -41,7 +41,7 @@ function criarRotasEstoque({ sb, estoque, autenticar, exigirPapel, log = console
   // Versão do módulo de estoque publicada (SEM login; não expõe dados): serve para conferir, depois do deploy, se o
   // Railway está rodando o código novo — antes de publicar a interface. commit = RAILWAY_GIT_COMMIT_SHA (variável do Railway).
   router.get('/api/estoque/versao', (req, res) => res.json({ ok: true, modulo: 'estoque', versao: VERSAO_ESTOQUE, agrupamento: true,
-    agrupamento_produtos: true, estoque_full_por_anuncio: true, diagnostico: true, revisao: true, agrupamento_quantidade: true, revisao_sem_envio: false, sincronizacao_central_automatica: true, importacao_plataforma: false, estoque_inicial_oficial: true, alteracao_direta_bloqueada: true, alteracao_direta_nunca_enviada: true, devolucao_manual: true, correcao: '2026-12-11-variacoes-zero', ml_variacoes_zero: true, aviso_apos_salvar: true, problemas_sincronizacao: true, reprocessar_corrigidos: true, ml_politica_403: true, sincronizar_tudo: true, ml_items_bulk: true, auditoria_ativacao: true, shopee_envio_separado: true, bloqueio_quantidade_suspeita: true, bloqueio_sku_diferente: true, agrupamento_saiu_do_full: true, agrupamento_salvar: true, full_por_logistica_e_saldo: true, diagnostico_envio: true, erro_consulta_nao_e_full: true, estoque_por_origem: true, arquivos: ARQUIVOS_ESTOQUE, commit: process.env.RAILWAY_GIT_COMMIT_SHA ? String(process.env.RAILWAY_GIT_COMMIT_SHA).slice(0, 7) : null }))
+    agrupamento_produtos: true, estoque_full_por_anuncio: true, diagnostico: true, revisao: true, agrupamento_quantidade: true, revisao_sem_envio: false, sincronizacao_central_automatica: true, importacao_plataforma: false, estoque_inicial_oficial: true, alteracao_direta_bloqueada: true, alteracao_direta_nunca_enviada: true, devolucao_manual: true, correcao: '2026-12-12-variacoes-e-kits', ml_variacoes_zero: true, variacoes_por_sku: true, kits: true, vendas_sem_baixa: true, aviso_apos_salvar: true, problemas_sincronizacao: true, reprocessar_corrigidos: true, ml_politica_403: true, sincronizar_tudo: true, ml_items_bulk: true, auditoria_ativacao: true, shopee_envio_separado: true, bloqueio_quantidade_suspeita: true, bloqueio_sku_diferente: true, agrupamento_saiu_do_full: true, agrupamento_salvar: true, full_por_logistica_e_saldo: true, diagnostico_envio: true, erro_consulta_nao_e_full: true, estoque_por_origem: true, arquivos: ARQUIVOS_ESTOQUE, commit: process.env.RAILWAY_GIT_COMMIT_SHA ? String(process.env.RAILWAY_GIT_COMMIT_SHA).slice(0, 7) : null }))
   const responder = (fn) => async (req, res) => {
     try {
       const r = await fn(req, res)
@@ -186,6 +186,19 @@ function criarRotasEstoque({ sb, estoque, autenticar, exigirPapel, log = console
   }))
   router.get('/api/estoque/sincronizar-tudo', ...admin, responder(async (req) => ({ sincronizacao: estoque.sincronizacaoTotal.status(req.empresaId) })))
   router.post('/api/estoque/sincronizar-tudo/interromper', ...admin, responder(async (req) => { estoque.sincronizacaoTotal.interromper(req.empresaId); return { sincronizacao: estoque.sincronizacaoTotal.status(req.empresaId) } }))
+
+  // 🧩 Variações, kits e vendas sem baixa (11/12/2026, migração 31). Sem a migração: leitura funciona, gravação responde 409.
+  const gc = () => estoque.gestaoComposicao
+  router.get('/api/estoque/variacoes/anuncio', ...admin, responder(async (req) => gc().anuncio({ empresaId: req.empresaId, anuncioId: String(req.query.anuncio || '') })))
+  router.post('/api/estoque/variacoes/vincular', ...admin, responder(async (req) => gc().vincular({ empresaId: req.empresaId, usuarioId: req.usuario.id,
+    anuncioId: String(corpo(req).anuncio_id || ''), criarProdutos: corpo(req).criar_produtos === true })))
+  router.post('/api/estoque/variacoes/desvincular', ...admin, responder(async (req) => gc().desvincular({ empresaId: req.empresaId, usuarioId: req.usuario.id, anuncioId: String(corpo(req).anuncio_id || '') })))
+  router.get('/api/estoque/kits', ...admin, responder(async (req) => gc().listarKits({ empresaId: req.empresaId })))
+  router.post('/api/estoque/kits', ...admin, responder(async (req) => gc().salvarKit({ empresaId: req.empresaId, usuarioId: req.usuario.id,
+    kitSku: String(corpo(req).kit_sku || ''), componentes: Array.isArray(corpo(req).componentes) ? corpo(req).componentes.slice(0, 21) : [] })))
+  router.post('/api/estoque/kits/remover', ...admin, responder(async (req) => gc().removerKit({ empresaId: req.empresaId, usuarioId: req.usuario.id, kitSku: String(corpo(req).kit_sku || '') })))
+  router.get('/api/estoque/vendas-sem-baixa', ...admin, responder(async (req) => ({ resultado: await gc().vendasSemBaixa({ empresaId: req.empresaId, dias: req.query.dias }) })))
+  router.post('/api/estoque/produtos/cadastrar-sem-estoque', ...admin, responder(async (req) => gc().cadastrarSemEstoque({ empresaId: req.empresaId, sku: corpo(req).sku, nome: corpo(req).nome })))
 
   // 🩺 Problemas da sincronização (10/12/2026) — SÓ LEITURA: causa exata anúncio por anúncio, histórico e ação recomendada
   router.post('/api/estoque/problemas', ...admin, responder(async (req) => {

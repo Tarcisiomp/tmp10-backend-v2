@@ -20,6 +20,8 @@ const TIPOS = {
   QUANTIDADE_SUSPEITA: ['bloqueado', 'Quantidade suspeita (999 ou mais, não confirmada por contagem)', 'Confira a origem do saldo abaixo e conte a peça. Corrija pela "Revisão por contagem". Nada é enviado enquanto isso.'],
   PENDENTE_CONTAGEM: ['bloqueado', 'Produto sem estoque oficial (pendente de contagem)', 'Conte a peça e informe pela "Revisão por contagem" ou estoque inicial.'],
   SKU_NAO_CADASTRADO: ['bloqueado', 'Vínculo aponta para SKU que não existe no TMP10', 'Confira se é erro de digitação, SKU antigo ou produto excluído (veja as sugestões). Corrija o vínculo ou cadastre o produto — o TMP10 não escolhe sozinho.'],
+  KIT_BLOQUEADO: ['bloqueado', 'Kit sem número calculável (componente sem contagem, inexistente ou suspeito)', 'O kit recebe o estoque do componente ÷ quantidade. Conte ou corrija o componente indicado no motivo — nada é enviado enquanto isso.'],
+  VARIACAO_VINCULO: ['bloqueado', 'Problema no vínculo por variação', 'Abra "🧩 Variações, kits e vendas sem baixa", leia as variações do anúncio de novo e confira o SKU de cada uma.'],
   SKU_DUPLICADO: ['bloqueado', 'SKU cadastrado mais de uma vez', 'Deixe um único produto com este SKU.'],
   VINCULO_AMBIGUO: ['bloqueado', 'Anúncio ligado a mais de um produto', 'Revise os vínculos: o anúncio (ou variação) deve apontar para um único SKU. Veja os produtos envolvidos.'],
   SKU_DIFERENTE: ['bloqueado', 'O anúncio declara outro SKU', 'Corrija o SKU no anúncio ou o vínculo no TMP10.'],
@@ -60,11 +62,13 @@ function criarProblemas({ sb, q, ativacao, log = console.log, agora = () => new 
   }
   const tipoDoErro = (txt) => /AUTORIZAÇÃO\/POLÍTICA|PA_UNAUTHORIZED|PolicyAgent/i.test(txt) ? 'ERRO_AUTORIZACAO_ML' : /DESCONTINUADO|deprecat/i.test(txt) ? 'ERRO_ENDPOINT_ML'
     : /não devolveu o anúncio|não encontrado|not_found/i.test(txt) ? 'ANUNCIO_NAO_ENCONTRADO' : 'ERRO_ENVIO'
-  const tipoDoBloqueioDaFila = (txt) => /QUANTIDADE SUSPEITA/.test(txt) ? 'QUANTIDADE_SUSPEITA' : /SKU DIFERENTE/.test(txt) ? 'SKU_DIFERENTE' : /RESERVA DA SHOPEE/.test(txt) ? 'RESERVA_SHOPEE'
+  const tipoDoBloqueioDaFila = (txt) => /^KIT /.test(txt) ? 'KIT_BLOQUEADO'
+    : /vínculo da variação|variação está vinculada|variação agora pertence|controlado por variação|variação .* sem SKU/i.test(txt) ? 'VARIACAO_VINCULO'
+    : /QUANTIDADE SUSPEITA/.test(txt) ? 'QUANTIDADE_SUSPEITA' : /SKU DIFERENTE/.test(txt) ? 'SKU_DIFERENTE' : /RESERVA DA SHOPEE/.test(txt) ? 'RESERVA_SHOPEE'
     : /ERRO DE CONSULTA/.test(txt) ? 'FULL_INCERTO' : /Full|FBS/.test(txt) ? 'FULL_FBS' : /variaç/i.test(txt) ? 'VARIACAO_ML' : /ambíguo/i.test(txt) ? 'VINCULO_AMBIGUO'
     : /sem estoque oficial/.test(txt) ? 'PENDENTE_CONTAGEM' : /não cadastrado/.test(txt) ? 'SKU_NAO_CADASTRADO' : /não está conectada|não conectada/.test(txt) ? 'CONTA_DESCONECTADA'
     : /Shopee aguardando/.test(txt) ? 'SHOPEE_AGUARDANDO' : /desligada neste anúncio/.test(txt) ? 'DESLIGADO' : 'BLOQUEADO_OUTRO'
-  const ORDEM_PRODUTO = [['PRODUTO_INEXISTENTE', 'SKU_NAO_CADASTRADO'], ['PRODUTO_DUPLICADO', 'SKU_DUPLICADO'], ['PENDENTE_CONTAGEM', 'PENDENTE_CONTAGEM'], ['QUANTIDADE_SUSPEITA', 'QUANTIDADE_SUSPEITA']]
+  const ORDEM_PRODUTO = [['PRODUTO_INEXISTENTE', 'SKU_NAO_CADASTRADO'], ['KIT_BLOQUEADO', 'KIT_BLOQUEADO'], ['PRODUTO_DUPLICADO', 'SKU_DUPLICADO'], ['PENDENTE_CONTAGEM', 'PENDENTE_CONTAGEM'], ['QUANTIDADE_SUSPEITA', 'QUANTIDADE_SUSPEITA']]
   const ORDEM_ANUNCIO = [['CONTA_DESCONECTADA', 'CONTA_DESCONECTADA'], ['VINCULO_AMBIGUO', 'VINCULO_AMBIGUO'], ['FULL_FBS', 'FULL_FBS'], ['VARIACAO_ML', 'VARIACAO_ML'],
     ['SKU_DIFERENTE', 'SKU_DIFERENTE'], ['DESLIGADO', 'DESLIGADO'], ['SHOPEE_AGUARDANDO', 'SHOPEE_AGUARDANDO']]
 
@@ -138,6 +142,8 @@ function criarProblemas({ sb, q, ativacao, log = console.log, agora = () => new 
           observacao: tipo === 'ATUALIZADO' && f && ['erro', 'erro_temporario', 'bloqueado'].includes(f.status) ? 'a última tentativa não foi concluída, mas o anúncio já mostra o número do TMP10' : null,
           fila_status: f ? f.status : null, ultima_tentativa: f ? f.atualizado_em : null, tentativas: f ? f.tentativas : 0, historico: logsPor.get(k) || [] }
         if (tipo === 'SKU_NAO_CADASTRADO') it.sugestoes = sugerir(p.sku)
+        if (p.kit) it.kit = true
+        if (tipo === 'KIT_BLOQUEADO') it.motivo = p.kit_bloqueio || it.motivo
         if (tipo === 'VINCULO_AMBIGUO') it.produtos_envolvidos = [...(skusDoAnuncio.get(k) || [])].sort()
         if (tipo === 'QUANTIDADE_SUSPEITA') { it.origem_saldo = origem.get(p.sku) || null; it.explicacao = explicarSuspeito(p.sku, p.estoque) }
         itens.push(it)

@@ -53,6 +53,8 @@ const ORIGENS_DEFINIDAS_POR_PESSOA = ['ajuste_manual', 'revisao_contagem', 'cada
 const { criarAtivacao } = require('./ativacao')
 const { criarSincronizacaoTotal } = require('./sincronizacaoTotal')
 const { criarProblemas } = require('./problemas')
+const { criarComposicao } = require('./composicao')
+const { criarGestaoComposicao } = require('./gestaoComposicao')
 const inteiro = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Math.trunc(Number(v)))
 
 function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitado = () => false, permitirSandbox = false,
@@ -70,6 +72,9 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
   }
   async function rpc(nome, args) { return q(sb.rpc(nome, args), `rpc ${nome}`) }
   const grupos = criarGrupos({ sb, log })   // agrupamento manual de anúncios (migração 26)
+  const composicao = criarComposicao({ sb, log })   // vínculo por variação do ML e kits (migração 31) — 11/12/2026
+  const escLike = (t) => String(t).replace(/[\\%_]/g, (m) => '\\' + m)
+  const itensDoPedido = (items) => { if (Array.isArray(items)) return items; if (typeof items === 'string') { try { const x = JSON.parse(items); return Array.isArray(x) ? x : [] } catch (e) { return [] } } return [] }
   const erroAgrupado = (sku, principal) => Object.assign(new Error(`O SKU ${sku} está agrupado no produto principal ${principal}: o estoque oficial é o do principal. Ajuste pelo produto ${principal}.`), { status: 409, principal })
 
   // ── Movimentação oficial ─────────────────────────────────────────────────────────────────────────────
@@ -100,6 +105,7 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
   async function registrarVenda({ empresaId, plataforma, pedidoId, itens, processo = 'sincronizacao-pedidos' }) {
     if (!empresaId) { log(`⚠️ [ESTOQUE] venda ${plataforma} ${pedidoId} sem empresa — estoque NÃO baixado`); return [] }
     const g = await grupos.carregar(empresaId)
+    const comp = await composicao.carregar(empresaId)
     const porSku = new Map()   // SKU original → { alvo, qtd, pendencia }
     for (const it of (itens || [])) {
       const sku = it && it.sku ? String(it.sku).trim() : ''
@@ -116,6 +122,19 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
       const referencia = `venda:${plataforma}:${pedidoId}:${sku}`
       try {
         if (pendencia) { resultados.push({ sku, ...(await registrarPendenciaVenda({ empresaId, plataforma, pedidoId, sku, qtd, motivo: pendencia, referencia, processo })) }); continue }
+        // 11/12/2026 — KIT: baixa N unidades de CADA componente (no principal, se o componente estiver agrupado). Uma referência por
+        // componente (venda:{plataforma}:{pedido}:{kit}>{componente}) — repetir o pedido nunca baixa de novo.
+        if (alvo === sku && comp.ehKit(sku)) {
+          const partes = []
+          for (const c of comp.componentes(sku)) {
+            const alvoC = g.principalDe(c.componente) || c.componente
+            const r = await movimentar({ empresaId, sku: alvoC, tipo: 'saida', quantidade: qtd * c.quantidade, origem: `venda_${plataforma}`,
+              motivo: `Venda ${ROTULO[plataforma] || plataforma} ${pedidoId} — kit ${sku} (${qtd} × ${c.quantidade} ${c.componente})`, referencia: `${referencia}>${c.componente}`, processo })
+            partes.push({ componente: alvoC, quantidade: qtd * c.quantidade, aplicado: !!(r && r.aplicado), duplicado: !!(r && r.duplicado), erro: r && r.erro ? r.erro : null })
+          }
+          resultados.push({ sku, kit: true, componentes: partes, ok: partes.every((x) => x.aplicado) })
+          continue
+        }
         resultados.push({ sku, ...(alvo !== sku ? { principal: alvo } : {}), ...(await movimentar({
           empresaId, sku: alvo, tipo: 'saida', quantidade: qtd, origem: `venda_${plataforma}`,
           motivo: alvo !== sku ? `Venda ${ROTULO[plataforma] || plataforma} ${pedidoId} (anúncio agrupado — SKU original ${sku})` : `Venda ${ROTULO[plataforma] || plataforma} ${pedidoId}`,
@@ -145,10 +164,28 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
   async function registrarCancelamento({ empresaId, plataforma, pedidoId, processo = 'cancelamento' }) {
     if (!empresaId) return []
     const pedido = await q(sb.from('ml_orders').select('items').eq('empresa_id', empresaId).eq('ml_order_id', String(pedidoId)).maybeSingle(), 'pedido do cancelamento')
-    const skus = [...new Set(((pedido && pedido.items) || []).map((i) => (i && i.sku ? String(i.sku).trim() : '')).filter(Boolean))]
+    const skus = [...new Set(itensDoPedido(pedido && pedido.items).map((i) => (i && i.sku ? String(i.sku).trim() : '')).filter(Boolean))]
     const resultados = []
     for (const sku of skus) {
       const venda = await q(sb.from('estoque_movimentos').select('sku, quantidade, aplicado').eq('empresa_id', empresaId).eq('referencia', `venda:${plataforma}:${pedidoId}:${sku}`).maybeSingle(), 'movimento da venda')
+      // 11/12/2026 — venda de KIT: devolve cada componente que a venda REALMENTE baixou (pelas referências da venda; vale mesmo que
+      // a composição do kit tenha mudado depois). Uma devolução por componente, idempotente.
+      if (!venda) {
+        const partes = await q(sb.from('estoque_movimentos').select('sku, quantidade, aplicado, referencia').eq('empresa_id', empresaId)
+          .like('referencia', `${escLike(`venda:${plataforma}:${pedidoId}:${sku}`)}>%`), 'movimentos do kit')
+        const baixadas = (partes || []).filter((x) => x.aplicado && x.quantidade < 0)
+        if (baixadas.length) {
+          const devolvidos = []
+          for (const x of baixadas) {
+            const compOriginal = String(x.referencia).split('>').pop()
+            const r = await movimentar({ empresaId, sku: x.sku, tipo: 'entrada', quantidade: -x.quantidade, origem: `cancelamento_${plataforma}`,
+              motivo: `Cancelamento ${ROTULO[plataforma] || plataforma} ${pedidoId} — kit ${sku}`, referencia: `cancelamento:${plataforma}:${pedidoId}:${sku}>${compOriginal}`, processo })
+            devolvidos.push({ componente: x.sku, quantidade: -x.quantidade, devolvido: !!(r && r.aplicado && !r.duplicado), duplicado: !!(r && r.duplicado) })
+          }
+          resultados.push({ sku, kit: true, componentes: devolvidos, devolvido: devolvidos.some((d) => d.devolvido), duplicado: devolvidos.every((d) => d.duplicado) })
+          continue
+        }
+      }
       if (!venda || !venda.aplicado || !(venda.quantidade < 0)) { resultados.push({ sku, devolvido: false, motivo: 'venda não baixou estoque pelo fluxo oficial' }); continue }
       // devolve ao produto que a venda REALMENTE baixou (o principal, se o anúncio estava agrupado — mesmo que o grupo
       // tenha sido desfeito depois); a referência continua a do SKU original (idempotente)
@@ -210,12 +247,14 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
   // ── Fila ───────────────────────────────────────────────────────────────────────────────────────────────
   // Anúncios que recebem o número do SKU: os vínculos dele que NÃO foram agrupados em outro produto + os anúncios
   // agrupados NELE (se for principal). O SKU original agrupado em outro principal não envia nada (saldo congelado).
-  async function destinosDoSku(empresaId, sku, g) {
+  async function destinosDoSku(empresaId, sku, g, comp = null) {
+    comp = comp || await composicao.carregar(empresaId)
     const linksML = await q(sb.from('product_ml_links').select('account_nickname, ml_item_id, ml_user_id').eq('empresa_id', empresaId).eq('sku', sku), 'vínculos ML')
     const linksSh = await q(sb.from('product_shopee_links').select('shop_id, item_id, model_id').eq('empresa_id', empresaId).eq('sku', sku), 'vínculos Shopee')
     const porChave = new Map()
     for (const l of (linksML || [])) {
       if (!l.ml_item_id || g.skuEfetivo('mercadolivre', String(l.ml_item_id), '', sku) !== sku) continue
+      if (comp.controladoPorVariacao(String(l.ml_item_id))) continue   // 11/12: cada variação tem o seu SKU — o anúncio inteiro não envia
       const d = { destino: 'mercadolivre', conta_ref: l.ml_user_id ? String(l.ml_user_id) : `nick:${l.account_nickname}`, anuncio_id: String(l.ml_item_id), variacao_id: '' }
       porChave.set(`${d.destino}:${d.conta_ref}:${d.anuncio_id}:`, d)
     }
@@ -230,16 +269,53 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
       const d = { destino: m.plataforma, conta_ref: m.conta_ref, anuncio_id: m.anuncio_id, variacao_id: m.variacao_id || '' }
       porChave.set(`${d.destino}:${d.conta_ref}:${d.anuncio_id}:${d.variacao_id}`, d)
     }
+    // 11/12/2026 — variações do ML vinculadas a este SKU (cada uma recebe o número deste produto)
+    for (const v of comp.variacoesDoSku(sku)) {
+      const d = { destino: 'mercadolivre', conta_ref: String(v.conta_ref), anuncio_id: String(v.anuncio_id), variacao_id: String(v.variacao_id) }
+      porChave.set(`mercadolivre:${d.conta_ref}:${d.anuncio_id}:${d.variacao_id}`, d)
+    }
     return [...porChave.values()]
   }
   async function enfileirarSku(empresaId, sku, motivo, movimentoId = null) {
     const g = await grupos.carregar(empresaId)
-    const destinos = await destinosDoSku(empresaId, sku, g)
+    const comp = await composicao.carregar(empresaId)
+    const destinos = await destinosDoSku(empresaId, sku, g, comp)
     for (const d of destinos) {
       await rpc('estoque_fila_enfileirar', { p_empresa: empresaId, p_sku: sku, p_destino: d.destino, p_conta_ref: d.conta_ref, p_anuncio: d.anuncio_id, p_variacao: d.variacao_id,
         p_motivo: motivo ? String(motivo).slice(0, 200) : null, p_movimento: movimentoId })
     }
-    return destinos.length // 0 = produto sem anúncio vinculado (ou SKU agrupado em outro principal): estoque só no TMP10, sem erro
+    // 11/12/2026 — KITS que usam este produto (ou um SKU agrupado nele): o saldo do kit mudou junto → anúncios do kit na fila
+    let n = destinos.length
+    const kits = new Set([...g.originais(String(sku))].flatMap((s) => comp.kitsDoComponente(s)))
+    for (const kit of kits) {
+      const dk = await destinosDoSku(empresaId, kit, g, comp)
+      for (const d of dk) {
+        await rpc('estoque_fila_enfileirar', { p_empresa: empresaId, p_sku: kit, p_destino: d.destino, p_conta_ref: d.conta_ref, p_anuncio: d.anuncio_id, p_variacao: d.variacao_id,
+          p_motivo: `kit ${kit}: ${motivo ? String(motivo).slice(0, 150) : 'componente mudou'}`, p_movimento: null })
+      }
+      n += dk.length
+    }
+    return n // 0 = produto sem anúncio vinculado (ou SKU agrupado em outro principal): estoque só no TMP10, sem erro
+  }
+
+  // 11/12/2026 — saldo de um KIT = menor (estoque do componente ÷ quantidade no kit), arredondado para baixo. Componente sem
+  // estoque oficial, inexistente ou com quantidade suspeita BLOQUEIA o kit (nada é enviado).
+  async function saldoDoKit(empresaId, kitSku, g, comp) {
+    const partes = comp.componentes(kitSku)
+    if (!partes.length) return { bloqueio: `KIT ${kitSku}: sem componentes cadastrados — nada enviado` }
+    let alvo = Infinity; const detalhe = []
+    for (const c of partes) {
+      const sku = g.principalDe(c.componente) || c.componente
+      const prods = await q(sb.from('products').select('estoque_atual').eq('empresa_id', empresaId).eq('sku', sku), 'componente do kit')
+      if (!prods || prods.length !== 1) return { bloqueio: `KIT ${kitSku}: o componente ${sku} ${prods && prods.length > 1 ? 'está cadastrado mais de uma vez' : 'não existe no TMP10'} — nada enviado` }
+      const e = prods[0].estoque_atual
+      if (e === null || e === undefined) return { bloqueio: `KIT ${kitSku}: o componente ${sku} está sem estoque oficial (pendente de contagem) — nada enviado` }
+      if (Number(e) >= LIMITE_SUSPEITO && !(await saldoDefinidoPorPessoa(empresaId, sku))) return { bloqueio: `KIT ${kitSku}: QUANTIDADE SUSPEITA no componente ${sku} (${e}) — confirme pela contagem; nada enviado` }
+      const n = Math.floor(Math.max(0, Number(e)) / c.quantidade)
+      detalhe.push(`${sku}: ${e} ÷ ${c.quantidade} = ${n}`)
+      alvo = Math.min(alvo, n)
+    }
+    return { alvo, detalhe: detalhe.join(' · ') }
   }
 
   // Movimentos registrados pelo rastro do banco (alteração fora da função oficial): só histórico, NUNCA vão para a fila
@@ -316,6 +392,16 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
       const contas = ((await q(consulta, 'conta ML')) || []).filter((c) => !ehShopee(c) && c.active === true)
       if (contas.length !== 1) return { bloqueio: contas.length ? 'mais de uma conta do Mercado Livre com este identificador nesta empresa' : 'conta do Mercado Livre deste anúncio não está conectada/ativa nesta empresa' }
       const conta = contas[0]
+      // 11/12/2026 — vínculo por VARIAÇÃO (tabela da migração 31) e anúncio controlado por variação
+      const comp = await composicao.carregar(item.empresa_id)
+      if (item.variacao_id) {
+        const v = comp.variacao(item.anuncio_id, item.variacao_id)
+        if (!v) return { bloqueio: 'vínculo da variação não existe mais (variação desvinculada) — este item da fila não envia' }
+        if (String(v.conta_ref) !== String(conta.ml_user_id)) return { bloqueio: 'a variação está vinculada a outra conta do Mercado Livre' }
+        if (v.sku !== item.sku) return { bloqueio: `a variação agora pertence ao produto ${v.sku} — este item da fila não envia` }
+        return { conta, link: { sku: v.sku, ml_user_id: v.conta_ref }, variacao: v }
+      }
+      if (comp.controladoPorVariacao(item.anuncio_id)) return { bloqueio: 'anúncio controlado por variação (cada variação tem o seu SKU no TMP10): o vínculo do anúncio inteiro não envia — assim o zero do produto antigo nunca zera as variações' }
       const g = await grupos.carregar(item.empresa_id)
       const links = await q(sb.from('product_ml_links').select('sku, account_nickname, ml_item_id, ml_user_id, sincronizar, ml_variation_id').eq('empresa_id', item.empresa_id).eq('ml_item_id', item.anuncio_id), 'vínculo ML')
       const daConta = (links || []).filter((l) => l.account_nickname === conta.nickname)
@@ -342,6 +428,31 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
     if (!link) return { bloqueio: doDestino.length ? `o item/variação agora pertence ao produto ${g.skuEfetivo('shopee', item.anuncio_id, item.variacao_id, doDestino[0].sku)} (agrupamento/vínculo mudou) — este item da fila não envia` : 'vínculo SKU ↔ item/variação da Shopee não existe mais' }
     if (link.sincronizar === false) return { bloqueio: 'sincronização desligada neste anúncio' }
     return { conta: contas[0], link }
+  }
+
+  // 11/12/2026 — VARIAÇÃO VINCULADA (SKU próprio): só ela recebe o número; as outras vão no envio só com o id (nada muda nelas)
+  async function enviarVariacaoVinculada(item, destino, antes0, alvo, concluir) {
+    // leitura com os atributos de cada variação (include_attributes=all): é onde fica o SKU da variação
+    const antes = { ...antes0, ...(await ml.lerVariacoes(destino.conta, item.anuncio_id)), user_product_id: antes0.user_product_id }
+    const vs = (antes.variacoes_detalhe || []).filter((v) => v.id)
+    const v = vs.find((x) => x.id === String(item.variacao_id))
+    if (!v) return concluir('erro', { alvo, erro: `a variação ${item.variacao_id} não existe mais no anúncio ${item.anuncio_id} — confira o anúncio e vincule as variações de novo` })
+    if (!v.sku) return concluir('bloqueado', { alvo, erro: `a variação ${v.id} está sem SKU no Mercado Livre — as vendas não chegariam com o SKU ${destino.link.sku}; nada enviado` })
+    const skuErrado = skuDivergente(v.sku, destino.link.sku)
+    if (skuErrado) return concluir('bloqueado', { alvo, erro: skuErrado })
+    const clsItem = await full.classificarEnvioML(destino.conta, { ...antes, inventory_id: null }, item.anuncio_id)
+    if (clsItem.tipo === 'full') return concluir('bloqueado', { alvo, erro: 'anúncio Full no Mercado Livre (logística Full) — o estoque fica com o ML; o TMP10 não envia para ele' })
+    if (v.inventory_id) {
+      const c = await full.classificarEnvioML(destino.conta, { ...antes, inventory_id: v.inventory_id, user_product_id: null }, item.anuncio_id)   // o user_product do anúncio não vale para a variação
+      if (c.tipo === 'full') return concluir('bloqueado', { alvo, erro: `variação ${v.id} é Full no Mercado Livre (inventory_id ${v.inventory_id}) — o estoque dela fica com o ML; nada enviado` })
+      if (c.tipo !== 'normal') return concluir('bloqueado', { alvo, erro: `ERRO DE CONSULTA (não é Full) na variação ${v.id}: ${c.motivo}. Nada enviado; tenta de novo no próximo envio` })
+    }
+    const r = await ml.enviarVariacoes(destino.conta, item.anuncio_id, vs.map((x) => (x.id === v.id ? { id: x.id, available_quantity: alvo } : { id: x.id })))
+    const depois = (await ml.lerAnuncios(destino.conta, [item.anuncio_id]).catch(() => new Map())).get(item.anuncio_id)
+    const lida = depois && !depois.erro ? (depois.variacoes_detalhe || []).find((x) => x.id === v.id) : null
+    const confirmada = lida ? lida.quantidade : null
+    return concluir('ok', { alvo, enviada: alvo, confirmada, http: r.http, resposta: `variação ${v.id} (${v.nome || v.sku}) antes ${v.quantidade} → enviado ${alvo} → lido ${confirmada}`,
+      erro: confirmada !== null && confirmada !== alvo ? `enviado ${alvo}, o ML mostra ${confirmada} — conferir` : null })
   }
 
   async function enviarAnuncioComVariacoes(item, destino, antes, alvo, concluir) {
@@ -383,10 +494,19 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
       return final
     }
     // 1) produto e número oficial
-    const prods = await q(sb.from('products').select('id, estoque_atual').eq('empresa_id', item.empresa_id).eq('sku', item.sku), 'produto')
-    if (!prods || prods.length !== 1) return concluir('bloqueado', { erro: prods && prods.length > 1 ? 'mais de um produto com este SKU' : 'produto não cadastrado no TMP10' })
-    if (prods[0].estoque_atual === null || prods[0].estoque_atual === undefined) return concluir('bloqueado', { erro: 'produto sem estoque oficial definido no TMP10' })
-    const alvo = Math.max(0, inteiro(prods[0].estoque_atual))
+    const compItem = await composicao.carregar(item.empresa_id)
+    const ehKit = compItem.ehKit(item.sku)
+    let alvo, detalheKit = null
+    if (ehKit) {   // 11/12/2026 — KIT: o número vem dos componentes (menor estoque ÷ quantidade)
+      const k = await saldoDoKit(item.empresa_id, item.sku, await grupos.carregar(item.empresa_id), compItem)
+      if (k.bloqueio) return concluir('bloqueado', { erro: k.bloqueio })
+      alvo = k.alvo; detalheKit = k.detalhe
+    } else {
+      const prods = await q(sb.from('products').select('id, estoque_atual').eq('empresa_id', item.empresa_id).eq('sku', item.sku), 'produto')
+      if (!prods || prods.length !== 1) return concluir('bloqueado', { erro: prods && prods.length > 1 ? 'mais de um produto com este SKU' : 'produto não cadastrado no TMP10' })
+      if (prods[0].estoque_atual === null || prods[0].estoque_atual === undefined) return concluir('bloqueado', { erro: 'produto sem estoque oficial definido no TMP10' })
+      alvo = Math.max(0, inteiro(prods[0].estoque_atual))
+    }
     // 2) conta e vínculo certos
     const destino = await resolverDestino(item)
     if (destino.bloqueio) return concluir('bloqueado', { alvo, erro: destino.bloqueio })
@@ -397,7 +517,7 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
     if (item.destino === 'shopee' && shopee.ehSandbox() && !permitirSandbox) return concluir('bloqueado', { alvo, erro: 'SHOPEE_HOST aponta para o ambiente de TESTE (sandbox) — envio bloqueado' })
     // 3b) 08/12/2026 — QUANTIDADE SUSPEITA: 999 ou mais só é enviada se o número foi DEFINIDO por uma pessoa (ajuste manual,
     // contagem ou estoque inicial, com usuário). Saldo antigo/importado (ex.: 9.999 de preenchimento) nunca vai sozinho.
-    if (alvo >= LIMITE_SUSPEITO && !(await saldoDefinidoPorPessoa(item.empresa_id, item.sku))) {
+    if (!ehKit && alvo >= LIMITE_SUSPEITO && !(await saldoDefinidoPorPessoa(item.empresa_id, item.sku))) {
       return concluir('bloqueado', { alvo, erro: `QUANTIDADE SUSPEITA: o TMP10 tem ${alvo} (999 ou mais) e esse número não foi definido por uma contagem/ajuste manual — nada enviado. Confira a peça e use "Revisar contagem" (ou o ajuste manual) para confirmar o número.` })
     }
     // 4) modo de envio
@@ -416,6 +536,7 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
       if (item.destino === 'mercadolivre') {
         const antes = (await ml.lerAnuncios(destino.conta, [item.anuncio_id])).get(item.anuncio_id)
         if (!antes || antes.erro) return concluir('erro', { alvo, erro: (antes && antes.erro) || 'anúncio não encontrado no Mercado Livre' })
+        if (item.variacao_id) return await enviarVariacaoVinculada(item, destino, antes, alvo, concluir)   // 11/12: variação com SKU próprio
         // 08/12/2026 — vínculo validado: o anúncio tem de declarar o MESMO SKU do vínculo (SKU original, se agrupado)
         const skuErrado = skuDivergente(antes.sku_declarado, destino.link.sku)
         if (skuErrado) return concluir('bloqueado', { alvo, erro: skuErrado })
@@ -423,7 +544,8 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
         //   • estoque 0 → ZERA todas as variações (zero vale para todas — não há o que dividir);
         //   • anúncio com UMA variação → ela recebe o número;
         //   • outro número com 2+ variações → BLOQUEADO (o TMP10 não sabe dividir entre tamanhos/cores; nunca adivinha).
-        if (antes.variacoes > 0) return enviarAnuncioComVariacoes(item, destino, antes, alvo, concluir)
+        if (antes.variacoes > 0) return await enviarAnuncioComVariacoes(   // await: recusa do ML cai no tratamento de erro abaixo (11/12)
+          item, destino, antes, alvo, concluir)
         // 2026-11-25: Full = logística Full OU saldo no Full (regra única em full.classificarEnvioML). Anúncio com Full
         // habilitado mas VAZIO, que vende do depósito, é NORMAL e recebe o principal. Na dúvida (indefinido), NÃO envia.
         const cls = await full.classificarEnvioML(destino.conta, antes, item.anuncio_id)
@@ -504,6 +626,14 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
     } finally { processando = false }
   }
 
+  // 11/12/2026 — leitura de UMA variação a partir da leitura do anúncio (mesmo formato da leitura do anúncio inteiro)
+  function leituraDaVariacao(anuncio, variacaoId) {
+    if (!anuncio || anuncio.erro) return anuncio || { erro: 'anúncio não encontrado no Mercado Livre' }
+    const v = (anuncio.variacoes_detalhe || []).find((x) => x.id === String(variacaoId))
+    if (!v) return { erro: `a variação ${variacaoId} não existe mais no anúncio — vincule as variações de novo` }
+    return { ...anuncio, quantidade: v.quantidade, inventory_id: v.inventory_id, user_product_id: null, sku_declarado: v.sku, variacoes: 1, variacao_nome: v.nome }
+  }
+
   // ── Conferência (botão "Sincronizar Estoque Agora" e rotina automática) — SÓ LÊ as plataformas ──────────
   async function conferir({ empresaId, skus = null, plataformas = ['mercadolivre', 'shopee'], registrar = true, progresso = () => {} }) {
     const filtroSku = Array.isArray(skus) && skus.length ? new Set(skus.map(String)) : null
@@ -521,6 +651,10 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
     const chavesAbertas = new Set((abertas || []).map((d) => d.chave))
     const linhas = []
     const g = await grupos.carregar(empresaId)
+    // 11/12/2026 — KITS entram como produtos "virtuais": o número é o calculado pelos componentes; se o cálculo for bloqueado
+    // (componente sem contagem, inexistente ou suspeito) o kit fica sem estoque oficial e mostra o motivo
+    const comp = await composicao.carregar(empresaId)
+    for (const k of await kitsVirtuais(empresaId, g, comp)) produtos.set(k.sku, k)
     // anúncio agrupado é conferido contra o estoque do PRINCIPAL (sku_original guarda o SKU do vínculo)
     const efetivo = (base) => { const sku = g.skuEfetivo(base.destino, base.anuncio_id, base.variacao_id, base.sku); return sku === base.sku ? base : { ...base, sku, sku_original: base.sku } }
     const filtra = (base) => !filtroSku || filtroSku.has(base.sku) || filtroSku.has(efetivo(base).sku)
@@ -540,7 +674,7 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
         sku_declarado: leitura && !leitura.erro ? (base.destino === 'shopee' ? skuDeclaradoShopee(leitura, !!base.variacao_id) : (leitura.sku_declarado ?? null)) : null }
       if (!p) linha.situacao = 'sem_produto'
       else if (p.duplicado) linha.situacao = 'sku_duplicado'
-      else if (p.estoque_atual === null || p.estoque_atual === undefined) linha.situacao = 'sem_estoque_oficial'
+      else if (p.estoque_atual === null || p.estoque_atual === undefined) { linha.situacao = 'sem_estoque_oficial'; if (p.kit_bloqueio) { linha.erro = p.kit_bloqueio; linha.kit = true } }
       else if (base.sincronizar === false) linha.situacao = 'desligado'
       else if (!leitura || leitura.erro || leitura.quantidade === null) { linha.situacao = 'erro_leitura'; linha.erro = leitura ? leitura.erro : 'sem leitura' }
       else if (base.destino === 'mercadolivre' && leitura.inventory_id && (linha.classe_full = await full.classificarEnvioML(conta, leitura, base.anuncio_id)).tipo !== 'normal') {
@@ -572,11 +706,16 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
 
     if (plataformas.includes('mercadolivre')) {
       const links = await q(sb.from('product_ml_links').select('sku, account_nickname, ml_item_id, ml_user_id, sincronizar').eq('empresa_id', empresaId), 'vínculos ML')
-      const doFiltro = (links || []).filter((l) => l.ml_item_id && filtra({ sku: l.sku, destino: 'mercadolivre', anuncio_id: String(l.ml_item_id), variacao_id: '' }))
+      // 11/12/2026 — anúncio controlado por variação: o vínculo do anúncio inteiro não é conferido (cada variação é, com o SKU dela)
+      const doFiltro = (links || []).filter((l) => l.ml_item_id && !comp.controladoPorVariacao(String(l.ml_item_id)) && filtra({ sku: l.sku, destino: 'mercadolivre', anuncio_id: String(l.ml_item_id), variacao_id: '' }))
+      for (const v of comp.variacoes) {
+        if (!filtra({ sku: v.sku, destino: 'mercadolivre', anuncio_id: String(v.anuncio_id), variacao_id: String(v.variacao_id) })) continue
+        doFiltro.push({ sku: v.sku, account_nickname: v.conta_nome, ml_item_id: String(v.anuncio_id), ml_user_id: String(v.conta_ref), variacao_id: String(v.variacao_id) })
+      }
       const porConta = new Map()
       for (const l of doFiltro) {
         const conta = (contas || []).find((c) => !ehShopee(c) && c.active === true && (l.ml_user_id ? String(c.ml_user_id) === String(l.ml_user_id) : c.nickname === l.account_nickname))
-        const base = { sku: l.sku, destino: 'mercadolivre', conta_ref: l.ml_user_id ? String(l.ml_user_id) : `nick:${l.account_nickname}`, conta_nome: l.account_nickname, anuncio_id: String(l.ml_item_id), variacao_id: '', sincronizar: l.sincronizar }
+        const base = { sku: l.sku, destino: 'mercadolivre', conta_ref: l.ml_user_id ? String(l.ml_user_id) : `nick:${l.account_nickname}`, conta_nome: l.account_nickname, anuncio_id: String(l.ml_item_id), variacao_id: l.variacao_id || '', sincronizar: l.sincronizar }
         if (!conta) { await avaliar(base, { erro: 'conta do anúncio não conectada/ativa nesta empresa' }); continue }
         if (!porConta.has(conta.id)) porConta.set(conta.id, { conta, itens: [] })
         porConta.get(conta.id).itens.push(base)
@@ -586,7 +725,18 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
           const lote = itens.slice(i, i + 20)
           let mapa
           try { mapa = await ml.lerAnuncios(conta, [...new Set(lote.map((x) => x.anuncio_id))]) } catch (e) { mapa = null; for (const b of lote) await avaliar(b, { erro: e.message }) }
-          if (mapa) for (const b of lote) await avaliar(b, mapa.get(b.anuncio_id), conta)
+          // variação vinculada: a leitura em lote pode não trazer os atributos das variações (SKU) — lê o anúncio com
+          // include_attributes=all, uma vez por anúncio (só GET)
+          const detalhe = new Map()
+          if (mapa) for (const b of lote) {
+            if (!b.variacao_id) continue
+            const l0 = mapa.get(b.anuncio_id)
+            if (!l0 || l0.erro || detalhe.has(b.anuncio_id)) continue
+            const v0 = (l0.variacoes_detalhe || []).find((x) => x.id === b.variacao_id)
+            if (v0 && v0.sku) continue
+            try { detalhe.set(b.anuncio_id, { ...l0, ...(await ml.lerVariacoes(conta, b.anuncio_id)), user_product_id: l0.user_product_id }) } catch (e) { detalhe.set(b.anuncio_id, { erro: e.message }) }
+          }
+          if (mapa) for (const b of lote) await avaliar(b, b.variacao_id ? leituraDaVariacao(detalhe.get(b.anuncio_id) || mapa.get(b.anuncio_id), b.variacao_id) : mapa.get(b.anuncio_id), conta)
           progresso(linhas.length)
           await dormir(esperaEntreEnviosMs)
         }
@@ -860,12 +1010,16 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
   async function sincronizacaoDoProduto(empresaId, sku) {
     const s = String(sku || '').trim()
     if (!s) throw Object.assign(new Error('Informe o SKU.'), { status: 400 })
-    const efetivo = (await grupos.carregar(empresaId)).principalDe(s) || s
-    const fila = await q(sb.from('estoque_sync_fila').select('destino, conta_ref, anuncio_id, variacao_id, status, quantidade_alvo, quantidade_enviada, quantidade_confirmada, ultimo_erro, atualizado_em')
-      .eq('empresa_id', empresaId).eq('sku', efetivo).order('atualizado_em', { ascending: false }).limit(200), 'fila do produto')
+    const gP = await grupos.carregar(empresaId)
+    const efetivo = gP.principalDe(s) || s
+    // 11/12/2026 — anúncios dos KITS que usam este produto também aparecem (recebem estoque ÷ quantidade)
+    const compP = await composicao.carregar(empresaId)
+    const kitsP = [...new Set([...gP.originais(efetivo)].flatMap((x) => compP.kitsDoComponente(x)))]
+    const fila = await q(sb.from('estoque_sync_fila').select('sku, destino, conta_ref, anuncio_id, variacao_id, status, quantidade_alvo, quantidade_enviada, quantidade_confirmada, ultimo_erro, atualizado_em')
+      .eq('empresa_id', empresaId).in('sku', [efetivo, ...kitsP]).order('atualizado_em', { ascending: false }).limit(200), 'fila do produto')
     const contas = await q(sb.from('ml_accounts').select('nickname, ml_user_id').eq('empresa_id', empresaId), 'contas')
     const nome = (ref) => { const c = (contas || []).find((x) => String(x.ml_user_id) === String(ref)); return c ? c.nickname : ref }
-    return { sku: efetivo, anuncios: (fila || []).map((f) => ({ plataforma: f.destino, conta: nome(f.conta_ref), anuncio_id: f.anuncio_id, variacao_id: f.variacao_id || '', status: f.status,
+    return { sku: efetivo, kits: kitsP, anuncios: (fila || []).map((f) => ({ sku: f.sku, kit: f.sku !== efetivo, plataforma: f.destino, conta: nome(f.conta_ref), anuncio_id: f.anuncio_id, variacao_id: f.variacao_id || '', status: f.status,
       quantidade: f.quantidade_alvo, confirmada: f.quantidade_confirmada, motivo: f.ultimo_erro ? String(f.ultimo_erro).replace(/^SIMULAÇÃO — enviaria \d+\. Não enviado: /, '').slice(0, 300) : null, atualizado_em: f.atualizado_em })) }
   }
 
@@ -1060,13 +1214,25 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
   // Revisão manual auditada (contagem) e devolução recebida — nada automático
   const revisao = criarRevisao({ sb, q, grupos, movimentar, lerConfig, log })
   // Auditoria para ativar a sincronização (só leitura) — 08/12/2026
-  const ativacao = criarAtivacao({ sb, q, grupos, conferir, full, lerConfig, envioHabilitado, envioShopeeHabilitado, log })
+  // 11/12/2026 — kits como produtos "virtuais" (número calculado pelos componentes) para a auditoria e os problemas
+  async function kitsVirtuais(empresaId, g = null, comp = null) {
+    g = g || await grupos.carregar(empresaId); comp = comp || await composicao.carregar(empresaId)
+    const r = []
+    for (const kit of comp.todosKits()) {
+      const k = await saldoDoKit(empresaId, kit, g, comp)
+      r.push({ sku: kit, name: `Kit ${kit} (${comp.componentes(kit).map((c) => `${c.quantidade} × ${c.componente}`).join(' + ')})`, estoque_atual: k.bloqueio ? null : k.alvo, kit: true, kit_bloqueio: k.bloqueio || null, kit_detalhe: k.detalhe || null })
+    }
+    return r
+  }
+  const ativacao = criarAtivacao({ sb, q, grupos, composicao, kitsVirtuais, conferir, full, lerConfig, envioHabilitado, envioShopeeHabilitado, log })
   // 🔄 Sincronizar TODO o estoque — botão único (09/12/2026): verifica, atualiza em lotes, tenta de novo, pode interromper
   const problemas = criarProblemas({ sb, q, ativacao, log })   // 🩺 problemas da sincronização (só leitura) — 10/12/2026
   const sincronizacaoTotal = criarSincronizacaoTotal({ sb, q, rpc, conferir, processarFila, lerConfig, envioHabilitado, log, ...(opcoesSincronizacaoTotal || {}) })
+  // 🧩 Variações, kits e vendas sem baixa — cadastro (11/12/2026): só grava nas tabelas da migração 31 e em products (sem estoque)
+  const gestaoComposicao = criarGestaoComposicao({ sb, q, ml, composicao, grupos, enfileirarSku, kitsVirtuais, agendar: () => agendarProcessamento(), log })
   const diagnostico = criarDiagnostico({ sb, ml, grupos, q, lerConfig, envioHabilitado, agrupamento, ajusteMassa, full, log })
 
-  return { grupos, agrupamento, full, diagnostico, revisao, ativacao, sincronizacaoTotal, problemas, registrarPendenciaVenda, ajusteMassa, diagnosticoShopee, tentarShopeeUmaVez, movimentar, registrarVenda, registrarCancelamento, ajustar, estoqueInicial, enfileirarSku, processarMovimentosPendentes, processarFila, processarItem,
+  return { composicao, gestaoComposicao, kitsVirtuais, saldoDoKit, grupos, agrupamento, full, diagnostico, revisao, ativacao, sincronizacaoTotal, problemas, registrarPendenciaVenda, ajusteMassa, diagnosticoShopee, tentarShopeeUmaVez, movimentar, registrarVenda, registrarCancelamento, ajustar, estoqueInicial, enfileirarSku, processarMovimentosPendentes, processarFila, processarItem,
     conferir, iniciarConferencia, statusConferencia, conferirTodas, previa, sincronizar, diagnosticoEnvio, resolverDivergencia, salvarConfig, lerConfig, painel,
     movimentosDoSku, sincronizacaoDoProduto, liberarPausa, agendarProcessamento }
 }

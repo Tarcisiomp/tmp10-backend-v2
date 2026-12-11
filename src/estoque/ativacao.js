@@ -39,10 +39,12 @@ const MOTIVOS = {
   GRUPO_PRINCIPAL_SEM_PRODUTO: ['bloqueado', 'agrupamento: o produto principal não existe', 'Desfaça o agrupamento ou cadastre o produto.'],
   GRUPO_MEMBRO_SEM_VINCULO: ['alerta', 'agrupamento: anúncio do grupo sem vínculo com o SKU original', 'Confira o vínculo ou tire o anúncio do grupo.'],
   GRUPO_SKU_DIVIDIDO: ['alerta', 'agrupamento: o SKU original tem anúncios FORA do grupo (as vendas deles ficam pendentes)', 'Inclua os anúncios que faltam no grupo.'],
+  KIT_BLOQUEADO: ['bloqueado', 'kit: o número não pode ser calculado (componente sem contagem, inexistente ou suspeito)', 'Conte/corrija o componente do kit (veja o motivo). O kit recebe o estoque do componente ÷ quantidade.'],
+  KIT: ['info', 'kit — o número é calculado pelos componentes', null],
   GRUPO_ENCADEADO: ['bloqueado', 'agrupamento: o principal também está agrupado em outro produto', 'Desfaça um dos agrupamentos.']
 }
 
-function criarAtivacao({ sb, q, grupos, conferir, full, lerConfig, envioHabilitado, envioShopeeHabilitado, log = console.log, agora = () => new Date() }) {
+function criarAtivacao({ sb, q, grupos, composicao = null, kitsVirtuais = null, conferir, full, lerConfig, envioHabilitado, envioShopeeHabilitado, log = console.log, agora = () => new Date() }) {
   async function todos(montar, contexto) {
     const r = []
     for (let de = 0; ; de += 1000) {
@@ -80,15 +82,24 @@ function criarAtivacao({ sb, q, grupos, conferir, full, lerConfig, envioHabilita
     const contas = await q(sb.from('ml_accounts').select('id, nickname, ml_user_id, platform, active').eq('empresa_id', empresaId), 'contas')
     const ehShopee = (c) => c && c.platform === 'shopee'
     const g = await grupos.carregar(empresaId)
+    // 11/12/2026 — kits (produtos virtuais, número calculado) e variações do ML vinculadas (migração 31)
+    const comp = composicao ? await composicao.carregar(empresaId) : null
+    if (kitsVirtuais) for (const k of await kitsVirtuais(empresaId, g, comp)) produtos.set(k.sku, k)
     const shopeeLiberada = !!envioShopeeHabilitado()
 
     // anúncios (um por vínculo), com o SKU efetivo (principal, se agrupado)
     const anuncios = []
     for (const l of linksML) {
       if (!l.ml_item_id) continue
+      if (comp && comp.controladoPorVariacao(String(l.ml_item_id))) continue   // cada variação é auditada com o SKU dela
       const conta = (contas || []).find((c) => !ehShopee(c) && c.active === true && (l.ml_user_id ? String(c.ml_user_id) === String(l.ml_user_id) : c.nickname === l.account_nickname))
       anuncios.push({ destino: 'mercadolivre', conta_ref: l.ml_user_id ? String(l.ml_user_id) : `nick:${l.account_nickname}`, conta_nome: l.account_nickname, anuncio_id: String(l.ml_item_id), variacao_id: '',
         sku_vinculo: l.sku, sincronizar: l.sincronizar, ml_variation_id: l.ml_variation_id || null, conta_ok: !!conta })
+    }
+    for (const v of (comp ? comp.variacoes : [])) {
+      const conta = (contas || []).find((c) => !ehShopee(c) && c.active === true && String(c.ml_user_id) === String(v.conta_ref))
+      anuncios.push({ destino: 'mercadolivre', conta_ref: String(v.conta_ref), conta_nome: v.conta_nome || String(v.conta_ref), anuncio_id: String(v.anuncio_id), variacao_id: String(v.variacao_id),
+        sku_vinculo: v.sku, sincronizar: true, ml_variation_id: null, conta_ok: !!conta, por_variacao: true })
     }
     for (const l of linksSh) {
       if (!l.item_id) continue
@@ -154,7 +165,9 @@ function criarAtivacao({ sb, q, grupos, conferir, full, lerConfig, envioHabilita
       const est = p.estoque_atual === null || p.estoque_atual === undefined ? null : Number(p.estoque_atual)
       const principal = g.principalDe(p.sku)
       if (p.duplicado) codigos.push('PRODUTO_DUPLICADO')
+      if (p.kit) codigos.push(p.kit_bloqueio ? 'KIT_BLOQUEADO' : 'KIT')
       if (principal) codigos.push('SECUNDARIO_AGRUPADO')
+      else if (p.kit) { /* número calculado; as travas do componente já estão em KIT_BLOQUEADO */ }
       else {
         if (est === null) codigos.push('PENDENTE_CONTAGEM')
         else if (est < 0) codigos.push('NEGATIVO')
@@ -167,8 +180,8 @@ function criarAtivacao({ sb, q, grupos, conferir, full, lerConfig, envioHabilita
       const elegiveis = bloqueiaProduto ? 0 : ans.filter((a) => a.situacao === 'elegivel').length
       const situacao = principal ? 'agrupado' : !ans.length ? (bloqueiaProduto ? 'bloqueado' : 'sem_anuncio') : bloqueiaProduto ? 'bloqueado'
         : elegiveis === 0 ? (ans.every((a) => a.situacao === 'excluido') ? 'so_excluidos' : 'bloqueado') : elegiveis < ans.filter((a) => a.situacao !== 'excluido').length ? 'parcial' : 'elegivel'
-      linhas.push({ sku: p.sku, nome: p.name || null, estoque: est, principal: principal || null, situacao, codigos,
-        motivos: codigos.map((c) => MOTIVOS[c][1]), anuncios: ans, anuncios_elegiveis: elegiveis,
+      linhas.push({ sku: p.sku, nome: p.name || null, estoque: est, principal: principal || null, situacao, codigos, kit: !!p.kit, kit_bloqueio: p.kit_bloqueio || null,
+        motivos: codigos.map((c) => (c === 'KIT_BLOQUEADO' && p.kit_bloqueio ? p.kit_bloqueio : MOTIVOS[c][1])), anuncios: ans, anuncios_elegiveis: elegiveis,
         divergentes: bloqueiaProduto ? 0 : ans.filter((a) => a.situacao === 'elegivel' && a.codigos.includes('DIVERGENTE')).length })
     }
     // anúncios cujo SKU não existe no TMP10
