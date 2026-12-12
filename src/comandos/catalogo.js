@@ -1,0 +1,180 @@
+// ETAPA 1 — CATÁLOGO de ações da Central de Comandos (o ÚNICO lugar que diz o que a IA pode pedir).
+//
+// Cada ação declara: risco, se exige aprovação humana (PIN), parâmetros aceitos (qualquer outro é recusado),
+// e uma função `previa` que SÓ LÊ dados do TMP10 (nunca chama Mercado Livre/Shopee, nunca lê token).
+//
+// ETAPA 1.0 (regra do Tarcisio):
+//   • consultas (risco leitura): a prévia É a resposta — leitura do banco do TMP10 pelos serviços que já existem;
+//   • alterações: só PRÉVIA + SIMULAÇÃO. `execucaoReal: false` em TODAS → o motor nunca envia nada ao marketplace;
+//   • financeiro/pagamento: SEMPRE recusado.
+// A permissão de cada ação tem o MESMO nome da ação (ex.: estoque.ajustar). Aprovar: '<domínio>.aprovar'.
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const PROIBIDO = /token|senha|password|secret|segredo|pin|authorization|cookie|api[-_]?key/i
+
+function erro(msg, status = 400) { return Object.assign(new Error(msg), { status }) }
+
+// Validação declarativa: só os campos declarados; tipos e limites conferidos; nada de campo "esperto".
+function validarParametros(acao, campos, entrada) {
+  const p = entrada === undefined || entrada === null ? {} : entrada
+  if (typeof p !== 'object' || Array.isArray(p)) throw erro('Parâmetros inválidos.')
+  for (const k of Object.keys(p)) {
+    if (PROIBIDO.test(k)) throw erro(`Campo não permitido: ${k}.`)
+    if (!campos[k]) throw erro(`Campo não aceito pela ação ${acao}: ${k}.`)
+  }
+  const saida = {}
+  for (const [k, c] of Object.entries(campos)) {
+    let v = p[k]
+    if (v === undefined || v === null || v === '') {
+      if (c.obrigatorio) throw erro(`Informe ${c.rotulo || k}.`)
+      if (c.padrao !== undefined) saida[k] = c.padrao
+      continue
+    }
+    if (c.tipo === 'texto') {
+      if (typeof v !== 'string') throw erro(`${c.rotulo || k}: texto esperado.`)
+      v = v.trim()
+      if (v.length > (c.max || 120)) throw erro(`${c.rotulo || k}: no máximo ${c.max || 120} caracteres.`)
+      if (c.formato && !c.formato.test(v)) throw erro(`${c.rotulo || k}: formato inválido.`)
+      if (PROIBIDO.test(v) && c.semSegredo !== false) throw erro(`${c.rotulo || k}: conteúdo não permitido.`)
+    } else if (c.tipo === 'inteiro') {
+      if (typeof v !== 'number' || !Number.isInteger(v)) throw erro(`${c.rotulo || k}: número inteiro esperado.`)
+      if (v < c.min || v > c.max) throw erro(`${c.rotulo || k}: entre ${c.min} e ${c.max}.`)
+    } else if (c.tipo === 'dinheiro') {
+      if (typeof v !== 'number' || !Number.isFinite(v)) throw erro(`${c.rotulo || k}: valor numérico esperado.`)
+      if (v < c.min || v > c.max) throw erro(`${c.rotulo || k}: entre ${c.min} e ${c.max}.`)
+      if (Math.abs(Math.round(v * 100) - v * 100) > 1e-6) throw erro(`${c.rotulo || k}: no máximo 2 casas decimais.`)
+      v = Math.round(v * 100) / 100
+    } else if (c.tipo === 'opcao') {
+      if (!c.opcoes.includes(v)) throw erro(`${c.rotulo || k}: use ${c.opcoes.join(', ')}.`)
+    } else if (c.tipo === 'uuid') {
+      if (typeof v !== 'string' || !UUID.test(v)) throw erro(`${c.rotulo || k}: identificador inválido.`)
+      v = v.toLowerCase()
+    }
+    saida[k] = v
+  }
+  return saida
+}
+
+// Conta de marketplace da PRÓPRIA empresa (nunca lê colunas de token).
+async function contaDaEmpresa(sb, empresaId, contaId) {
+  const { data, error } = await sb.from('ml_accounts').select('id, nickname, platform, active, empresa_id').eq('id', contaId).eq('empresa_id', empresaId).maybeSingle()
+  if (error) throw erro('Não foi possível conferir a conta agora.', 500)
+  if (!data) throw erro('Conta não encontrada nesta empresa.', 404)
+  if (data.active === false) throw erro('Esta conta está desativada.', 409)
+  return data
+}
+
+async function produtoDaEmpresa(sb, empresaId, sku) {
+  const { data, error } = await sb.from('products').select('id, sku, name, estoque_atual, preco_venda, active, empresa_id').eq('empresa_id', empresaId).eq('sku', sku).maybeSingle()
+  if (error) throw erro('Não foi possível ler o produto agora.', 500)
+  return data || null
+}
+
+const SKU = { tipo: 'texto', max: 60, formato: /^[A-Za-z0-9._\-/ ]+$/, rotulo: 'SKU', obrigatorio: true }
+
+const ACOES = {
+  // ── CONSULTAS (sem aprovação; a prévia é a resposta) ───────────────────────────────────────────
+  'vendas.resumo': {
+    rotulo: 'Resumo de vendas', risco: 'leitura', exigeAprovacao: false, consulta: true, execucaoReal: false,
+    campos: { periodo: { tipo: 'opcao', opcoes: ['hoje', 'ontem', 'semana', 'mes', 'ano'], padrao: 'hoje', rotulo: 'período' } },
+    async previa({ empresaId, parametros, servicos }) {
+      if (!servicos || !servicos.inteligencia) throw erro('Consulta de vendas indisponível agora.', 503)
+      const r = await servicos.inteligencia.calcularDRE(empresaId, { periodo: parametros.periodo, agrupar: 'marketplace' })
+      const res = r && r.resumo ? r.resumo : {}
+      const pegar = (k) => (typeof res[k] === 'number' ? res[k] : null)
+      return { previa: { tipo: 'consulta', resposta: { periodo: parametros.periodo, pedidos: pegar('pedidos'), faturamento: pegar('faturamento'), ticket_medio: pegar('ticket_medio'), lucro: pegar('lucro') } }, itens: [] }
+    }
+  },
+  'estoque.consultar': {
+    rotulo: 'Consultar estoque de um SKU', risco: 'leitura', exigeAprovacao: false, consulta: true, execucaoReal: false,
+    campos: { sku: SKU },
+    async previa({ sb, empresaId, parametros }) {
+      const p = await produtoDaEmpresa(sb, empresaId, parametros.sku)
+      return { previa: { tipo: 'consulta', resposta: p ? { sku: p.sku, nome: p.name, estoque_atual: p.estoque_atual, ativo: p.active !== false } : { sku: parametros.sku, encontrado: false } }, itens: [] }
+    }
+  },
+  'contas.listar': {
+    rotulo: 'Listar contas de marketplace da empresa', risco: 'leitura', exigeAprovacao: false, consulta: true, execucaoReal: false,
+    campos: {},
+    async previa({ sb, empresaId }) {
+      // SÓ colunas sem segredo — nunca access_token/refresh_token
+      const { data, error } = await sb.from('ml_accounts').select('id, nickname, platform, active').eq('empresa_id', empresaId)
+      if (error) throw erro('Não foi possível listar as contas agora.', 500)
+      return { previa: { tipo: 'consulta', resposta: { contas: (data || []).map((c) => ({ id: c.id, apelido: c.nickname, plataforma: c.platform, ativa: c.active !== false })) } }, itens: [] }
+    }
+  },
+
+  // ── ALTERAÇÕES (Etapa 1.0: prévia + aprovação por PIN + SIMULAÇÃO; nada é enviado) ───────────────────
+  'estoque.ajustar': {
+    rotulo: 'Ajustar estoque de um SKU', risco: 'estoque', exigeAprovacao: true, consulta: false, execucaoReal: false,
+    campos: { sku: SKU, novo_estoque: { tipo: 'inteiro', min: 0, max: 100000, obrigatorio: true, rotulo: 'novo estoque' }, motivo: { tipo: 'texto', max: 200, obrigatorio: true, rotulo: 'motivo' } },
+    async previa({ sb, empresaId, parametros }) {
+      const p = await produtoDaEmpresa(sb, empresaId, parametros.sku)
+      if (!p) throw erro(`SKU ${parametros.sku} não encontrado nesta empresa.`, 404)
+      const antes = Number(p.estoque_atual) || 0
+      if (antes === parametros.novo_estoque) throw erro('O estoque já está com esse valor.', 409)
+      return {
+        previa: { tipo: 'alteracao', resumo: `Estoque do SKU ${p.sku} (${p.name || 'sem nome'}): ${antes} → ${parametros.novo_estoque}`, motivo: parametros.motivo, antes: { estoque: antes }, depois: { estoque: parametros.novo_estoque } },
+        itens: [{ alvo_tipo: 'sku', alvo_id: p.sku, conta_id: null, antes: { estoque: antes }, depois_previsto: { estoque: parametros.novo_estoque } }]
+      }
+    }
+  },
+  'anuncio.alterar_preco': {
+    rotulo: 'Alterar preço de anúncio', risco: 'marketplace', exigeAprovacao: true, consulta: false, execucaoReal: false,
+    campos: {
+      conta_id: { tipo: 'uuid', obrigatorio: true, rotulo: 'conta' },
+      anuncio_id: { tipo: 'texto', max: 40, formato: /^(MLB\d{6,15}|\d{5,20})$/, obrigatorio: true, rotulo: 'anúncio' },
+      novo_preco: { tipo: 'dinheiro', min: 0.5, max: 1000000, obrigatorio: true, rotulo: 'novo preço' }
+    },
+    async previa({ sb, empresaId, parametros }) {
+      const conta = await contaDaEmpresa(sb, empresaId, parametros.conta_id)
+      return {
+        previa: { tipo: 'alteracao', resumo: `Preço do anúncio ${parametros.anuncio_id} (${conta.nickname}) → R$ ${parametros.novo_preco.toFixed(2)}`,
+          conta: { id: conta.id, apelido: conta.nickname, plataforma: conta.platform },
+          antes: { preco: null, observacao: 'preço atual não consultado: nesta etapa a Central não chama o marketplace' }, depois: { preco: parametros.novo_preco } },
+        itens: [{ alvo_tipo: 'anuncio', alvo_id: parametros.anuncio_id, conta_id: conta.id, antes: null, depois_previsto: { preco: parametros.novo_preco } }]
+      }
+    }
+  },
+  'fiscal.emitir_nota': {
+    rotulo: 'Emitir nota fiscal de um pedido', risco: 'interno', exigeAprovacao: true, consulta: false, execucaoReal: false,
+    campos: { pedido_id: { tipo: 'texto', max: 40, formato: /^[A-Za-z0-9_-]{4,40}$/, obrigatorio: true, rotulo: 'pedido' } },
+    async previa({ sb, empresaId, parametros }) {
+      const { data, error } = await sb.from('ml_orders').select('id, ml_order_id, account_nickname, empresa_id').eq('empresa_id', empresaId).eq('ml_order_id', parametros.pedido_id).maybeSingle()
+      if (error) throw erro('Não foi possível ler o pedido agora.', 500)
+      if (!data) throw erro('Pedido não encontrado nesta empresa.', 404)
+      return {
+        previa: { tipo: 'alteracao', resumo: `Emitir nota fiscal do pedido ${data.ml_order_id} (${data.account_nickname || 'conta'})`, antes: { nota: null }, depois: { nota: 'seria emitida' } },
+        itens: [{ alvo_tipo: 'pedido', alvo_id: String(data.ml_order_id), conta_id: null, antes: null, depois_previsto: { nota: 'emitir' } }]
+      }
+    }
+  },
+
+  // ── PAGAMENTO: sempre recusado (nunca executado nem simulado) ─────────────────────────────────────
+  'financeiro.pagar': {
+    rotulo: 'Pagar conta', risco: 'financeiro', exigeAprovacao: true, consulta: false, execucaoReal: false, bloqueada: true,
+    motivoBloqueio: 'Pagamentos nunca são executados pela Central de Comandos.',
+    campos: { conta_pagar_id: { tipo: 'texto', max: 60, obrigatorio: true, rotulo: 'conta a pagar' } },
+    async previa() { throw erro('Pagamentos nunca são executados pela Central de Comandos.', 403) }
+  }
+}
+
+function dominio(acao) { return String(acao).split('.')[0] }
+function obter(acao) { return Object.prototype.hasOwnProperty.call(ACOES, acao) ? ACOES[acao] : null }
+function listar() {
+  return Object.entries(ACOES).map(([acao, a]) => ({ acao, rotulo: a.rotulo, risco: a.risco, exige_aprovacao: a.exigeAprovacao, consulta: a.consulta, bloqueada: !!a.bloqueada,
+    campos: Object.fromEntries(Object.entries(a.campos).map(([k, c]) => [k, { tipo: c.tipo, obrigatorio: !!c.obrigatorio, ...(c.opcoes ? { opcoes: c.opcoes } : {}), ...(c.min !== undefined ? { min: c.min, max: c.max } : {}) }])) }))
+}
+// Permissões que existem: cada ação + '<domínio>.aprovar' para os domínios que exigem aprovação
+function permissoesConhecidas() {
+  const s = new Set()
+  for (const [acao, a] of Object.entries(ACOES)) {
+    if (a.bloqueada) continue
+    s.add(acao)
+    if (a.exigeAprovacao) s.add(`${dominio(acao)}.aprovar`)
+  }
+  return [...s].sort()
+}
+const CONSULTAS = Object.entries(ACOES).filter(([, a]) => a.consulta && !a.bloqueada).map(([k]) => k)
+
+module.exports = { ACOES, obter, listar, dominio, validarParametros, permissoesConhecidas, CONSULTAS, PROIBIDO }
