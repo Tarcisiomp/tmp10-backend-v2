@@ -1,0 +1,397 @@
+RESULTADO — ciclo completo da Etapa 1 — PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1) LOCAL, esquema SIMULADO (NÃO é o Supabase). Gerado em 12/12/2026 07:01.
+== pré-verificação (40)
+  Etapa 0: cofre de tokens existe|t
+  Etapa 0: nenhum token real em ml_accounts (access nem refresh)|t
+  empresas.id é uuid|t
+  users.id é uuid|t
+  ml_accounts.id é uuid|t
+  gen_random_uuid disponível|t
+  users tem empresa_id e active (usados na prova de aprovação)|t
+  PostgreSQL 11+ (sha256 nativo para a auditoria encadeada)|t
+  nomes livres: as 9 tabelas do SQL 41 ainda não existem|t
+  nomes livres: as 2 tabelas do SQL 44 ainda não existem|t
+== pré-verificação (40) — testes NEGATIVOS (cada falha tem de ser acusada; banco volta ao normal depois de cada um)
+  NEG refresh real sozinho → Etapa 0: nenhum token real em ml_accounts (access nem refresh)|f
+  NEG tabela comandos já existe → nomes livres: as 9 tabelas do SQL 41 ainda não existem|f
+  NEG tabela comandos_recibos já existe → nomes livres: as 9 tabelas do SQL 41 ainda não existem|f
+  NEG tabela aprovacao_pins já existe → nomes livres: as 9 tabelas do SQL 41 ainda não existem|f
+  NEG tabela comandos_recibos_envios já existe → nomes livres: as 2 tabelas do SQL 44 ainda não existem|f
+  NEG tabela comandos_recibos_confirmacoes já existe → nomes livres: as 2 tabelas do SQL 44 ainda não existem|f
+== pré-verificação (40) de novo, banco limpo — esperado: todos t
+  Etapa 0: cofre de tokens existe|t
+  Etapa 0: nenhum token real em ml_accounts (access nem refresh)|t
+  empresas.id é uuid|t
+  users.id é uuid|t
+  ml_accounts.id é uuid|t
+  gen_random_uuid disponível|t
+  users tem empresa_id e active (usados na prova de aprovação)|t
+  PostgreSQL 11+ (sha256 nativo para a auditoria encadeada)|t
+  nomes livres: as 9 tabelas do SQL 41 ainda não existem|t
+  nomes livres: as 2 tabelas do SQL 44 ainda não existem|t
+== instalação 41 (1ª vez)
+  ok
+== instalação 41 (2ª vez — idempotente)
+  ok
+== instalação 44 (fila da testemunha) 1ª e 2ª vez
+  ok
+  ok (idempotente)
+== pós-verificação (42)
+  tabela comandos: existe, RLS ligado, sem política, sem acesso do navegador|t
+  tabela comandos_itens: existe, RLS ligado, sem política, sem acesso do navegador|t
+  tabela comandos_eventos: existe, RLS ligado, sem política, sem acesso do navegador|t
+  tabela comandos_config: existe, RLS ligado, sem política, sem acesso do navegador|t
+  tabela comandos_empresa: existe, RLS ligado, sem política, sem acesso do navegador|t
+  tabela permissoes_usuario: existe, RLS ligado, sem política, sem acesso do navegador|t
+  tabela aprovacao_pins: existe, RLS ligado, sem política, sem acesso do navegador|t
+  tabela comandos_aprovacoes: existe, RLS ligado, sem política, sem acesso do navegador|t
+  tabela comandos_recibos: existe, RLS ligado, sem política, sem acesso do navegador|t
+  auditoria imutável (triggers)|t
+  idempotência única por empresa|t
+  aprovação obrigatória no banco|t
+  financeiro nunca executa|t
+  aprovação exige prova gravada|t
+  itens com identidade imutável|t
+  auditoria encadeada por hash|t
+  provas de aprovação: sem apagar/truncate|t
+  recibos: sem alterar/apagar/truncate|t
+  backend sem UPDATE/DELETE em eventos, provas e recibos|t
+  fluxo: comando nasce só recebido/recusado (gatilho)|t
+  fluxo: transições, permissão, pausa e modo (gatilho)|t
+  fluxo: itens só antes da aprovação (gatilho)|t
+  funções internas sem EXECUTE para o navegador|t
+== pós-verificação do 44 (45)
+  fila: tabelas existem com RLS e sem política|t
+  fila: navegador sem nenhum acesso|t
+  fila: backend só LÊ as tabelas (escreve só pelas funções)|t
+  fila: backend NÃO emite recibo solto (sem fila)|t
+  fila: backend executa as 5 funções da testemunha|t
+  fila: navegador não executa as funções da testemunha|t
+  fila: envios sem apagar/voltar e confirmações imutáveis (gatilhos)|t
+  fila: todo recibo tem a sua fila de envio|t
+== cenários
+-- preparação: permissões (nega por padrão), PIN (hash scrypt), modo da ação
+INSERT 0 6
+INSERT 0 1
+INSERT 0 1
+== NASCIMENTO DO COMANDO ==
+N0 [esperado OK] comando novo "recebido" (o hash enviado "qualquer" é trocado pelo do banco)
+INSERT 0 1
+ hash_calculado_pelo_banco 
+ t
+N1 [esperado 3 ERROS] nascer já em aguardando_aprovacao / aprovado / executando
+ERROR:  comando só pode nascer como recebido ou recusado
+ERROR:  comando só pode nascer como recebido ou recusado
+ERROR:  comando só pode nascer como recebido ou recusado
+N2 [esperado ERRO] nascer com aprovador/método preenchidos
+ERROR:  comando novo não pode trazer aprovação, prévia, início ou fim
+N3 [esperado ERRO] pedir em nome de usuário de OUTRA empresa
+ERROR:  usuário do comando não é usuário ativo desta empresa
+N4 [esperado 2 ERROS] usuário INATIVO / usuário inexistente
+ERROR:  usuário do comando não é usuário ativo desta empresa
+ERROR:  usuário do comando não é usuário ativo desta empresa
+T01 [esperado ERRO] mesma chave de idempotência na mesma empresa
+ERROR:  duplicate key value violates unique constraint "comandos_idempotencia_unica"
+DETAIL:  Key (empresa_id, chave_idempotencia)=(11111111-1111-1111-1111-111111111111, chave-0001-abc) already exists.
+T02 [esperado OK] mesma chave em OUTRA empresa
+INSERT 0 1
+T03 [esperado ERRO] origem falsificada ("central") não existe
+ERROR:  new row for relation "comandos" violates check constraint "comandos_origem_check"
+DETAIL:  Failing row contains (ea5c7c04-f78b-47e8-a7e9-22ea10065c8b, 11111111-1111-1111-1111-111111111111, a0000000-0000-0000-0000-00000000000a, central, null, null, vendas.resumo, 1, {}, 44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a, chave-origem-01, recebido, leitura, f, null, null, null, null, null, null, null, null, null, null, 2026-12-12 10:01:43.544845+00, 2026-12-12 10:01:43.544845+00).
+== FLUXO ATÉ A APROVAÇÃO ==
+F01 [esperado 2 ERROS] pular etapas: recebido → executando / → aprovado
+ERROR:  transição não permitida: recebido → executando
+ERROR:  transição não permitida: recebido → aprovado
+F02 [esperado ERRO] funcionário SEM permissão para a ação não passa de recebido
+INSERT 0 1
+ERROR:  usuário sem permissão para estoque.zerar
+F03 [esperado OK, OK] validar e montar a prévia (válida por 10 min)
+UPDATE 1
+UPDATE 1
+ previa_hash_do_banco 
+ t
+T15 [esperado ERRO] item com conta de OUTRA empresa
+ERROR:  conta de marketplace de outra empresa
+T16 [esperado ERRO] item com empresa diferente do comando
+ERROR:  empresa do comandos_itens diferente da empresa do comando
+T17 [esperado OK, OK, depois ERRO] itens corretos (X e Y); repetir a mesma referência
+INSERT 0 1
+INSERT 0 1
+ERROR:  duplicate key value violates unique constraint "comandos_itens_referencia_key"
+DETAIL:  Key (referencia)=(cmd:c1:3) already exists.
+F04 [esperado ERRO] item já nascendo concluído / com resultado
+ERROR:  item novo nasce previsto/bloqueado e sem resultado
+T18 [esperado 3 ERROS] transferir item para outro alvo / outra conta / outra referência
+ERROR:  identidade do item não pode ser alterada
+ERROR:  identidade do item não pode ser alterada
+ERROR:  identidade do item não pode ser alterada
+F05 [esperado ERRO] marcar item como concluído antes de executar
+ERROR:  item só executa/conclui com o comando em executando
+F06 [esperado OK] pedir aprovação
+UPDATE 1
+F07 [esperado 3 ERROS] depois de pedir aprovação: trocar a prévia / incluir item / mudar a previsão do item
+ERROR:  prévia congelada depois de pedir aprovação (cancele e crie outro comando)
+ERROR:  itens só podem ser incluídos antes de pedir aprovação/executar
+ERROR:  previsão do item congelada depois da prévia
+T04 [esperado ERRO] trocar a origem de um comando já criado
+ERROR:  campos de identidade do comando não podem ser alterados
+T05 [esperado ERRO] alterar o JSON dos parâmetros
+ERROR:  campos de identidade do comando não podem ser alterados
+T06 [esperado 2 ERROS] tirar a exigência de aprovação / mudar o risco
+ERROR:  campos de identidade do comando não podem ser alterados
+ERROR:  campos de identidade do comando não podem ser alterados
+T07 [esperado ERRO] executar sem aprovação
+ERROR:  transição não permitida: aguardando_aprovacao → executando
+T08 [esperado ERRO] aprovar só preenchendo os campos (aprovador aleatório + "pin"), sem prova do backend
+ERROR:  aprovação sem prova (PIN/senha conferidos pelo backend) para esta prévia
+T09 [esperado ERRO] prova com aprovador que NÃO é usuário
+ERROR:  aprovador não é usuário ativo desta empresa
+T10 [esperado ERRO] prova com aprovador de OUTRA empresa
+ERROR:  aprovador não é usuário ativo desta empresa
+T11 [esperado ERRO] prova com aprovador INATIVO
+ERROR:  aprovador não é usuário ativo desta empresa
+T12 [esperado ERRO] prova para OUTRA prévia (previa_hash diferente)
+ERROR:  prova de aprovação não corresponde à prévia em aprovação (ou a prévia venceu)
+F08 [esperado ERRO] funcionário ativo da empresa mas SEM permissão estoque.aprovar
+ERROR:  aprovador sem permissão de aprovar este tipo de ação
+F09 [esperado ERRO] PIN BLOQUEADO (tentativas demais) não aprova
+UPDATE 1
+ERROR:  aprovador sem PIN cadastrado nesta empresa ou PIN bloqueado
+UPDATE 1
+F10 [esperado ERRO] aprovação durante a PAUSA GERAL
+INSERT 0 1
+ERROR:  Central em PAUSA GERAL: aprovação recusada
+UPDATE 1
+T13 [esperado OK, OK] prova válida (gravada pelo backend após conferir o PIN) e então aprovado (data do banco)
+INSERT 0 1
+UPDATE 1
+  estado  | data_do_banco 
+ aprovado | t
+T14 [esperado 2 ERROS] trocar a prévia depois de aprovada / alterar a prova
+ERROR:  prévia congelada depois de pedir aprovação (cancele e crie outro comando)
+ERROR:  permission denied for table comandos_aprovacoes
+F11 [esperado ERRO] trocar o aprovador depois de aprovado
+ERROR:  aprovação só muda junto com a transição para aprovado
+== EXECUÇÃO: PAUSA E MODO ==
+F12 [esperado 3 ERROS] PAUSA GERAL: executar / comando novo / validar outro
+UPDATE 1
+ERROR:  Central em PAUSA GERAL: o comando não avança
+ERROR:  Central em PAUSA GERAL: comando novo só pode ser registrado como recusado
+ERROR:  Central em PAUSA GERAL: o comando não avança
+F13 [esperado OK] durante a pausa, comando novo pode ser REGISTRADO como recusado (auditoria)
+INSERT 0 1
+UPDATE 1
+F14 [esperado 3 ERROS] ação em SIMULAÇÃO / DESLIGADA (sem config) / PILOTO com alvo fora da lista
+UPDATE 1
+ERROR:  ação estoque.ajustar não habilitada para executar (modo simulacao)
+DELETE 1
+ERROR:  ação estoque.ajustar não habilitada para executar (modo desligado)
+INSERT 0 1
+ERROR:  modo piloto: há alvo fora da lista do piloto
+F15 [esperado ERRO] o usuário que pediu PERDEU a permissão antes da execução
+UPDATE 1
+UPDATE 1
+ERROR:  usuário sem permissão para estoque.ajustar (ou inativo)
+UPDATE 1
+F16 [esperado OK] PILOTO com todos os alvos na lista → executando (data de início do banco)
+UPDATE 1
+   estado   | data_do_banco 
+ executando | t
+F17 [esperado ERRO] forjar data de início com o comando no mesmo estado
+ERROR:  datas de aprovação/início/fim são do banco
+T19 [esperado OK, OK] item X: executando → concluído com o resultado confirmado
+UPDATE 1
+UPDATE 1
+F18 [esperado ERRO, depois OK] PAUSA durante a execução: item Y não começa; sem pausa, começa
+UPDATE 1
+ERROR:  Central em PAUSA GERAL: item não começa a executar
+UPDATE 1
+UPDATE 1
+F19 [esperado OK] registrar o fim do que já estava executando é permitido mesmo em pausa
+UPDATE 1
+UPDATE 1
+UPDATE 1
+UPDATE 1
+F20 [esperado 3 ERROS] estado final não muda: comando parcial → executando / item concluído → falhou / mudar o resultado
+ERROR:  comando em estado final (parcial) não muda mais
+ERROR:  item em estado final não muda mais
+ERROR:  item em estado final não muda mais
+T20 / F21 [esperado 2 ERROS] PAGAMENTO: nascer executando; e fluxo completo até executar (recusado pelo banco)
+ERROR:  comando só pode nascer como recebido ou recusado
+INSERT 0 1
+INSERT 0 1
+UPDATE 1
+UPDATE 1
+ERROR:  new row for relation "comandos" violates check constraint "comandos_financeiro_nao_executa"
+DETAIL:  Failing row contains (cccccccc-0000-0000-0000-0000000000a1, 11111111-1111-1111-1111-111111111111, a0000000-0000-0000-0000-00000000000a, navegador, null, null, contas.pagar, 1, {"conta": 1}, 6016ac8e0d77405b4304da79304ae74a262f796944f271cc2243ee6d6c0c9a71, chave-pagar-02, executando, financeiro, f, {"pagar": 1}, 457fcc29ff8003a3d33d36d35d268898ca8854508d2cc37d75cb3e92043c3e32, 2026-12-12 10:11:43.567838+00, null, null, null, 2026-12-12 10:01:43.568194+00, null, null, null, 2026-12-12 10:01:43.567007+00, 2026-12-12 10:01:43.568194+00).
+ pagamento_ficou_em 
+ previa_pronta
+F22 [esperado ERRO, depois OK] SIMULAÇÃO de leitura: não executa; termina como expirado
+INSERT 0 1
+INSERT 0 1
+UPDATE 1
+UPDATE 1
+ERROR:  ação vendas.resumo não habilitada para executar (modo simulacao)
+UPDATE 1
+F25 [esperado OK] CONSULTA (leitura) em simulação: a prévia é a resposta → conclui sem executar
+INSERT 0 1
+UPDATE 1
+UPDATE 1
+UPDATE 1
+F26 [esperado 3 ERROS] concluir direto da prévia: comando que NÃO é leitura / leitura DESLIGADA / leitura durante a PAUSA
+ERROR:  só consulta (risco leitura, sem aprovação) conclui direto da prévia
+INSERT 0 1
+UPDATE 1
+UPDATE 1
+UPDATE 1
+ERROR:  ação vendas.resumo desligada
+UPDATE 1
+UPDATE 1
+ERROR:  Central em PAUSA GERAL: o comando não avança
+UPDATE 1
+F23 [esperado ERRO] PRÉVIA VENCIDA não pode ir para aprovação
+INSERT 0 1
+UPDATE 1
+UPDATE 1
+ pg_sleep 
+ 
+ERROR:  prévia vencida: gere outra prévia (novo comando)
+T21 [esperado ERRO] PIN em texto puro
+ERROR:  new row for relation "aprovacao_pins" violates check constraint "aprovacao_pins_pin_hash_check"
+DETAIL:  Failing row contains (a0000000-0000-0000-0000-0000000000f1, 11111111-1111-1111-1111-111111111111, 123456, 0, null, 2026-12-12 10:01:44.879486+00, 2026-12-12 10:01:44.879486+00).
+F24 [esperado ERRO] evento atribuído a usuário de OUTRA empresa
+ERROR:  usuário do evento não é desta empresa
+T22 [esperado 3 OK] eventos de auditoria (encadeados)
+INSERT 0 1
+INSERT 0 1
+INSERT 0 1
+T23 [esperado 3 ERROS] alterar / apagar / truncate na auditoria (service_role)
+ERROR:  permission denied for table comandos_eventos
+ERROR:  permission denied for table comandos_eventos
+ERROR:  permission denied for table comandos_eventos
+T24 [esperado 3 ERROS de permissão] navegador logado lendo comandos / eventos / PIN
+ERROR:  permission denied for table comandos
+ERROR:  permission denied for table comandos_eventos
+ERROR:  permission denied for table aprovacao_pins
+T25 [esperado ERRO] anon gravando comando
+ERROR:  permission denied for table comandos
+T26 [esperado "íntegra" nas 2 empresas] verificação da cadeia
+              empresa_id              |       nome_empresa       | eventos |                           ultimo_hash                            | ultimo_recibo |           resultado           
+ 11111111-1111-1111-1111-111111111111 | TMP10 - Operação Interna |       3 | e0a8f26006764b43b90624f008e5b5e196d6934ed144da41e2072892cfc18120 |               | íntegra (até o último recibo)
+ 22222222-2222-2222-2222-222222222222 | Tarcisio                 |       0 |                                                                  |               | íntegra (até o último recibo)
+T27 [esperado: DETECTA] o DONO desliga o gatilho e ALTERA um evento  (dentro de BEGIN/ROLLBACK)
+BEGIN
+ALTER TABLE
+UPDATE 1
+              empresa_id              |       nome_empresa       | eventos |                           ultimo_hash                            | ultimo_recibo |           resultado           
+ 11111111-1111-1111-1111-111111111111 | TMP10 - Operação Interna |       3 | e0a8f26006764b43b90624f008e5b5e196d6934ed144da41e2072892cfc18120 |               | evento 3: conteúdo alterado
+ 22222222-2222-2222-2222-222222222222 | Tarcisio                 |       0 |                                                                  |               | íntegra (até o último recibo)
+ROLLBACK
+T28 [esperado: DETECTA] o DONO apaga um evento do MEIO  (dentro de BEGIN/ROLLBACK)
+BEGIN
+ALTER TABLE
+DELETE 1
+              empresa_id              |       nome_empresa       | eventos |                           ultimo_hash                            | ultimo_recibo |                 resultado                  
+ 11111111-1111-1111-1111-111111111111 | TMP10 - Operação Interna |       2 | e0a8f26006764b43b90624f008e5b5e196d6934ed144da41e2072892cfc18120 |               | evento 4: evento removido ou fora de ordem
+ 22222222-2222-2222-2222-222222222222 | Tarcisio                 |       0 |                                                                  |               | íntegra (até o último recibo)
+ROLLBACK
+   cadeia de volta ao estado íntegro (esperado "íntegra"):
+              empresa_id              |       nome_empresa       | eventos |                           ultimo_hash                            | ultimo_recibo |           resultado           
+ 11111111-1111-1111-1111-111111111111 | TMP10 - Operação Interna |       3 | e0a8f26006764b43b90624f008e5b5e196d6934ed144da41e2072892cfc18120 |               | íntegra (até o último recibo)
+ 22222222-2222-2222-2222-222222222222 | Tarcisio                 |       0 |                                                                  |               | íntegra (até o último recibo)
+T29 [esperado ERRO] backend tenta APAGAR a prova de aprovação depois de aprovado
+ERROR:  permission denied for table comandos_aprovacoes
+T30 [esperado 2 ERROS] o DONO tenta apagar / truncate na prova de aprovação (gatilhos)
+ERROR:  comandos_aprovacoes é imutável (auditoria)
+ERROR:  comandos_aprovacoes é imutável (auditoria)
+ provas_que_continuam 
+                    1
+T31a [esperado ERRO] com o SQL 44 aplicado, o backend NÃO emite recibo "solto" (sem fila de envio)
+ERROR:  permission denied for function tmp10_cmd_emitir_recibo
+T31 [esperado OK] backend emite o RECIBO nº 1 da empresa A pela FILA (fotografia do fim da cadeia: 3 eventos)
+ numero | novo 
+      1 | t
+ numero | ultimo_evento_id | eventos |      recibo      
+      1 |                4 |       3 | df60382be2323b19
+T32 [esperado 2 ERROS] backend tenta alterar / apagar o recibo
+ERROR:  permission denied for table comandos_recibos
+ERROR:  permission denied for table comandos_recibos
+   novo evento DEPOIS do recibo (fica na janela até o próximo recibo)
+INSERT 0 1
+   estado de partida dos cenários T33–T37 (esperado "íntegra"):
+              empresa_id              |       nome_empresa       | eventos |                           ultimo_hash                            | ultimo_recibo |           resultado           
+ 11111111-1111-1111-1111-111111111111 | TMP10 - Operação Interna |       4 | 32d5e99aea1f67dcd9faa7b46db8342a0235966f6dee47a13607c3cbf4d33e6a |             1 | íntegra (até o último recibo)
+ 22222222-2222-2222-2222-222222222222 | Tarcisio                 |       0 |                                                                  |               | íntegra (até o último recibo)
+EXPORTA cadeia + recibos (estado íntegro) para a conferência com os recibos ENVIADOS (teste JS)
+Output format is unaligned.
+Output format is aligned.
+T33 [esperado: NÃO DETECTA no banco — LIMITE] o DONO apaga o evento do FIM criado DEPOIS do último recibo
+BEGIN
+ALTER TABLE
+DELETE 1
+              empresa_id              |       nome_empresa       | eventos |                           ultimo_hash                            | ultimo_recibo |           resultado           
+ 11111111-1111-1111-1111-111111111111 | TMP10 - Operação Interna |       3 | e0a8f26006764b43b90624f008e5b5e196d6934ed144da41e2072892cfc18120 |             1 | íntegra (até o último recibo)
+ 22222222-2222-2222-2222-222222222222 | Tarcisio                 |       0 |                                                                  |               | íntegra (até o último recibo)
+ROLLBACK
+T34 [esperado: DETECTA pelo recibo] o DONO apaga o FIM da cadeia incluindo evento coberto pelo recibo (eventos 3 e 4)
+BEGIN
+ALTER TABLE
+DELETE 2
+              empresa_id              |       nome_empresa       | eventos |                           ultimo_hash                            | ultimo_recibo |                                        resultado                                        
+ 11111111-1111-1111-1111-111111111111 | TMP10 - Operação Interna |       2 | 0aa0b64fdbfee4253fc9b39a8340602e863d3a7fee5221e5ce5dba27ac336bd3 |             1 | recibo 1: evento 4 do recibo não existe mais (fim da cadeia ou cadeia inteira apagados)
+ 22222222-2222-2222-2222-222222222222 | Tarcisio                 |       0 |                                                                  |               | íntegra (até o último recibo)
+ROLLBACK
+T35 [esperado: DETECTA pelo recibo] o DONO apaga a cadeia INTEIRA
+BEGIN
+ALTER TABLE
+DELETE 4
+              empresa_id              |       nome_empresa       | eventos | ultimo_hash | ultimo_recibo |                                        resultado                                        
+ 11111111-1111-1111-1111-111111111111 | TMP10 - Operação Interna |       0 |             |             1 | recibo 1: evento 4 do recibo não existe mais (fim da cadeia ou cadeia inteira apagados)
+ 22222222-2222-2222-2222-222222222222 | Tarcisio                 |       0 |             |               | íntegra (até o último recibo)
+ROLLBACK
+T36 [esperado: NÃO DETECTA no banco — LIMITE; só a cópia ENVIADA detecta (teste JS T-EXT-4)] o DONO apaga cadeia E recibos
+BEGIN
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+DELETE 1
+DELETE 4
+DELETE 1
+              empresa_id              |       nome_empresa       | eventos | ultimo_hash | ultimo_recibo |           resultado           
+ 11111111-1111-1111-1111-111111111111 | TMP10 - Operação Interna |       0 |             |               | íntegra (até o último recibo)
+ 22222222-2222-2222-2222-222222222222 | Tarcisio                 |       0 |             |               | íntegra (até o último recibo)
+ROLLBACK
+T37 [esperado: NÃO DETECTA no banco — LIMITE; só a cópia ENVIADA detecta (teste JS T-EXT-3)] o DONO recalcula o recibo depois de apagar o fim
+BEGIN
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+DELETE 2
+DELETE 1
+DELETE 1
+ numero | eventos 
+      1 |       2
+              empresa_id              |       nome_empresa       | eventos |                           ultimo_hash                            | ultimo_recibo |           resultado           
+ 11111111-1111-1111-1111-111111111111 | TMP10 - Operação Interna |       2 | 0aa0b64fdbfee4253fc9b39a8340602e863d3a7fee5221e5ce5dba27ac336bd3 |             1 | íntegra (até o último recibo)
+ 22222222-2222-2222-2222-222222222222 | Tarcisio                 |       0 |                                                                  |               | íntegra (até o último recibo)
+ROLLBACK
+T38 [esperado "íntegra"] verificação feita numa sessão com OUTRO fuso horário (America/Sao_Paulo) — sem alarme falso
+              empresa_id              |       nome_empresa       | eventos |                           ultimo_hash                            | ultimo_recibo |           resultado           
+ 11111111-1111-1111-1111-111111111111 | TMP10 - Operação Interna |       4 | 32d5e99aea1f67dcd9faa7b46db8342a0235966f6dee47a13607c3cbf4d33e6a |             1 | íntegra (até o último recibo)
+ 22222222-2222-2222-2222-222222222222 | Tarcisio                 |       0 |                                                                  |               | íntegra (até o último recibo)
+   depois de todos os cenários, o banco de teste continua íntegro:
+              empresa_id              |       nome_empresa       | eventos |                           ultimo_hash                            | ultimo_recibo |           resultado           
+ 11111111-1111-1111-1111-111111111111 | TMP10 - Operação Interna |       4 | 32d5e99aea1f67dcd9faa7b46db8342a0235966f6dee47a13607c3cbf4d33e6a |             1 | íntegra (até o último recibo)
+ 22222222-2222-2222-2222-222222222222 | Tarcisio                 |       0 |                                                                  |               | íntegra (até o último recibo)
+== IDEMPOTÊNCIA com 2 sessões SIMULTÂNEAS (a 1ª segura a transação 2 s; a 2ª tenta a MESMA chave ao mesmo tempo)
+  sessão 1: 0 erro(s)
+  sessão 2: ERROR:  duplicate key value violates unique constraint "comandos_idempotencia_unica"
+  comandos com a chave chave-paralela-01: 1 (esperado 1), origem gravada: api
+== reversão: 41-reverter ANTES do 44-reverter (esperado RECUSA, nada removido)
+rode antes o 44-etapa1-testemunha-fila-reverter.sql
+  tabela comandos ainda existe: true
+== 44-reverter (2x) e depois 41-reverter (2x); sobras (esperado 0)
+  44-reverter ok
+  44-reverter 2ª vez ok
+  reverter ok
+  reverter 2ª vez ok (idempotente)
+  tabelas=0 funções=0 gatilhos=0

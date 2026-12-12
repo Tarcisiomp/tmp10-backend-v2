@@ -1,0 +1,28 @@
+RESULTADO — testes JS da testemunha externa — Node v22.23.5. Gerado em 12/12/2026 07:02 (versão congelada).
+• testemunha.test.js (8): sem banco nem internet; fixture GERADA pelo PostgreSQL 16 local (sql/testes/rodar-ciclo-completo-etapa1.sh).
+• testemunha-recuperacao.test.js (11): PostgreSQL 16 LOCAL REAL (esquema simulado + SQL 41 + SQL 44), conectado COMO service_role. Brevo e push SIMULADOS.
+Como reproduzir: cd codigo && npm ci && TESTE_PG_URL=postgres://postgres:<senha>@127.0.0.1:5432/postgres npm test   (sem TESTE_PG_URL os 11 de recuperação são PULADOS)
+
+ok 1 - R0 — o backend (service_role) NÃO grava direto na fila nem emite recibo "solto"
+ok 2 - R1 — e-mail FALHA: recibo fica na fila (pendente), erro gravado SEM a chave; depois reenvia o MESMO recibo
+ok 3 - R2 — recibo novo NÃO esconde recibo que não saiu: com pendência, emitir devolve o ANTIGO
+ok 4 - R3 — QUEDA do backend no meio do envio: depois da reserva vencer, outra instância reenvia o mesmo recibo; a resposta atrasada da instância morta não estraga nada
+ok 5 - R4 — DUAS instâncias processando a fila AO MESMO TEMPO: cada envio sai uma vez só
+ok 6 - R5 — "aceito pela API" ≠ "recibo confirmado": confirmação exige o hash certo e é inalterável
+ok 7 - R6 — ALERTAS: recibo sem sair após várias tentativas e sem aceite recente
+ok 8 - R7 — INTEGRAÇÃO no backend: desligada por padrão (nenhuma rota/rotina); ligada registra rotinas e rotas
+ok 9 - R8 — REINÍCIO do backend: a instância nova (sem memória) reenvia o recibo pendente pela API da Brevo simulada, sem vazar a chave
+ok 10 - R9 — ROTAS: situação sem segredo; confirmar o e-mail colado (certo → confirmado; adulterado → 409 + alerta CRÍTICO)
+ok 11 - R10 — conferência final: os e-mails RECEBIDOS × banco = íntegra; apagar cadeia+recibos no banco é DETECTADO
+ok 12 - T-EXT-0 — paridade JS × PostgreSQL: o hash calculado aqui é IDÊNTICO ao gravado pelo banco (eventos e recibo)
+ok 13 - T-EXT-1 — banco íntegro + recibo recebido → conferência íntegra
+ok 14 - T-EXT-2 — o dono apaga o recibo enviado do banco → detectado
+ok 15 - T-EXT-3 — o dono apaga o fim da cadeia e RECALCULA o recibo no banco (o SQL 43 sozinho não vê) → detectado
+ok 16 - T-EXT-4 — o dono apaga a cadeia INTEIRA e todos os recibos (o SQL 43 diz "íntegra") → detectado
+ok 17 - T-EXT-5 — o dono recalcula a cadeia inteira com conteúdo alterado → detectado (hash do evento ≠ recibo enviado)
+ok 18 - T-EXT-6 — o recibo RECEBIDO não pode ser trocado em silêncio: e-mail editado é acusado; recibo faltando gera lacuna
+ok 19 - T-EXT-7 — rotina diária: emite no banco e ENVIA por e-mail (Brevo) e push; mensagem sem segredo; falha de todos os canais = CRÍTICO
+# tests 19
+# pass 19
+# fail 0
+# skipped 0

@@ -1,0 +1,287 @@
+TMP10 — BACKEND COM A CAMADA DA ETAPA 1 (testemunha) — RELATÓRIO DOS TESTES AUTOMÁTICOS (versão congelada)
+Gerado em: 12/12/2026 07:02 (horário de Brasília)
+Base: commit d15f9c0 do GitHub + alterações (conferido arquivo a arquivo)
+Ambiente: Node v22.23.5, banco e APIs SIMULADOS em memória (test/helpers.js) — nenhum acesso ao Supabase real, ML, Shopee ou Brevo
+Como reproduzir: npm ci && npm test   (npm ci é obrigatório)
+Evidência do SQL (PostgreSQL 16 local, esquema simulado): docs/sql/testes-etapa0/RESULTADO-ciclo-completo-etapa0.txt
+
+ok 1 - dias de atraso e tolerância: 0 → em dia; 1..5 → tolerância; 6 → passa da tolerância
+ok 2 - fatura paga ou cancelada não conta como atraso
+ok 3 - interno, cancelado e inativo nunca são bloqueados automaticamente
+ok 4 - bloqueio manual: pagamento não reativa; bloqueio por inadimplência: reativa quando não há atraso além da tolerância
+ok 5 - trial: dias restantes e fim do trial
+ok 6 - próximo vencimento segue as regras do fechamento (trial_fim + 30; depois o dia fixo)
+ok 7 - resumo: números vêm das faturas reais
+ok 8 - tolerância: TOLERANCIA_DIAS inválida volta para 5
+ok 9 - verificação: bloqueia quem passou da tolerância, suspende o login dos ativos com conta no Auth, não apaga nada
+ok 10 - verificação é repetível: rodar de novo não bloqueia duas vezes e reaplica a suspensão dos bloqueados
+ok 11 - GET /empresas traz a situação calculada pelo backend (WhatsApp real, atraso, tolerância, trial)
+ok 12 - GET /resumo: contagens e valores reais
+ok 13 - bloqueio manual: imediato, grava origem manual e suspende o login
+ok 14 - ativação manual: libera o login e limpa a origem
+ok 15 - pagamento da fatura atrasada restaura o acesso (bloqueio por inadimplência)
+ok 16 - pagamento NÃO reativa empresa bloqueada manualmente
+ok 17 - fatura paga não pode ser paga de novo (e fatura cancelada não pode ser paga)
+ok 18 - duas confirmações ao mesmo tempo: só uma grava
+ok 19 - corrida real: a checagem viu "em aberto", mas outra confirmação gravou antes → 409 e nada é sobrescrito
+ok 20 - data do pagamento: aceita data passada, recusa futura e inválida
+ok 21 - editar status pelo formulário: "bloqueado" suspende o login (manual) e sair de "bloqueado" libera
+ok 22 - rotas novas exigem Super Admin (sem token → 401)
+ok 23 - sem as colunas novas: listagem funciona (migracaoPendente), bloqueio responde 503 e a verificação não bloqueia ninguém
+ok 24 - cadastro cria empresa (trial 7 dias) + usuário admin ligado ao Supabase Auth, sem senha no banco
+ok 25 - cadastro devolve a sessão para o cliente entrar direto no ERP
+ok 26 - se abrir a sessão falhar, a conta continua criada e o site manda para o login
+ok 27 - e-mail já usado (conta nova OU conta antiga do site) → 409, nada é criado
+ok 28 - campos inválidos → 400 (vazio, e-mail, whatsapp, senha curta)
+ok 29 - campos extras do navegador são ignorados (papel, empresa, módulos, ativo)
+ok 30 - falha ao gravar o usuário → desfaz só a empresa e o login criados agora
+ok 31 - falha ao criar a empresa → desfaz o login criado agora
+ok 32 - limite de tentativas por IP → 429
+ok 33 - log de inicialização avisa CRÍTICO e o modo fica bloqueado
+ok 34 - webhook do ML NÃO usa o token da tabela (falha fechada)
+ok 35 - conexão nova (OAuth ML e Shopee) é recusada antes de trocar o código
+ok 36 - status mostra o bloqueio e o motivo (sem token)
+ok 37 - webhook do ML usa o token decifrado do cofre (nunca o marcador da tabela)
+ok 38 - token vencido: renova com o refresh_token do cofre e grava o novo no cofre; a tabela só recebe marcador
+ok 39 - rotas de administração do cofre: status sem nenhum token na resposta
+ok 40 - migrar/limpar/restaurar exigem {"confirmar": true}
+ok 41 - página /seguranca/cofre: só a ferramenta, sem dados e sem cache
+ok 42 - OAuth ML (reconexão de conta existente): tokens no cofre, marcador na tabela, redireciona com sucesso
+ok 43 - OAuth ML (conta NOVA): linha criada e, logo depois, tokens no cofre + marcador
+ok 44 - OAuth Shopee: autorização no cofre, marcador na linha da conta da empresa do ticket
+ok 45 - VERIF. 3 — OAuth no modo cofre: se o cofre não gravar, NÃO mostra sucesso e a linha não recebe token nem marcador
+ok 46 - REVISÃO 3a — OAuth ML pendente: sem sucesso falso e SEM sincronizar pedidos com o token pendente
+ok 47 - REVISÃO 3b — OAuth Shopee pendente: sem sucesso falso; linha sem token e sem marcador
+ok 48 - REVISÃO 2d — servidor: token vencido + cofre fora do ar na renovação → nenhuma chamada usa token novo ou velho
+ok 49 - AES-256-GCM: cifra e decifra; outra conta ou pacote alterado não decifra
+ok 50 - FALHA FECHADA: modo cofre/duplo sem chave válida (ou modo escrito errado) BLOQUEIA — não volta para o legado
+ok 51 - modo legado: lê da conta e grava na conta, exatamente como antes (cofre intocado)
+ok 52 - modo duplo: migra UMA conta de teste, depois as demais; lê do cofre e grava nos DOIS lugares
+ok 53 - status, migrar, limpar, restaurar e recifrar NUNCA devolvem token
+ok 54 - modo cofre: gravação vai para o cofre e só MARCADOR para a conta; marcador nunca é usado como token
+ok 55 - modo cofre: conta sem id (objeto montado no OAuth) é localizada por ml_user_id + plataforma
+ok 56 - PENDÊNCIA: cofre falha depois da renovação → token NÃO vai para a tabela, conta bloqueada, alerta crítico; grava depois
+ok 57 - modo cofre: conta ainda não migrada é migrada no primeiro uso (nenhuma conexão cai) e a tabela é protegida
+ok 58 - TRAVA (mesmo processo): 5 renovações simultâneas da mesma conta = 1 chamada ao marketplace
+ok 59 - TRAVA (duas instâncias do Railway): só uma renova; a outra espera e usa o token novo (sem refresh_token velho)
+ok 60 - TRAVA: renovação "perto de vencer" que chega depois de outra instância já ter renovado só usa o token novo
+ok 61 - ROTAÇÃO DE CHAVE: chave nova + anterior → lê as duas → recifra → funciona só com a nova
+ok 62 - limpar-legado: só no modo cofre e só contas conferidas; restaurar-legado só no modo duplo
+ok 63 - limpar-legado não põe token em filtro de consulta (logs do PostgREST)
+ok 64 - VERIF. 1a — instância que caiu com a trava: depois de 30 s outra instância assume e renova
+ok 65 - VERIF. 1b — trava viva de outra instância: espera com limite, NÃO renova junto e devolve erro claro
+ok 66 - VERIF. 1c — trava expirada e DUAS instâncias ao mesmo tempo: só uma renova
+ok 67 - VERIF. 2 — backend reinicia com token pendente: conta BLOQUEADA, pede reconexão, refresh velho nunca é usado
+ok 68 - VERIF. 2b — marketplace recusa o refresh: ML invalid_grant bloqueia na hora; Shopee após 2 recusas seguidas
+ok 69 - VERIF. 5 — piloto numa conta só: as demais contas (e o cofre delas) ficam intocadas
+ok 70 - REVISÃO 1 — modo cofre + cofre indisponível + token na tabela: NENHUMA operação recebe o token da tabela
+ok 71 - REVISÃO 2 — renovação com gravação pendente: NENHUM chamador recebe o token novo; depois da gravação, volta ao normal
+ok 72 - REVISÃO 2b — modo duplo: se nada for persistido (cofre e tabela), o token também não é entregue e fica pendente
+ok 73 - REVISÃO 2c — modo legado continua IDÊNTICO ao TMP10 original (falha de gravação não muda nada)
+ok 74 - VERIF. 2c — SINAL DE VIDA: enquanto a instância que guarda o token tenta gravar, as outras NUNCA pedem reconexão; se ela cair, após 5 min pedem
+ok 75 - VERIF. 2d — A volta depois que B marcou "reconectar": a gravação de A vale e a conta volta a operar sozinha
+ok 76 - VERIF. 4 — RESTAURAÇÃO: cópia do cofre + MESMA chave recupera as conexões; outra chave não abre; impressão identifica a chave
+ok 77 - REVISÃO 4 — primeiro uso no modo cofre: se a tabela não puder ser protegida, a operação NÃO recebe o token
+ok 78 - REVISÃO 4b — primeiro uso concorrente com renovação mais nova: o token antigo da tabela NÃO sobrescreve o do cofre
+ok 79 - REVISÃO 5 — A renova, não consegue persistir e solta a trava; B tenta renovar: B NÃO chama o marketplace nem recebe token antigo
+ok 80 - REV3-1a — renovar(): conta PENDENTE (outra instância) com token válido e forcado:false NÃO devolve token
+ok 81 - REV3-1b — renovar(): conta RECONECTAR com token válido (forcado:false e forcado:true) NÃO devolve token
+ok 82 - REV3-1c — ESPERA por outra instância: se a outra deixar a conta PENDENTE, quem espera NÃO recebe token
+ok 83 - REV3-2a — gravar(): cofre grava, mas a tabela continua com credencial real → conta BLOQUEADA; depois protege e libera
+ok 84 - REV3-2b — descarregarPendente(): cofre volta mas a tabela não → continua BLOQUEADA até proteger
+ok 85 - REV3-3a — REFRESH real isolado na tabela (access vazio) também é protegido antes de liberar
+ok 86 - REV3-3b — proteção por VERSÃO atômica: se a linha muda entre a leitura e a gravação, não sobrescreve às cegas; relê e confere
+ok 87 - REV3-4 — PRIMEIRA renovação, cofre sem linha, DUAS instâncias ao mesmo tempo: só UMA chama o marketplace
+ok 88 - CONS-1 — troca de chave PRESERVA o estado: conta reconectar/pendente continua bloqueada depois de recifrar
+ok 89 - CONS-2 — troca de chave NÃO sobrescreve renovação feita no meio (comparação de atualizado_em)
+ok 90 - CONS-3 — migrar NUNCA sobrescreve o cofre (renovação mais nova ou conta pendente): só relata divergência
+ok 91 - CONS-4 — restaurar-legado: não leva token VELHO (pendente/reconectar) para a tabela e não sobrescreve mudança no meio
+ok 92 - CONS-5 — RECONCILIAÇÃO depois de REINICIAR (sem memória): protege a tabela e transforma pendência perdida em reconectar
+ok 93 - CONS-6 — reconciliação NÃO marca reconectar a pendência DESTA instância (ela ainda guarda o token)
+ok 94 - CONS-7 — modo legado: reconciliação não faz NADA (nenhuma leitura/escrita extra)
+ok 95 - sem sessão → 401 (me, criar, editar)
+ok 96 - sessão inválida → 401
+ok 97 - sessão válida mas sem cadastro no TMP10 → 403
+ok 98 - usuário desativado → 403
+ok 99 - /api/conta/me devolve usuário e empresa da sessão, sem senha
+ok 100 - admin cria usuário na PRÓPRIA empresa (empresa_id do navegador ignorado)
+ok 101 - admin cria usuário com senha inicial → conta criada no Auth, senha NÃO vai para users
+ok 102 - operador NÃO pode criar usuário → 403
+ok 103 - vendedor externo (mesmo com papel admin) NÃO pode criar usuário → 403
+ok 104 - e-mail repetido → 409, sem criar conta no Auth
+ok 105 - dados inválidos → 400 (nome, e-mail, senha curta, papel desconhecido vira employee)
+ok 106 - se gravar em users falhar, a conta criada no Auth é desfeita
+ok 107 - empresa A NÃO edita usuário da empresa B → 404 e nada muda
+ok 108 - empresa A NÃO cria usuário dentro da empresa B, mesmo mandando empresa_id
+ok 109 - operador NÃO edita usuário → 403
+ok 110 - admin edita usuário da própria empresa; empresa_id do corpo é ignorado
+ok 111 - desativar = bloqueia login no Auth + active=false; nada é apagado
+ok 112 - reativar = remove o bloqueio no Auth
+ok 113 - empresa bloqueado: NÃO permite criar funcionário (403, nada criado no Auth nem no banco)
+ok 114 - empresa inativo: NÃO permite criar funcionário (403, nada criado no Auth nem no banco)
+ok 115 - empresa cancelado: NÃO permite criar funcionário (403, nada criado no Auth nem no banco)
+ok 116 - empresa ativa: permite criar funcionário normalmente
+ok 117 - empresa em trial válido: permite criar funcionário normalmente
+ok 118 - empresa em tolerância (status ativo, fatura vencida há 3 dias): permite criar funcionário normalmente
+ok 119 - empresa bloqueado: funcionário NÃO pode ser reativado (403, nada muda no Auth nem no banco)
+ok 120 - empresa inativo: funcionário NÃO pode ser reativado (403, nada muda no Auth nem no banco)
+ok 121 - empresa cancelado: funcionário NÃO pode ser reativado (403, nada muda no Auth nem no banco)
+ok 122 - empresa bloqueada: o resto do 0.4 continua igual (desativar e editar nome funcionam; reativar em empresa ativa também)
+ok 123 - trocar senha vai para o Auth e NÃO para a tabela users
+ok 124 - admin não desativa nem rebaixa a si mesmo
+ok 125 - trocar e-mail para um já usado → 409
+ok 126 - rotas da conta não gravam em nenhuma tabela além de users
+ok 127 - sessão de cliente (mesmo admin da empresa) NÃO abre rotas administrativas da plataforma
+ok 128 - CORS: /api/conta/* aceita só os endereços oficiais do TMP10
+ok 129 - CORS: as outras rotas — modo report (padrão) ainda permite origem desconhecida, mas registra no log
+ok 130 - depois do logout (token revogado no Supabase), /api/conta/* recusa → 401
+ok 131 - webhook ML de um user_id desconhecido é IGNORADO (antes caía na conta [0], que podia ser de outra empresa)
+ok 132 - webhook ML de cancelamento (conta certa): marca cancelado e devolve o estoque pelo serviço, com referência do pedido
+ok 133 - venda nova do ML (não Full): baixa pelo serviço oficial, com a referência do pedido (não usa mais a função antiga)
+ok 134 - importar produtos do ML: produto que já existe NÃO tem o estoque sobrescrito; produto novo nasce SEM estoque oficial (pendente de contagem)
+ok 135 - /api/sync-estoque com sessão confere SÓ a empresa da sessão (não grava divergência em massa de todas)
+ok 136 - rotas /api/estoque exigem sessão de administrador
+ok 137 - Sincronizar Agora: prévia só lê; confirmar grava a fila em LOTE (1 chamada ao banco, não 1 por anúncio)
+ok 138 - nenhum segredo escrito no código
+ok 139 - .env nunca vai para o Git
+ok 140 - servidor NÃO inicia sem as variáveis obrigatórias (e não imprime valores)
+ok 141 - config: ADMIN_API_TOKEN curto é recusado
+ok 142 - config: modo inválido é recusado
+ok 143 - as 55 rotas continuam registradas e todas estão classificadas
+ok 144 - 03/12 — POST /api/shopee/completar-fotos-variacao sem sessão → 401 (não executa nada)
+ok 145 - admin GET /api/faturamento/medir-armazenamento/emp-1: sem token → 401
+ok 146 - admin GET /api/faturamento/medir-armazenamento/emp-1: token errado → 403
+ok 147 - admin GET /api/faturamento/medir-armazenamento/emp-1: token certo → executa
+ok 148 - admin GET /api/faturamento/medir-todas: sem token → 401
+ok 149 - admin GET /api/faturamento/medir-todas: token errado → 403
+ok 150 - admin GET /api/faturamento/medir-todas: token certo → executa
+ok 151 - admin GET /api/faturamento/processar-fechamentos: sem token → 401
+ok 152 - admin GET /api/faturamento/processar-fechamentos: token errado → 403
+ok 153 - admin GET /api/faturamento/processar-fechamentos: token certo → executa
+ok 154 - admin GET /api/faturamento/gerar-fatura/emp-1: sem token → 401
+ok 155 - admin GET /api/faturamento/gerar-fatura/emp-1: token errado → 403
+ok 156 - admin GET /api/faturamento/gerar-fatura/emp-1: token certo → executa
+ok 157 - admin GET /api/faturamento/status/emp-1: sem token → 401
+ok 158 - admin GET /api/faturamento/status/emp-1: token errado → 403
+ok 159 - admin GET /api/faturamento/status/emp-1: token certo → executa
+ok 160 - admin GET /api/faturamento/verificar-fatura/emp-1: sem token → 401
+ok 161 - admin GET /api/faturamento/verificar-fatura/emp-1: token errado → 403
+ok 162 - admin GET /api/faturamento/verificar-fatura/emp-1: token certo → executa
+ok 163 - admin POST /api/fin/gerar-recorrencias: sem token → 401
+ok 164 - admin POST /api/fin/gerar-recorrencias: token errado → 403
+ok 165 - admin POST /api/fin/gerar-recorrencias: token certo → executa
+ok 166 - admin POST /api/fin/gerar-faturas: sem token → 401
+ok 167 - admin POST /api/fin/gerar-faturas: token errado → 403
+ok 168 - admin POST /api/fin/gerar-faturas: token certo → executa
+ok 169 - admin POST /api/fin/alertar-vencimento: sem token → 401
+ok 170 - admin POST /api/fin/alertar-vencimento: token errado → 403
+ok 171 - admin POST /api/fin/alertar-vencimento: token certo → executa
+ok 172 - admin POST /api/recalcular-todo-historico: sem token → 401
+ok 173 - admin POST /api/recalcular-todo-historico: token errado → 403
+ok 174 - admin POST /api/recalcular-todo-historico: token certo → executa
+ok 175 - admin GET /api/recalcular-todo-historico/status: sem token → 401
+ok 176 - admin GET /api/recalcular-todo-historico/status: token errado → 403
+ok 177 - admin GET /api/recalcular-todo-historico/status: token certo → executa
+ok 178 - admin GET /api/recalcular-um/123: sem token → 401
+ok 179 - admin GET /api/recalcular-um/123: token errado → 403
+ok 180 - admin GET /api/recalcular-um/123: token certo → executa
+ok 181 - admin POST /api/recalcular-um/123: sem token → 401
+ok 182 - admin POST /api/recalcular-um/123: token errado → 403
+ok 183 - admin POST /api/recalcular-um/123: token certo → executa
+ok 184 - admin POST /api/reclassify: sem token → 401
+ok 185 - admin POST /api/reclassify: token errado → 403
+ok 186 - admin POST /api/reclassify: token certo → executa
+ok 187 - admin POST /api/backfill-tracking: sem token → 401
+ok 188 - admin POST /api/backfill-tracking: token errado → 403
+ok 189 - admin POST /api/backfill-tracking: token certo → executa
+ok 190 - admin GET /api/backfill-tracking/status: sem token → 401
+ok 191 - admin GET /api/backfill-tracking/status: token errado → 403
+ok 192 - admin GET /api/backfill-tracking/status: token certo → executa
+ok 193 - admin GET /api/ml/accounts?empresa_id=emp-1: sem token → 401
+ok 194 - admin GET /api/ml/accounts?empresa_id=emp-1: token errado → 403
+ok 195 - admin GET /api/ml/accounts?empresa_id=emp-1: token certo → executa
+ok 196 - admin GET /api/orders: sem token → 401
+ok 197 - admin GET /api/orders: token errado → 403
+ok 198 - admin GET /api/orders: token certo → executa
+ok 199 - admin PATCH /api/orders/abc: sem token → 401
+ok 200 - admin PATCH /api/orders/abc: token errado → 403
+ok 201 - admin PATCH /api/orders/abc: token certo → executa
+ok 202 - admin GET /api/stats: sem token → 401
+ok 203 - admin GET /api/stats: token errado → 403
+ok 204 - admin GET /api/stats: token certo → executa
+ok 205 - admin GET /api/seguranca/tokens/status: sem token → 401
+ok 206 - admin GET /api/seguranca/tokens/status: token errado → 403
+ok 207 - admin GET /api/seguranca/tokens/status: token certo → executa
+ok 208 - admin POST /api/seguranca/tokens/migrar: sem token → 401
+ok 209 - admin POST /api/seguranca/tokens/migrar: token errado → 403
+ok 210 - admin POST /api/seguranca/tokens/migrar: token certo → executa
+ok 211 - admin POST /api/seguranca/tokens/limpar-legado: sem token → 401
+ok 212 - admin POST /api/seguranca/tokens/limpar-legado: token errado → 403
+ok 213 - admin POST /api/seguranca/tokens/limpar-legado: token certo → executa
+ok 214 - admin POST /api/seguranca/tokens/restaurar-legado: sem token → 401
+ok 215 - admin POST /api/seguranca/tokens/restaurar-legado: token errado → 403
+ok 216 - admin POST /api/seguranca/tokens/restaurar-legado: token certo → executa
+ok 217 - admin POST /api/seguranca/tokens/recifrar: sem token → 401
+ok 218 - admin POST /api/seguranca/tokens/recifrar: token errado → 403
+ok 219 - admin POST /api/seguranca/tokens/recifrar: token certo → executa
+ok 220 - token não é aceito pela URL (só pelo cabeçalho)
+ok 221 - PATCH /api/orders sem token não grava nada
+ok 222 - ERP GET /: continua acessível (sem 401/403)
+ok 223 - ERP POST /api/push/subscribe: continua acessível (sem 401/403)
+ok 224 - ERP POST /api/push/unsubscribe: continua acessível (sem 401/403)
+ok 225 - ERP POST /api/push/notificar-venda: continua acessível (sem 401/403)
+ok 226 - ERP POST /api/push/notificar-mensagem: continua acessível (sem 401/403)
+ok 227 - ERP GET /api/push/chave-publica: continua acessível (sem 401/403)
+ok 228 - ERP POST /ml/notifications: continua acessível (sem 401/403)
+ok 229 - modo report: deixa passar e registra no log
+ok 230 - as 12 rotinas automáticas (cron) continuam registradas + 1 do Super Admin + 2 do Estoque Central (conferência Shopee e fila)
+ok 231 - syncPerguntas grava empresa_id da conta
+ok 232 - a lista de status SEM ACESSO do 0.4 é a mesma do V4 (não podem divergir)
+ok 233 - Super Admin BLOQUEIA (V4) → o ERP (0.4) não cria nem reativa funcionário; ATIVAR (V4) → volta a permitir
+ok 234 - Super Admin muda para INATIVO e CANCELADO (V4) → o ERP (0.4) recusa criar funcionário
+ok 235 - rotas convivem: sessão de cliente não abre o Super Admin; sessão do Super Admin (fora de users) não abre a conta do ERP
+ok 236 - CORS: /api/superadmin só o painel; /api/conta só ERP e site; o resto continua aberto
+ok 237 - 1-3 — ATIVO, TRIAL válido e EM TOLERÂNCIA: login permitido (backend informa e a verificação diária não suspende)
+ok 238 - 4 — BLOQUEADO por inadimplência: login bloqueado (6º dia → bloqueio automático + suspensão; já bloqueada → suspensão reaplicada)
+ok 239 - 5 — BLOQUEADO por inadimplência + pagamento → volta para ATIVO e o login é liberado
+ok 240 - 6 — BLOQUEADO manualmente + pagamento → continua BLOQUEADO (manual)
+ok 241 - 7 — BLOQUEADO manualmente + botão ATIVAR → ATIVO, origem e data limpas, login liberado
+ok 242 - 8 — INATIVO: login bloqueado (a verificação suspende os usuários SEM mudar a empresa no banco; mudar para inativo pelo painel também suspende)
+ok 243 - 9 — INATIVO + pagamento → continua INATIVO e o login continua suspenso
+ok 244 - 10 — CANCELADO: login bloqueado (verificação e mudança pelo painel)
+ok 245 - 11 — CANCELADO + pagamento → continua CANCELADO; só o Super Admin reativa (Ativar ou mudar o status)
+ok 246 - 12 — geração de faturas: BLOQUEADO continua gerando; CANCELADO e INATIVO não geram; histórico intacto
+ok 247 - 12b — geração manual (rota de manutenção) também não cria fatura para empresa CANCELADA; para bloqueada cria
+ok 248 - 13 — fatura já paga não pode ser paga novamente
+ok 249 - 15 — nenhum dado é apagado pelo bloqueio, desbloqueio, inativação ou pagamento
+ok 250 - ROTINAS — cron: o 2º e o 3º disparo com a rotina rodando são PULADOS (aviso); depois que termina, roda de novo
+ok 251 - ROTINAS — disparo MANUAL com a rotina rodando ESPERA a execução em andamento (não inicia outra) e recebe o resultado dela
+ok 252 - ROTINAS — ERRO libera a trava (cron e manual), inclusive erro lançado na hora (função não-async); o erro vai para o log
+ok 253 - ROTINAS — PRESA por mais de 15 min (simulados) e que NÃO atende o cancelamento: NENHUMA 2ª execução; cancelamento pedido; erro no log a cada disparo; só libera quando ela realmente termina
+ok 254 - ROTINAS — CANCELAMENTO real: rotina que atende o AbortSignal para no limite, libera a trava e o próximo disparo roda; o manual que esperava recebe { cancelada: true }
+ok 255 - ROTINAS — cancelamento NUNCA interrompe um trecho que não pode ser dividido (gravar pedido + baixar estoque): a rotina termina o trecho e para no próximo ponto seguro
+ok 256 - ROTINAS — rotinas DIFERENTES continuam independentes (como antes); o temporizador de limite é desligado quando a rotina termina
+ok 257 - T5 — sem token ou token inválido → 401 em todas as rotas
+ok 258 - T6/T10 — cliente logado (admin de empresa) → 403 em todas as rotas; nada muda
+ok 259 - separação: conta da lista que também é usuário de empresa (public.users) → 403
+ok 260 - SUPERADMIN_AUTH_IDS: aceita vários ids, ignora valores inválidos; vazia → ninguém entra
+ok 261 - T7 — Super Admin lista todas as empresas
+ok 262 - T8 — Super Admin cria empresa (só campos permitidos; status padrão trial)
+ok 263 - T9 — Super Admin edita, ativa, bloqueia e confirma pagamento (status)
+ok 264 - T14 — campos proibidos no PATCH são recusados e NADA é alterado
+ok 265 - T11 — faturas: lista, marca vencidas no servidor, enviada, paga (com validação)
+ok 266 - T12 — WhatsApp e Pix: lê, salva, cria a linha que falta; outras chaves bloqueadas
+ok 267 - T13 — ciclo atual pela rota do Super Admin (sem token de admin no navegador); rota antiga continua exigindo o token
+ok 268 - CORS: /api/superadmin/* só aceita o endereço do painel
+ok 269 - T16 — nenhuma resposta da API contém chave secreta
+ok 270 - log diz que a testemunha está LIGADA, sem mostrar a chave
+ok 271 - rotas da testemunha exigem X-Admin-Token
+ok 272 - situação com token: responde por empresa, sem segredo
+ok 273 - confirmar com texto que não é recibo → 400; recibo adulterado → 409
+# tests 273
+# suites 0
+# pass 273
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0

@@ -1,0 +1,70 @@
+TMP10 — COMPARAÇÃO DA VERSÃO CONGELADA (12/12/2026) COM O PACOTE ANTERIOR (12/12/2026 06:49)
+Feita descompactando os ZIPs antigos e novos e comparando arquivo a arquivo (diff -r). Nenhum arquivo foi incluído ou removido; nenhum arquivo .js do backend, nenhum SQL de instalação (31–34, 41, 44) e nenhum reverter mudou.
+
+ETAPA 0 (backend completo; os mesmos 28 arquivos no somente-alterados — lista idêntica):
+  docs/sql/30-etapa0-PRE-VERIFICACAO-somente-leitura.sql ...... CORREÇÃO 2: access e refresh conferidos separadamente
+  docs/sql/35-etapa0-POS-VERIFICACAO-somente-leitura.sql ...... CORREÇÃO 3: marcador de access e de refresh com a SUA credencial cifrada (12 itens)
+  docs/sql/testes-etapa0/rodar-ciclo-completo.sh ............. testes negativos do 30 (refresh sozinho) e do 35 (cofre sem refresh cifrado)
+  docs/sql/testes-etapa0/conferir-ciclo-etapa0.py ............ conferências novas (21 itens)
+  docs/sql/testes-etapa0/RESULTADO-ciclo-completo-etapa0.txt .. resultado regerado (21 de 21)
+  LEIA-ME-ETAPA0.md ............................................ contagens (12 itens, 21 de 21) e nomes dos itens
+  RELATORIO-TESTES-ETAPA0.txt .................................. regerado (mesmo resultado: 269/269; muda só data/título)
+
+ETAPA 1:
+  sql/40-etapa1-PRE-VERIFICACAO-somente-leitura.sql ........... CORREÇÃO 1: nomes livres = 11 tabelas (9 do 41 + 2 do 44) + refresh no item de token real
+  sql/testes/rodar-ciclo-completo-etapa1.sh .................. 6 testes negativos do 40
+  sql/testes/conferir-esperados.py ............................ conferências novas (contagem 41 itens, 6 negativos)
+  sql/testes/RESULTADO-ciclo-completo-etapa1.txt ............. resultado regerado (62 cenários + 7 gerais, 0 divergentes)
+  sql/testes/fixture-auditoria.json e codigo/test/fixtures/... exportação regerada pelo ciclo (datas e hashes novos a cada execução; mesmo formato)
+  codigo/RESULTADO-testes-testemunha.txt ..................... regerado (19/19)
+  RELATORIO-TESTES-BACKEND-COM-ETAPA1.txt .................... regerado (273/273)
+  PLANO-IMPLANTACAO-E-ROLLBACK.md, PLANO-DE-TESTES-ETAPA1.md .. contagens dos itens
+  RELATORIO-REVISAO-CONSOLIDADA.md ............................ contagens + seção 13 (correções e congelamento)
+  COMPARACAO-COM-PACOTE-ANTERIOR.txt .......................... novo (este arquivo)
+
+DIFERENÇAS DOS SQL (completas):
+
+### tmp10-backend-v2/docs/sql/30-etapa0-PRE-VERIFICACAO-somente-leitura.sql
+6,7c6,12
+<        (a.access_token is not null and a.access_token <> '[protegido-no-cofre]') as token_real_na_tabela,
+<        (a.access_token = '[protegido-no-cofre]') as marcador_do_cofre,
+---
+>        -- access e refresh conferidos SEPARADAMENTE (refresh real sozinho também é credencial real)
+>        (a.access_token is not null and a.access_token <> '[protegido-no-cofre]') as access_real_na_tabela,
+>        (a.refresh_token is not null and a.refresh_token <> '[protegido-no-cofre]') as refresh_real_na_tabela,
+>        ((a.access_token is not null and a.access_token <> '[protegido-no-cofre]')
+>          or (a.refresh_token is not null and a.refresh_token <> '[protegido-no-cofre]')) as alguma_credencial_real,
+>        (a.access_token = '[protegido-no-cofre]') as access_com_marcador,
+>        (a.refresh_token = '[protegido-no-cofre]') as refresh_com_marcador,
+
+### tmp10-backend-v2/docs/sql/35-etapa0-POS-VERIFICACAO-somente-leitura.sql
+2c2
+< -- RESULTADO ESPERADO no fim da Etapa 0: todas as 11 linhas da consulta 1 com "ok" = true.
+---
+> -- RESULTADO ESPERADO no fim da Etapa 0: todas as 12 linhas da consulta 1 com "ok" = true.
+15c15,17
+< union all select 'ml_accounts: toda conta com marcador tem cofre', not exists (select 1 from public.ml_accounts a where a.access_token = '[protegido-no-cofre]' and not exists (select 1 from public.ml_account_tokens t where t.ml_account_id = a.id and t.access_token_cifrado is not null));
+---
+> -- access e refresh conferidos SEPARADAMENTE: cada marcador precisa da SUA credencial cifrada no cofre
+> union all select 'ml_accounts: todo marcador de ACCESS tem access cifrado no cofre', not exists (select 1 from public.ml_accounts a where a.access_token = '[protegido-no-cofre]' and not exists (select 1 from public.ml_account_tokens t where t.ml_account_id = a.id and t.access_token_cifrado is not null))
+> union all select 'ml_accounts: todo marcador de REFRESH tem refresh cifrado no cofre', not exists (select 1 from public.ml_accounts a where a.refresh_token = '[protegido-no-cofre]' and not exists (select 1 from public.ml_account_tokens t where t.ml_account_id = a.id and t.refresh_token_cifrado is not null));
+19,20c21,24
+<        (a.access_token is not null and a.access_token <> '[protegido-no-cofre]') as token_real_na_tabela,
+<        (t.access_token_cifrado is not null) as no_cofre,
+---
+>        (a.access_token is not null and a.access_token <> '[protegido-no-cofre]') as access_real_na_tabela,
+>        (a.refresh_token is not null and a.refresh_token <> '[protegido-no-cofre]') as refresh_real_na_tabela,
+>        (t.access_token_cifrado is not null) as access_no_cofre,
+>        (t.refresh_token_cifrado is not null) as refresh_no_cofre,
+
+### TMP10-Etapa1/sql/40-etapa1-PRE-VERIFICACAO-somente-leitura.sql
+4c4
+< union all select 'Etapa 0: nenhum token real em ml_accounts', not exists (select 1 from public.ml_accounts where access_token is not null and access_token <> '[protegido-no-cofre]')
+---
+> union all select 'Etapa 0: nenhum token real em ml_accounts (access nem refresh)', not exists (select 1 from public.ml_accounts where (access_token is not null and access_token <> '[protegido-no-cofre]') or (refresh_token is not null and refresh_token <> '[protegido-no-cofre]'))
+11c11,13
+< union all select 'nomes livres (nenhuma tabela comandos* ainda)', not exists (select 1 from information_schema.tables where table_schema='public' and table_name in ('comandos','comandos_itens','comandos_eventos','comandos_config','comandos_empresa','permissoes_usuario','aprovacao_pins','comandos_aprovacoes'));
+---
+> -- as 11 tabelas criadas pelos scripts, na ordem: 9 do SQL 41 + 2 do SQL 44
+> union all select 'nomes livres: as 9 tabelas do SQL 41 ainda não existem', not exists (select 1 from information_schema.tables where table_schema='public' and table_name in ('comandos','comandos_itens','comandos_eventos','comandos_config','comandos_empresa','permissoes_usuario','aprovacao_pins','comandos_aprovacoes','comandos_recibos'))
+> union all select 'nomes livres: as 2 tabelas do SQL 44 ainda não existem', not exists (select 1 from information_schema.tables where table_schema='public' and table_name in ('comandos_recibos_envios','comandos_recibos_confirmacoes'));

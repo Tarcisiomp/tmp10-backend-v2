@@ -1,0 +1,11 @@
+{
+  "name": "tmp10-etapa1-testemunha-testes",
+  "private": true,
+  "description": "Testes da Etapa 1 (testemunha externa). Os testes de recuperação usam um PostgreSQL LOCAL de teste (TESTE_PG_URL); sem ele, são pulados.",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "devDependencies": {
+    "pg": "^8.13.0"
+  }
+}
