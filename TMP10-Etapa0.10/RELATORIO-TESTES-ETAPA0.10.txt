@@ -1,0 +1,234 @@
+TMP10 — ETAPA 0.10 — RELATÓRIO DE TESTES (somente o que foi REALMENTE executado)
+Gerado em 12/12/2026 14:55. Máquina local: Node v22.23.5, PostgreSQL 16.15 local.
+Base: GitHub main af062af (Tarcisiomp/tmp10-backend-v2). Supabase real, Railway e marketplaces: NÃO usados.
+Nenhum token real foi lido. Todos os tokens dos testes são FALSOS (ex.: AT-T, SIM-AT-ADAO-0001).
+
+======================================================================================================
+1. RESUMO
+======================================================================================================
+  Backend completo (npm test)                 : 346 de 346 OK (306 que já existiam + 40 novos da 0.10)
+  Ciclo SQL novo 37/38/38-reverter/39          : 54 OK, 0 falha(s)
+  Ciclo SQL da Etapa 0 (já existia)            : sem erro; saída idêntica à publicada (só mudam horários gerados por now())
+  Conferência do SQL 33 da Etapa 0.9 (existia) : 43 verificações OK, 0 falhas
+  Ciclo SQL da Etapa 1 (já existia)            : sem erro; diferenças só em UUIDs/hashes aleatórios
+  Testes JS da Etapa 1 com PostgreSQL REAL     : 34 de 34 OK (0 pulados)
+
+  NÃO executado: suíte em Node 20 (versão do Railway). Baixar o Node 20 foi bloqueado pelo modo automático do
+  ambiente. Rodou em v22.23.5. Ver RISCOS-E-PENDENCIAS.md, D1.
+
+======================================================================================================
+2. BACKEND — por arquivo (node --test)
+======================================================================================================
+  assinatura.test.js 23
+  cadastro.test.js 9
+  cofre-bloqueado.test.js 4
+  cofre-servidor.test.js 12
+  cofre.test.js 46
+  comandos-desligada.test.js 4
+  comandos-pin.test.js 4
+  comandos-servidor.test.js 25
+  conta.test.js 36
+  estoque-integracao.test.js 7
+  etapa0.test.js 94
+  integracao-v4-04.test.js 5
+  migracao-servidor-legado.test.js 3
+  migracao-servidor.test.js 7
+  migracao-tokens.test.js 30
+  regras-acesso.test.js 13
+  rotinas.test.js 7
+  superadmin.test.js 13
+  testemunha-servidor.test.js 4
+
+======================================================================================================
+3. NOVOS TESTES DA ETAPA 0.10 — lista completa
+======================================================================================================
+Cenários pedidos → testes que os cobrem:
+  migração bem-sucedida ............ D1, FLUXO COMPLETO (servidor)
+  falha durante a gravação ......... D2, D7c (auditoria), D9b (cofre recusa depois), RECUPERAÇÃO (tabela recusa)
+  falha de criptografia ............ D3 (exceção e pacote inválido)
+  token incompleto ................. D4, D4b
+  conta sem credenciais ............ D5
+  reexecução / idempotência ........ D6, D6b, D6c, D6d, D6e, REMIGRAÇÃO
+  falha na conferência de integridade D7 (refresh trocado; pacote de outra conta), D7b (leitura oficial)
+  isolamento entre empresas ........ D8, D6c, PLANO; SQL T3.4/T3.6/T4
+  preservação das conexões ......... D9, ESCOPO VAZIO, MODO LEGADO, servidor (OAuth, webhook, legado)
+  recuperação ...................... REVERSÃO, RECUPERAÇÃO, R1, REVERSÃO AMBÍGUA, R8
+
+test/migracao-tokens.test.js (banco em memória, sem rede):
+  ok 1 - ACHADO: sem escopo (Etapa 0), ligar o modo duplo faz a 1ª renovação de QUALQUER conta entrar no cofre sozinha
+  ok 2 - ESCOPO VAZIO no modo duplo: nenhuma conta toca o cofre (lê, grava e RENOVA só na tabela, como no legado)
+  ok 3 - MODO LEGADO: nada muda (escopo ignorado) e a migração é recusada sem gravar no cofre nem nas contas
+  ok 4 - CONFIGURAÇÃO: modo cofre com lista parcial e escopo inválido = falha fechada; vazio no cofre = todas; legado só avisa
+  ok 5 - PLANO: conta piloto primeiro, depois a TMP10 (ML antes de Shopee); Shopee sem credencial fica de fora; sem token
+  ok 6 - D1 MIGRAÇÃO BEM-SUCEDIDA da conta piloto: cifra, confere, lê pelo obter() oficial; as outras contas ficam intocadas
+  ok 7 - D2 FALHA NA GRAVAÇÃO do cofre: situação "falhou", conta continua lendo da tabela; nova tentativa depois conclui
+  ok 8 - D3 FALHA DE CRIPTOGRAFIA: nada é gravado no cofre (cifra ANTES de gravar); pacote inválido também é recusado
+  ok 9 - D4 TOKEN INCOMPLETO (só access, só refresh ou marcador): pré-verificação recusa, nada é gravado
+  ok 10 - D4b TOKEN INCOMPLETO no MEIO da migração (credencial some entre a pré-verificação e a gravação): falha segura
+  ok 11 - D5 CONTA SEM CREDENCIAIS (Shopee de teste): recusada mesmo estando no escopo; nada é gravado
+  ok 12 - D6 REEXECUÇÃO: conta já migrada só é CONFERIDA (nenhuma gravação no cofre); chamadas simultâneas = 1 execução
+  ok 13 - D6b DUPLICIDADE entre instâncias: migração em andamento em OUTRA instância → recusada; trava vencida → continua
+  ok 14 - D6e BACKEND REINICIOU no meio da migração (registro preso em "em_andamento"): conta segue na tabela; depois de a trava vencer, retoma
+  ok 15 - D6c DUPLICIDADE: usuário/loja repetido em outra linha (outra empresa) → recusada (V12)
+  ok 16 - D6d RENOVAÇÃO NO MEIO da migração: a migração percebe a versão nova, confere de novo e migra o token MAIS NOVO
+  ok 17 - D7 FALHA NA CONFERÊNCIA DE INTEGRIDADE (refresh diferente / pacote de outra conta): não vira "migrada", segue na tabela
+  ok 18 - D7b LEITURA OFICIAL não confirma (cofre muda de estado logo depois de marcar "migrada"): volta na hora para a tabela
+  ok 19 - D7c AUDITORIA INDISPONÍVEL no início: não migra (nada no cofre)
+  ok 20 - D8 ISOLAMENTO ENTRE EMPRESAS: empresa ou apelido errados, conta fora do escopo e pacote de uma conta noutra
+  ok 21 - D9 PRESERVAÇÃO DAS CONEXÕES: durante e depois do piloto, renovação/OAuth das contas da TMP10 seguem como no legado
+  ok 22 - D9b COFRE RECUSA gravação DEPOIS da migração: a conta volta a ler da tabela (que tem o token novo) — nada se perde
+  ok 23 - REVERSÃO: conta migrada volta a ler da tabela na hora; reverter de novo é recusado
+  ok 24 - RECUPERAÇÃO: tabela recusou o token novo (cofre mais novo) → a reversão traz o token do cofre para a tabela antes
+  ok 25 - R1 COFRE E CONTROLE FALHAM JUNTOS (situação fica "migrada", cofre VELHO): a reversão NÃO copia o cofre velho por cima da tabela nova
+  ok 26 - REVERSÃO AMBÍGUA (credenciais diferentes e validades iguais): recusa e não altera nada
+  ok 27 - REMIGRAÇÃO com linha VELHA no cofre (depois de uma reversão): a linha velha nunca é usada e é realinhada pela tabela
+  ok 28 - R8 CHAVE PERDIDA/TROCADA: conta migrada passa a ler da tabela (duplo), reverte sem bloquear e remigra com a chave nova
+  ok 29 - PRÉ-VERIFICAÇÃO: "todas" não é aceito na migração conta por conta; cofre pendente/reconectar bloqueia
+  ok 30 - AUDITORIA: limpar() remove qualquer token que escape para detalhes ou mensagens
+test/migracao-servidor.test.js (servidor inteiro, TOKENS_MODO=duplo, TOKENS_CONTAS_COFRE=piloto):
+  ok 1 - rotas da migração exigem X-Admin-Token
+  ok 2 - migrar/reverter exigem {"confirmar": true}, UMA conta e id válido
+  ok 3 - FLUXO COMPLETO pelas rotas: plano → pré → migrar → webhook usa o cofre só na piloto → pós → histórico → reverter
+  ok 4 - conta da TMP10 pela rota: recusada (fora de TOKENS_CONTAS_COFRE) e nada gravado
+  ok 5 - rota antiga /tokens/migrar SEM conta_id respeita o escopo: só a piloto pode ser copiada (e não vira "migrada")
+  ok 6 - OAuth ML de conta da TMP10 (fora do escopo): conecta como antes, token só na tabela, cofre intocado
+  ok 7 - OAuth ML da conta piloto (no escopo, já migrada): token novo nos DOIS lugares e o backend passa a usá-lo
+test/migracao-servidor-legado.test.js (servidor inteiro no estado ATUAL de produção — legado):
+  ok 1 - log de inicialização: modo legado, sem bloqueio
+  ok 2 - webhook com token vencido: renova pela TABELA (refresh da tabela) e grava na tabela — cofre intocado
+  ok 3 - rota de migração no modo legado: recusada (V01), nada gravado no cofre, no controle nem nas contas
+
+======================================================================================================
+4. SQL — ciclo da Etapa 0.10 em PostgreSQL local (docs/sql/testes-etapa010/rodar-ciclo-etapa010.sh)
+======================================================================================================
+  RESULTADO — testes dos SQL da Etapa 0.10 — PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1) LOCAL, esquema SIMULADO. Gerado em 12/12/2026 14:50.
+  == base: esquema simulado + SQL 33 original aplicados
+  == dados simulados: TMP10 3 ML + 1 Shopee com credencial, 3 Shopee sem; Tarcisio 1 ML
+  == T1 — SQL 37 (pré-verificação) no estado de 12/12/2026
+    OK    T1.1 itens P01–P11 todos true
+    OK    T1.2 informativos I01 (cofre vazio) = t e I02 (38 ainda não criado) = f
+    OK    T1.3 contas com credencial completa = 5
+    OK    T1.4 contas 'NÃO MIGRAR — sem credencial' = 3
+    OK    T1.5 conta piloto é a 1ª da lista
+    OK    T1.6 piloto isolado (0 outras contas com credencial na empresa Tarcisio)
+    OK    T1.7 saída do 37 sem token (SIM-AT)
+    OK    T1.7 saída do 37 sem token (SIM-RT)
+    OK    T1.8 37 roda dentro de transação READ ONLY sem erro
+    OK    T1.9 arquivo 37 sem comando de escrita (fora de textos entre aspas)
+    OK    T1.10 37 aponta usuário duplicado (P10 = f)
+    OK    T1.11 37 aponta marcador na tabela (P08 = f)
+  == T2 — SQL 38 (controle e auditoria): aplicar 2 vezes (idempotente)
+    OK    T2.1 1ª aplicação sem erro
+    OK    T2.2 2ª aplicação sem erro
+    OK    T2.3 39: M01–M14 todos true
+    OK    T2.4 38 não alterou ml_accounts (tokens e tokens_versao iguais a antes)
+    OK    T2.5 38 não criou linha no cofre
+  == T3 — permissões e gatilhos (comportamento real dos papéis)
+    OK    T3.1 anon NÃO lê o controle
+    OK    T3.2 authenticated NÃO lê a auditoria
+    OK    T3.3 authenticated NÃO grava no controle
+    OK    T3.4 service_role: empresa ERRADA no controle é recusada (isolamento)
+    OK    T3.5 service_role: empresa CERTA no controle é aceita
+    OK    T3.6 service_role: trocar a empresa de um registro é recusado
+    OK    T3.7 service_role: situação fora da lista é recusada
+    OK    T3.8 service_role NÃO apaga o controle
+    OK    T3.9 service_role inclui evento na auditoria
+    OK    T3.10 service_role NÃO altera a auditoria
+    OK    T3.11 service_role NÃO apaga a auditoria
+    OK    T3.12 nem o dono altera a auditoria (gatilho somente-inclusão)
+    OK    T3.13 anon NÃO executa as funções de gatilho
+  == T4 — 39 aponta cada problema (cada caso desfeito com ROLLBACK)
+    OK    T4 [migrada sem linha no cofre] → só M08 falso
+    OK    T4 [migrada com só o access cifrado] → só M08 falso
+    OK    T4 [migrada sem credencial real na tabela] → só M09 M14 falso
+    OK    T4 [migração presa em andamento] → só M10 falso
+    OK    T4 [token vazado na auditoria] → só M11 falso
+    OK    T4 [token vazado no controle] → só M12 falso
+    OK    T4 [cofre pendente] → só M13 falso
+    OK    T4 [política criada no controle] → só M02 falso
+    OK    T4 [navegador com acesso à auditoria] → só M03 falso
+    OK    T4 [backend com DELETE no controle] → só M04 falso
+    OK    T4 [gatilho de isolamento desligado] → só M06 falso
+    OK    T4 [empresa misturada (gatilho desligado)] → só M06 M07 falso
+    OK    T4.z depois dos ROLLBACKs o 39 volta a 14 true
+    OK    T4.y arquivo 39 sem comando de escrita (fora de textos entre aspas)
+    OK    T4.x saída do 39 sem token
+  == T5 — 38-reverter (travas)
+    OK    T5.1 sem confirmação → RECUSA
+    OK    T5.2 com conta migrada → RECUSA
+    OK    T5.3 nada foi removido
+    OK    T5.4 revertida + confirmação → reverte sem erro
+    OK    T5.5 objetos do 38 removidos (tabelas, funções)
+    OK    T5.6 cofre e ml_accounts intactos depois da reversão (linha do cofre e tokens da tabela continuam)
+    OK    T5.7 reverter de novo (idempotente)
+    OK    T5.8 reaplicar o 38 depois da reversão
+  == T6 — 36 (conferência do SQL 33 da Etapa 0.9) continua 22/22 com o 38 aplicado
+    OK    T6.1 36: 22 itens true e nenhum false
+  
+  TOTAL: 54 OK, 0 falha(s)
+
+======================================================================================================
+5. PROBLEMAS ENCONTRADOS DURANTE O DESENVOLVIMENTO (corrigidos e testados de novo)
+======================================================================================================
+  Do código da Etapa 0 (motivaram a 0.10):
+  - ACHADO 1: TOKENS_MODO=duplo fazia a 1ª renovação de QUALQUER conta criar a linha dela no cofre (migração sem
+    autorização das contas da TMP10). Provado pelo teste "ACHADO". Corrigido com TOKENS_CONTAS_COFRE.
+  - ACHADO 2: no duplo, gravar no cofre já fazia o backend ler dele (sem conferência). Corrigido: só com "migrada".
+  - ACHADO 3: a rota antiga /tokens/migrar sem conta_id copiava todas as contas de todas as empresas. Agora respeita
+    o escopo e não marca nada como migrado.
+  Meus, nesta etapa:
+  - ERRO MEU: "modo cofre exige TOKENS_CONTAS_COFRE=todas" quebrou 7 testes do servidor da Etapa 0 (variável vazia).
+    Corrigido: no modo cofre, vazio = comportamento da Etapa 0; só lista parcial bloqueia.
+  - ERRO MEU: a pré-verificação, chamada DENTRO da migração, via a própria execução como "em andamento" (V15) e recusava
+    toda migração. Corrigido (parâmetro dentroDaMigracao) e coberto por D1/D6.
+  - ERRO MEU: registro preso em "em_andamento" depois de um reinício nunca podia ser retomado. Corrigido (retomada só
+    com a trava vencida) e coberto por D6e.
+  - ERRO MEU: com a chave perdida, a reversão recusava e a pré-verificação (V13) bloqueava a remigração. Corrigido
+    (cofre ilegível não bloqueia; a tabela é a única fonte) e coberto por R8.
+  - ERRO MEU (grave, achado na revisão do risco R1): a reversão assumia "cofre diferente = cofre mais novo" e poderia
+    copiar um token VELHO do cofre por cima do token NOVO da tabela. Corrigido: decide pela validade (expires_at);
+    validades iguais/ausentes → recusa sem alterar nada. Coberto por R1, REVERSÃO AMBÍGUA e RECUPERAÇÃO.
+  - FALHAS DO SCRIPT DE TESTE SQL (não dos SQLs): contava palavras entre aspas como comando de escrita; o T2.4 culpava
+    o 38 por versões que o próprio teste mudou; um caso desligava o gatilho à toa. Corrigidos; 54/54.
+  - O ciclo da Etapa 1 regenera TMP10-Etapa1/sql/testes/fixture-auditoria.json: o arquivo foi restaurado do GitHub e
+    NÃO faz parte da entrega.
+
+======================================================================================================
+6. COMPARAÇÃO COM O GITHUB (main af062af) — diff -rq
+======================================================================================================
+  Files GITHUB/.env.example and ./.env.example differ
+  Only in .: TMP10-Etapa0.10
+  Only in ./docs/sql: 37-etapa010-PRE-VERIFICACAO-somente-leitura.sql
+  Only in ./docs/sql: 38-etapa010-controle-migracao-reverter.sql
+  Only in ./docs/sql: 38-etapa010-controle-migracao.sql
+  Only in ./docs/sql: 39-etapa010-POS-VERIFICACAO-somente-leitura.sql
+  Only in ./docs/sql: testes-etapa010
+  Files GITHUB/server.js and ./server.js differ
+  Files GITHUB/src/seguranca/cofreTokens.js and ./src/seguranca/cofreTokens.js differ
+  Only in ./src/seguranca: migracaoTokens.js
+  Only in ./src/seguranca: rotasMigracao.js
+  Only in ./test: migracao-servidor-legado.test.js
+  Only in ./test: migracao-servidor.test.js
+  Only in ./test: migracao-tokens.test.js
+
+  server.js: 2 trechos — a chamada que cria o cofre ganhou 2 parâmetros e as rotas novas foram acrescentadas
+  (nenhuma linha de rota existente, sincronização, OAuth ou cron alterada):
+    -  modo: process.env.TOKENS_MODO, instancia: process.env.RAILWAY_REPLICA_ID || undefined })
+    +  modo: process.env.TOKENS_MODO, instancia: process.env.RAILWAY_REPLICA_ID || undefined,
+    +  // ETAPA 0.10: só as contas de TOKENS_CONTAS_COFRE tocam o cofre (vazia = nenhuma) e só leem dele depois de "migrada"
+    +  escopo: process.env.TOKENS_CONTAS_COFRE || '', exigirMigracaoConfirmada: true })
+    +// ETAPA 0.10 — migração conta por conta (src/seguranca/migracaoTokens.js): plano, pré-verificação, migrar, pós-verificação,
+    +// reverter e histórico. Só modo duplo, só contas de TOKENS_CONTAS_COFRE, só com {"confirmar": true}; nenhuma rota devolve token.
+    +const { criarMigracaoTokens } = require('./src/seguranca/migracaoTokens')
+    +const { criarRotasMigracaoTokens } = require('./src/seguranca/rotasMigracao')
+    +app.use(criarRotasMigracaoTokens({ migracao: criarMigracaoTokens({ sb, cofre, instancia: process.env.RAILWAY_REPLICA_ID || undefined }), exigirAdmin }))
+
+  src/seguranca/cofreTokens.js: 186 linhas acrescentadas, 5 linhas trocadas. As trocadas:
+    -function criarCofreTokens({ sb, chave, chaveAnterior, modo, log = console.warn, agora = () => Date.now(), instancia, esperaMs = 500 } = {}) {
+    -      if (!usaCofre()) {
+    -        pendente_em_memoria: pendentes.has(String(c.id)) }
+    -      impressao_chave: impressao(k), contas: linhas,
+    -    idDaConta, status, migrar, limparLegado, restaurarLegado, recifrar, reprocessarPendentes, reconciliar, pendentes: () => pendentes.size + protegendo.size }
+  Modo legado (produção hoje): obter/gravar/renovar continuam saindo pelo MESMO caminho original antes de qualquer
+  código novo — provado pelos 46 testes do cofre, pelos testes de servidor da Etapa 0 e por migracao-servidor-legado.
+  Nenhum outro arquivo de src/ foi alterado (sincronizações, estoque, OAuth, Central, Testemunha: diff = 0).
