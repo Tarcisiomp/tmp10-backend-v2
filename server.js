@@ -3068,5 +3068,14 @@ app.post('/api/seguranca/tokens/limpar-legado', exigirAdmin, rotaCofre(async (re
 app.post('/api/seguranca/tokens/restaurar-legado', exigirAdmin, rotaCofre(async (req) => { exigirConfirmacao(req); return { resultado: await cofre.restaurarLegado() } }))
 app.post('/api/seguranca/tokens/recifrar', exigirAdmin, rotaCofre(async (req) => { exigirConfirmacao(req); return { resultado: await cofre.recifrar() } }))
 
+// ── ETAPA 1 — Central de Comandos (src/comandos/) — DESLIGADA por padrão (COMANDOS_HABILITADO=1 só depois dos SQL 41 e 44)
+// Só as empresas de COMANDOS_EMPRESAS_PILOTO. Consultas leem o TMP10; alterações só em SIMULAÇÃO (nada vai ao marketplace).
+const { criarRotasComandos } = require('./src/comandos/rotas')
+app.use(criarRotasComandos({ sb, env: process.env, servicos: { inteligencia: inteligencia.servico }, envioPush, cron, rotinas,
+  criarClienteLogin: () => createClient(CONFIG.SUPABASE_URL, SUPABASE_PUBLIC_KEY || CONFIG.SUPABASE_SERVICE_KEY, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }, realtime: { transport: ws } }) }).router)
+// ── ETAPA 1 — testemunha externa da auditoria (DESLIGADA por padrão; TESTEMUNHA_HABILITADA=1 só depois dos SQL 41 e 44)
+require('./src/comandos/integracaoTestemunha').instalarTestemunha({ app, cron, rotinas, sb, axios, exigirAdmin, envioPush,
+  env: process.env, instancia: process.env.RAILWAY_REPLICA_ID || undefined })
+
 // Exportado só para os testes automáticos (test/). Não muda o funcionamento do servidor.
 module.exports = app
