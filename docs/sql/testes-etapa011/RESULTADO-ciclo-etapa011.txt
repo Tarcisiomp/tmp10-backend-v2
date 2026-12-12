@@ -1,0 +1,288 @@
+RESULTADO — testes dos SQL 46/46b/47/47-reverter (Etapa 0.11) — PostgreSQL 16.15 LOCAL, banco SIMULADO. Gerado em 12/12/2026 18:25.
+== base: Supabase simulado (pior estado plausível) + SQL 33 original
+== T1 — auditoria 46 ANTES acha cada problema
+  OK    T1 M05 = false (problema detectado)
+  OK    T1 M06 = false (problema detectado)
+  OK    T1 M07 = false (problema detectado)
+  OK    T1 M08 = false (problema detectado)
+  OK    T1 U02 = false (problema detectado)
+  OK    T1 U04 = false (problema detectado)
+  OK    T1 U05 = false (problema detectado)
+  OK    T1 U06 = false (problema detectado)
+  OK    T1 U11 = false (problema detectado)
+  OK    T1 EM01 = false (problema detectado)
+  OK    T1 EM02 = false (problema detectado)
+  OK    T1 EM03 = false (problema detectado)
+  OK    T1 P02 = false (problema detectado)
+  OK    T1 P03 = false (problema detectado)
+  OK    T1 M01 = true
+  OK    T1 M02 = true
+  OK    T1 M04 = true
+  OK    T1 U01 = true
+  OK    T1 U07 = true
+  OK    T1 U08 = true
+  OK    T1 F01 = true
+  OK    T1 F02 = true
+  OK    T1 F03 = true
+  OK    T1 F04 = true
+  OK    T1 F05 = true
+  OK    T1 F06 = true
+  OK    T1 P01 = true
+  OK    T1 R01 = true
+  OK    T1 C03 = true
+  OK    T1 E0 (1ª consulta do SQL 35): 11 true e só o 'fase final' false
+  OK    T1 46 também roda dentro de uma transação READ ONLY EXTERNA (aberta pelo teste)
+  OK    T1 46b: função devolve a empresa certa para todos os logins
+  OK    T1 saída do 46 sem segredo (SIM-AT)
+  OK    T1 saída do 46 sem segredo (SIM-RT)
+  OK    T1 saída do 46 sem segredo (SENHA-LEGADO)
+  OK    T1 saída do 46 sem segredo (senhaAntiga)
+  OK    T1 46 e 46b sem comando que grava em tabela
+== T2 — os buracos existem ANTES (prova de que os testes do 'depois' valem)
+  OK    T2.1 chave pública lê a senha do usuário do login antigo
+  OK    T2.2 funcionário se promove a admin no próprio cadastro
+  OK    T2.3 admin desbloqueia/estende a própria empresa (status)
+  OK    T2.4 vendedor externo lê metas da empresa
+== T3 — aplicar o 47 (há 1 usuário no login antigo)
+  OK    T3.1 47 aplica sem erro
+  OK    T3.2 47 avisa que manteve a leitura da chave pública (login antigo)
+  OK    T3 46 depois: M05 = true
+  OK    T3 46 depois: M06 = true
+  OK    T3 46 depois: M07 = true
+  OK    T3 46 depois: M08 = true
+  OK    T3 46 depois: U04 = true
+  OK    T3 46 depois: U05 = true
+  OK    T3 46 depois: U06 = true
+  OK    T3 46 depois: EM01 = true
+  OK    T3 46 depois: EM02 = true
+  OK    T3 46 depois: EM03 = true
+  OK    T3 46 depois: P02 = true
+  OK    T3 46 depois: P03 = true
+  OK    T3 46 depois: U02 continua false (login antigo ainda existe — pendência)
+  OK    T3 dados intactos (users, empresas, metas, ml_accounts)
+== T4 — ERP continua funcionando (mesmas consultas do ERP publicado) e o isolamento entre empresas
+  OK    T4.1 login: ERP acha o próprio cadastro pelo auth_id (CAMPOS_USUARIO_ERP)
+  OK    T4.2 tela de usuários: admin A lista só a empresa A, ordenado por nome
+  OK    T4.3 admin A não vê usuários da empresa B
+  OK    T4.4 navegador logado NÃO lê password
+  OK    T4.5 funcionário NÃO se promove a admin
+  OK    T4.6 navegador NÃO muda a própria empresa
+  OK    T4.7 navegador NÃO cria usuário
+  OK    T4.8 configuração de caixa (ERP) continua gravando
+  OK    T4.9 configuração de revenda (ERP, 6 colunas) continua gravando
+  OK    T4.10 navegador NÃO altera status/trial da empresa
+  OK    T4.11 admin A não altera a empresa B (RLS)
+  OK    T4.12 metas: admin A lê só a meta da empresa A
+  OK    T4.13 metas: admin B lê só a meta da empresa B
+  OK    T4.14 metas: vendedor externo não lê nada
+  OK    T4.15 metas: navegador não grava
+  OK    T4.16 metas: navegador não apaga
+  OK    T4.17 gatilho P13 continua calculando a comissão (insert pelo navegador)
+  OK    T4.18 gatilho P13 de produto continua funcionando
+  OK    T4.19 navegador NÃO chama a função P13 direto
+  OK    T4.20 RPC do ERP (fin_ajustar_saldo) continua: conta da própria empresa
+  OK    T4.21 RPC do ERP não mexe na conta de outra empresa
+  OK    T4.22 login antigo (chave pública) ainda funciona enquanto houver usuário antigo
+  OK    T4.23 chave pública ainda lê o status da empresa (empresaSemAcesso do login antigo)
+  OK    T4.24 chave pública NÃO grava em empresas
+  OK    T4.25 backend (service_role) continua criando e alterando usuário e empresa
+  OK    T4.26 backend lê password (login por usuário do backend)
+  OK    T4.27 cofre e ml_accounts intactos (token simulado continua na tabela)
+== T5 — idempotência e reversão exata
+  OK    T5.1 47 de novo: sem erro
+  OK    T5.2 47 de novo: permissões iguais às da 1ª vez
+  OK    T5.3 47 de novo: foto original preservada (não sobrescrita)
+  OK    T5.4 reverter sem erro
+  OK    T5.5 reverter: permissões, política e NOT NULL EXATAMENTE como antes do 47
+  OK    T5.5b reverter: ACL EXATO (tabela + coluna + grant option + concedente) igual ao de antes
+  OK    T5.6 reverter: buraco de antes volta (prova de que reverteu de verdade)
+  OK    T5.7 reverter de novo sem foto: RECUSA sem mudar nada
+  OK    T5.8 permissões continuam como antes depois da recusa
+  OK    T5.9 aplicar o 47 de novo depois da reversão
+== T6 — sem nenhum usuário no login antigo: a chave pública perde a leitura de users e empresas
+  OK    T6.1 marca: leitura da chave pública retirada
+  OK    T6.2 chave pública NÃO lê users (nem senhas)
+  OK    T6.3 chave pública NÃO lê empresas
+  OK    T6.4 46 depois: U02 e U11 = true
+  OK    T6.5 usuário logado continua entrando (acha o cadastro)
+  OK    T6.6 reverter volta exatamente ao antes
+== T7 — metas com linha sem empresa: 47 NÃO força NOT NULL e não apaga nada
+  OK    T7.1 aviso de linha sem empresa
+  OK    T7.2 linha preservada e empresa_id continua opcional
+  OK    T7.3 reverter volta exatamente ao antes
+== T8 — trava: estado inesperado ABORTA sem mudar nada
+  OK    T8.1 política não prevista em metas → ABORTADO
+  OK    T8.2 nada mudou
+  OK    T8.3 nenhuma foto gravada (tabela da foto nem foi criada)
+  OK    T8.4 função de segurança ausente → ABORTADO
+== T9 — arquivos de correção não alteram dados de negócio
+  OK    T9.1 47 e reverter: nenhum INSERT/UPDATE/DELETE em tabela de public
+== T10 — PERMISSÕES POR COLUNA (cenários pedidos na revisão)
+  OK    T10 [1 users UPDATE só na coluna role] 46 ANTES acusa U05
+  OK    T10 [1 users UPDATE só na coluna role] 46 ANTES acusa U06
+  OK    T10 [1 users UPDATE só na coluna role] acesso existe antes
+  OK    T10 [1 users UPDATE só na coluna role] 47 aplica sem erro
+  OK    T10 [1 users UPDATE só na coluna role] 46 DEPOIS U05 = true
+  OK    T10 [1 users UPDATE só na coluna role] 46 DEPOIS U06 = true
+  OK    T10 [1 users UPDATE só na coluna role] acesso NEGADO depois
+  OK    T10 [1 users UPDATE só na coluna role] nenhum acesso proibido restante (tabela + coluna)
+  OK    T10 [1 users UPDATE só na coluna role] reverter: ACL EXATO igual ao de antes (inclusive a coluna)
+  OK    T10 [1 users UPDATE só na coluna role] reverter: acesso efetivo igual ao de antes
+  OK    T10 [1 users UPDATE só na coluna role] acesso volta depois da reversão
+  OK    T10 [1] prova: has_table_privilege NÃO enxerga a coluna (era o ponto cego do 46 antigo)
+  OK    T10 [2 users UPDATE só em empresa_id] 46 ANTES acusa U05
+  OK    T10 [2 users UPDATE só em empresa_id] 46 ANTES acusa U06
+  OK    T10 [2 users UPDATE só em empresa_id] acesso existe antes
+  OK    T10 [2 users UPDATE só em empresa_id] 47 aplica sem erro
+  OK    T10 [2 users UPDATE só em empresa_id] 46 DEPOIS U05 = true
+  OK    T10 [2 users UPDATE só em empresa_id] 46 DEPOIS U06 = true
+  OK    T10 [2 users UPDATE só em empresa_id] acesso NEGADO depois
+  OK    T10 [2 users UPDATE só em empresa_id] nenhum acesso proibido restante (tabela + coluna)
+  OK    T10 [2 users UPDATE só em empresa_id] reverter: ACL EXATO igual ao de antes (inclusive a coluna)
+  OK    T10 [2 users UPDATE só em empresa_id] reverter: acesso efetivo igual ao de antes
+  OK    T10 [2 users UPDATE só em empresa_id] acesso volta depois da reversão
+  OK    T10 [3 users INSERT só numa coluna] 46 ANTES acusa U05
+  OK    T10 [3 users INSERT só numa coluna] acesso existe antes
+  OK    T10 [3 users INSERT só numa coluna] 47 aplica sem erro
+  OK    T10 [3 users INSERT só numa coluna] 46 DEPOIS U05 = true
+  OK    T10 [3 users INSERT só numa coluna] acesso NEGADO depois
+  OK    T10 [3 users INSERT só numa coluna] nenhum acesso proibido restante (tabela + coluna)
+  OK    T10 [3 users INSERT só numa coluna] reverter: ACL EXATO igual ao de antes (inclusive a coluna)
+  OK    T10 [3 users INSERT só numa coluna] reverter: acesso efetivo igual ao de antes
+  OK    T10 [3 users INSERT só numa coluna] acesso volta depois da reversão
+  OK    T10 [4 users SELECT só na coluna password] 46 ANTES acusa U04
+  OK    T10 [4 users SELECT só na coluna password] acesso existe antes
+  OK    T10 [4 users SELECT só na coluna password] 47 aplica sem erro
+  OK    T10 [4 users SELECT só na coluna password] 46 DEPOIS U04 = true
+  OK    T10 [4 users SELECT só na coluna password] acesso NEGADO depois
+  OK    T10 [4 users SELECT só na coluna password] nenhum acesso proibido restante (tabela + coluna)
+  OK    T10 [4 users SELECT só na coluna password] reverter: ACL EXATO igual ao de antes (inclusive a coluna)
+  OK    T10 [4 users SELECT só na coluna password] reverter: acesso efetivo igual ao de antes
+  OK    T10 [4 users SELECT só na coluna password] acesso volta depois da reversão
+  OK    T10 [4] depois do 47 o ERP ainda lê as colunas que já lia
+  OK    T10 [5 empresas UPDATE só em status] 46 ANTES acusa EM01
+  OK    T10 [5 empresas UPDATE só em status] acesso existe antes
+  OK    T10 [5 empresas UPDATE só em status] 47 aplica sem erro
+  OK    T10 [5 empresas UPDATE só em status] 46 DEPOIS EM01 = true
+  OK    T10 [5 empresas UPDATE só em status] acesso NEGADO depois
+  OK    T10 [5 empresas UPDATE só em status] nenhum acesso proibido restante (tabela + coluna)
+  OK    T10 [5 empresas UPDATE só em status] reverter: ACL EXATO igual ao de antes (inclusive a coluna)
+  OK    T10 [5 empresas UPDATE só em status] reverter: acesso efetivo igual ao de antes
+  OK    T10 [5 empresas UPDATE só em status] acesso volta depois da reversão
+  OK    T10 [6 empresas UPDATE só em plano] 46 ANTES acusa EM01
+  OK    T10 [6 empresas UPDATE só em plano] acesso existe antes
+  OK    T10 [6 empresas UPDATE só em plano] 47 aplica sem erro
+  OK    T10 [6 empresas UPDATE só em plano] 46 DEPOIS EM01 = true
+  OK    T10 [6 empresas UPDATE só em plano] acesso NEGADO depois
+  OK    T10 [6 empresas UPDATE só em plano] nenhum acesso proibido restante (tabela + coluna)
+  OK    T10 [6 empresas UPDATE só em plano] reverter: ACL EXATO igual ao de antes (inclusive a coluna)
+  OK    T10 [6 empresas UPDATE só em plano] reverter: acesso efetivo igual ao de antes
+  OK    T10 [6 empresas UPDATE só em plano] acesso volta depois da reversão
+  OK    T10 [7 metas: anon com SELECT só numa coluna] 46 ANTES acusa M04
+  OK    T10 [7 metas: anon com SELECT só numa coluna] acesso existe antes
+  OK    T10 [7 metas: anon com SELECT só numa coluna] 47 aplica sem erro
+  OK    T10 [7 metas: anon com SELECT só numa coluna] 46 DEPOIS M04 = true
+  OK    T10 [7 metas: anon com SELECT só numa coluna] acesso NEGADO depois
+  OK    T10 [7 metas: anon com SELECT só numa coluna] nenhum acesso proibido restante (tabela + coluna)
+  OK    T10 [7 metas: anon com SELECT só numa coluna] reverter: ACL EXATO igual ao de antes (inclusive a coluna)
+  OK    T10 [7 metas: anon com SELECT só numa coluna] reverter: acesso efetivo igual ao de antes
+  OK    T10 [7 metas: anon com SELECT só numa coluna] acesso volta depois da reversão
+  OK    T10 [7b metas: PUBLIC com UPDATE só numa coluna] 46 ANTES acusa M04
+  OK    T10 [7b metas: PUBLIC com UPDATE só numa coluna] 46 ANTES acusa M06
+  OK    T10 [7b metas: PUBLIC com UPDATE só numa coluna] acesso existe antes
+  OK    T10 [7b metas: PUBLIC com UPDATE só numa coluna] 47 aplica sem erro
+  OK    T10 [7b metas: PUBLIC com UPDATE só numa coluna] 46 DEPOIS M04 = true
+  OK    T10 [7b metas: PUBLIC com UPDATE só numa coluna] 46 DEPOIS M06 = true
+  OK    T10 [7b metas: PUBLIC com UPDATE só numa coluna] acesso NEGADO depois
+  OK    T10 [7b metas: PUBLIC com UPDATE só numa coluna] nenhum acesso proibido restante (tabela + coluna)
+  OK    T10 [7b metas: PUBLIC com UPDATE só numa coluna] reverter: ACL EXATO igual ao de antes (inclusive a coluna)
+  OK    T10 [7b metas: PUBLIC com UPDATE só numa coluna] reverter: acesso efetivo igual ao de antes
+  OK    T10 [7b metas: PUBLIC com UPDATE só numa coluna] acesso volta depois da reversão
+== T10.8–T10.10 — tudo junto, com grant option: 47 elimina tudo; reverter devolve exato; 2ª aplicação não mexe na foto
+  OK    T10.8a antes: acessos proibidos existem
+  OK    T10.8b 47 aplica sem erro
+  OK    T10.8c 47 eliminou TODOS os acessos proibidos (tabela + coluna)
+  OK    T10.8d 46 depois U04 = true
+  OK    T10.8d 46 depois U05 = true
+  OK    T10.8d 46 depois U06 = true
+  OK    T10.8d 46 depois EM01 = true
+  OK    T10.8d 46 depois EM02 = true
+  OK    T10.8d 46 depois M04 = true
+  OK    T10.8d 46 depois M06 = true
+  OK    T10.8d 46 depois X01 = true
+  OK    T10.8e ERP continua: login, caixa e revenda
+  OK    T10.10a 2ª aplicação sem erro
+  OK    T10.10b 2ª aplicação: foto original IDÊNTICA (não duplicou nem mudou)
+  OK    T10.10c 2ª aplicação: nenhuma linha duplicada na foto
+  OK    T10.10d 2ª aplicação: permissões iguais às da 1ª
+  OK    T10.9a reverter sem erro
+  OK    T10.9b reverter: ACL EXATO igual ao de antes (tabela, colunas, grant option, concedente)
+  OK    T10.9c reverter: acesso efetivo igual ao de antes
+  OK    T10.9d reverter: grant option da coluna role voltou
+  OK    T10.9e reverter: permissão de coluna de PUBLIC em metas voltou
+== T11 — permissão de coluna concedida por OUTRO papel (o REVOKE de tabela não a retira)
+  OK    T11.1 46 X01 acusa concessão por papel diferente do dono
+  OK    T11.0 prova: permissão de coluna dada pelo DONO sai com o REVOKE de tabela
+  OK    T11.2 prova do problema: REVOKE de tabela feito pelo dono NÃO retira
+  OK    T11.3 47 retira assumindo o concedente (sem erro)
+  OK    T11.4 nada proibido restante
+  OK    T11.5 reverter devolve EXATO, inclusive com o concedente original
+  OK    T11.6 concedente original restaurado
+== T12 — concedente que quem executa NÃO pode assumir (como no Supabase, onde postgres não é superusuário): 47 ABORTA
+  OK    T12.1 47 ABORTA dizendo o que sobrou
+  OK    T12.2 mensagem cita o concedente que não pôde ser assumido
+  OK    T12.3 nada mudou (ACL exato igual ao de antes)
+  OK    T12.4 nenhuma foto gravada
+== T13 — Revisão 2: concessões DEPENDENTES (sem CASCADE) e concedente OBRIGATÓRIO na reversão
+  OK    T13.1 46 X02a acusa: authenticated repassou permissão num objeto do 47
+  OK    T13.2 47 ABORTA antes de mudar (não usa CASCADE)
+  OK    T13.3 mensagem lista a concessão dependente
+  OK    T13.4 nada mudou (ACL exato)
+  OK    T13.5 a permissão do terceiro continua intacta
+  OK    T13.6 nenhuma foto gravada
+  OK    T13.7 anon repassou leitura de metas → 47 ABORTA
+  OK    T13.8 nada mudou e o terceiro continua lendo
+  OK    T13.9 grant option SEM dependentes: 47 aplica (RESTRICT basta)
+  OK    T13.10 nada proibido restante
+  OK    T13.11 reaplicar: sem erro e sem acesso proibido
+  OK    T13.12 reverter sem erro
+  OK    T13.13 reverter: ACL EXATO (grant option + concedente) e acesso efetivo iguais aos de antes
+  OK    T13.14 concedente original impossível → reversão ABORTA (não concede como outro)
+  OK    T13.15 nada mudou (estado do 47 preservado)
+  OK    T13.16 concedente sem direito de conceder → reversão ABORTA
+  OK    T13.17 nada mudou
+  OK    T13.18 com o concedente certo, a reversão conclui
+  OK    T13.19 concedente restaurado é o original (tmp10_t4)
+  OK    T13.20 a conferência interna do reverter compara o concedente
+== T14 — X02 separado por escopo (revisão do ChatGPT): repasse FORA do 47 não bloqueia; DENTRO bloqueia
+  OK    T14.1 repasse em products (fora do 47): X02a = true (não bloqueia)
+  OK    T14.2 repasse em products: X02b = false (informativo, acusa)
+  OK    T14.3 detalhe D7 identifica escopo, objeto, tipo, privilégio, concedente e beneficiário
+  OK    T14.4 47 NÃO é bloqueado por repasse fora do seu escopo (aplica sem erro)
+  OK    T14.5 47 não tocou no repasse fora do escopo (terceiro continua lendo products)
+  OK    T14.6 nada proibido restante nos objetos do 47
+  OK    T14.7 reverter volta exato
+  OK    T14.8 repasse em users (dentro do 47): X02a = false
+  OK    T14.9 detalhe D7 marca o repasse de users como 'sim (bloqueia o 47)'
+  OK    T14.10 e o 47 aborta nesse caso
+  OK    T14.11 46 (com X02a/X02b e detalhe D7) também roda dentro de uma transação READ ONLY EXTERNA (aberta pelo teste)
+  OK    T14.12 46 sem comando de escrita (o único SET é o 'set transaction read only')
+  OK    T14.13 saída do 46 sem token nem senha
+== T15 — Revisão 4: o PRÓPRIO 46/46b impõe SOMENTE LEITURA, no modo de execução do SQL Editor do Supabase
+  OK    T15.1 46 como comando único (Supabase): sem erro e sem aviso
+  OK    T15.2 o ÚNICO resultado traz o checklist inteiro (E0, M, U, EM, F, P, X, R, C, AG)
+  OK    T15.3 e também os detalhes (antigas consultas 2–4) na mesma tabela
+  OK    T15.4 E0 completo na tabela única (12 itens)
+  OK    T15.5 o arquivo tem exatamente 2 comandos (SET + SELECT)
+  OK    T15.6 o 1º comando é 'set transaction read only'
+  OK    T15.7 escrita injetada no 46 é RECUSADA pelo próprio arquivo (read-only)
+  OK    T15.8 nada gravado
+  OK    T15.9 46b como comando único: SET TRANSACTION READ ONLY + fingir sessões funciona
+  OK    T15.10 escrita injetada no 46b também é RECUSADA
+  OK    T15.11 nada alterado em users
+  OK    T15.13 D3 lista as funções (tmp10_seg, p13_*, fin_ajustar_saldo)
+  OK    T15.14 D3 NÃO mostra o código das funções
+  OK    T15.15 D3 mostra só nome, segurança, search_path, retorno e permissões
+  OK    T15.12 com o 47 aplicado, o 46 (comando único) continua respondendo
+
+TOTAL: 268 OK, 0 falha(s)
