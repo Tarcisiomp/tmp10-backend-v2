@@ -1,0 +1,94 @@
+RESULTADO — ciclo completo da Etapa 0 — PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1) LOCAL, esquema SIMULADO. Gerado em 12/12/2026 07:01.
+== pré-verificação (30) — conta com SÓ o refresh real (access já com marcador): esperado alguma_credencial_real = t
+  apelido|plataforma|ativa|empresa|access_real|refresh_real|alguma_credencial_real|access_marcador|refresh_marcador|validade
+  ADAO MATERIAIS|mercadolivre|t|TMP10 - Operação Interna|f|t|t|t|f|2026-12-12 10:01:26.971555+00
+== instalação 31→34 (1ª vez)
+  31-etapa0-backup ok
+  32-clientes-saas-bloquear ok
+  33-ml-account-tokens-criar ok
+  34-metas-financeiras-isolar ok
+== instalação 32→34 (2ª vez — idempotente)
+  32-clientes-saas-bloquear ok
+  33-ml-account-tokens-criar ok
+  34-metas-financeiras-isolar ok
+== cenários E0-1..E0-9
+UPDATE 1
+E0-1 versão sobe quando o token muda (esperado 1):
+             1
+E0-2 mudar só o apelido NÃO sobe a versão (esperado 1):
+UPDATE 1
+             1
+E0-3 ninguém escolhe a versão (tentar gravar 99; esperado 1):
+UPDATE 1
+             1
+E0-4 troca atômica: atualização com versão ANTIGA não pega nenhuma linha (esperado UPDATE 0):
+UPDATE 0
+E0-5 troca atômica com a versão certa (esperado UPDATE 1, versão 2):
+UPDATE 1
+             2
+SET
+SET
+E0-6 navegador logado tenta gravar credencial real (esperado ERRO):
+ERROR:  o navegador não pode gravar credenciais de marketplace
+E0-7 navegador grava só refresh real (esperado ERRO):
+ERROR:  o navegador não pode gravar credenciais de marketplace
+E0-8 navegador muda ativo/apelido como o ERP faz (esperado OK):
+UPDATE 1
+E0-9 navegador cria conta como o ERP faz, sem token (esperado OK) e com token (esperado ERRO):
+INSERT 0 1
+ERROR:  o navegador não pode gravar credenciais de marketplace
+== pós-verificação (35) na fase final simulada (tabela só com marcador)
+  (a) ANTES de criar as linhas do cofre — esperado: os 2 itens de marcador = f e a lista das contas
+  clientes_saas: RLS ligado|t
+  clientes_saas: sem acesso do navegador|t
+  cofre: tabela existe|t
+  cofre: sem acesso do navegador|t
+  cofre: backend sem DELETE/TRUNCATE (menor privilégio)|t
+  cofre: sem políticas (só backend)|t
+  metas: sem acesso anon|t
+  metas: sem política aberta (true)|t
+  ml_accounts: versão da credencial + guarda contra gravação pelo navegador|t
+  ml_accounts: nenhum token real na tabela (fase final)|t
+  ml_accounts: todo marcador de ACCESS tem access cifrado no cofre|f
+  ml_accounts: todo marcador de REFRESH tem refresh cifrado no cofre|f
+  ADAO 2|mercadolivre|TMP10 - Operação Interna|f|f|f|f|2026-12-12 10:01:26.971555+00
+  NOVA|shopee|TMP10 - Operação Interna|f|f|f|f|
+  CONTA DA EMPRESA B|mercadolivre|Tarcisio|f|f|f|f|2026-12-12 10:01:26.971555+00
+  (a2) cofre só com ACCESS cifrado (refresh faltando) — esperado: item de ACCESS = t e item de REFRESH = f
+  ml_accounts: todo marcador de ACCESS tem access cifrado no cofre|t
+  ml_accounts: todo marcador de REFRESH tem refresh cifrado no cofre|f
+  (b) DEPOIS (cada conta com access E refresh cifrados no cofre) — esperado: todos t
+  clientes_saas: RLS ligado|t
+  clientes_saas: sem acesso do navegador|t
+  cofre: tabela existe|t
+  cofre: sem acesso do navegador|t
+  cofre: backend sem DELETE/TRUNCATE (menor privilégio)|t
+  cofre: sem políticas (só backend)|t
+  metas: sem acesso anon|t
+  metas: sem política aberta (true)|t
+  ml_accounts: versão da credencial + guarda contra gravação pelo navegador|t
+  ml_accounts: nenhum token real na tabela (fase final)|t
+  ml_accounts: todo marcador de ACCESS tem access cifrado no cofre|t
+  ml_accounts: todo marcador de REFRESH tem refresh cifrado no cofre|t
+  ADAO 2|mercadolivre|TMP10 - Operação Interna|f|f|t|t|2026-12-12 10:01:26.971555+00
+  NOVA|shopee|TMP10 - Operação Interna|f|f|t|t|
+  CONTA DA EMPRESA B|mercadolivre|Tarcisio|f|f|t|t|2026-12-12 10:01:26.971555+00
+== R1 reverter 33 com tokens só no cofre (esperado RECUSA, nada removido)
+REVERSÃO RECUSADA: 3 conta(s) só têm o token no cofre
+  cofre existe=true gatilho=1
+== R2 reverter 33 com renovação pendente (esperado RECUSA)
+REVERSÃO RECUSADA: 1 conta(s) com renovação pendente no cofre
+== R3 reverter 33 liberado (tokens restaurados na tabela, sem pendência)
+  ok
+== R4 reverter 33 de novo (idempotente)
+  ok
+== R5 reverter 34
+  ok
+== R6 reverter 32 SEM confirmação (esperado RECUSA, tabela continua fechada)
+REVERSÃO RECUSADA: confirme com set_config('tmp10.confirmo_reabrir_clientes_saas','sim',true) 
+  RLS clientes_saas=true
+== R7 reverter 32 COM confirmação
+  ok
+== objetos da Etapa 0 que SOBRARAM depois da reversão completa (esperado 0 em tudo)
+  ml_account_tokens=0 gatilho=0 função=0 coluna tokens_versao=0 RLS clientes_saas=0
+  (o schema tmp10_backup do 31 fica de propósito: backup só é apagado com autorização do Tarcisio)
