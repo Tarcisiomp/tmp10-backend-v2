@@ -32,7 +32,20 @@ const exigirAdmin = criarExigirAdmin({ token: CONFIG.ADMIN_API_TOKEN, modo: CONF
 const app = express()
 // CORS: o painel Super Admin (/api/superadmin/*) e a conta do ERP (/api/conta/*) têm listas próprias de origens.
 // Todas as outras rotas continuam exatamente como antes (cors() aberto).
-const corsGeral = cors()
+// ETAPA 0: as demais rotas também passam a ter lista de origens. CORS_GERAL_MODO=report (padrão) só registra no log
+// as origens fora da lista (não bloqueia nada); CORS_GERAL_MODO=enforce bloqueia. Requisição sem origem (webhook do
+// Mercado Livre, servidor, abertura direta no navegador) continua permitida — CORS só vale para páginas de outros sites.
+const CORS_GERAL_MODO = String(process.env.CORS_GERAL_MODO || 'report').trim().toLowerCase() === 'enforce' ? 'enforce' : 'report'
+const origensVistas = new Set()
+let ORIGENS_GERAL = []
+const corsGeral = cors({ origin: (origem, cb) => {
+  if (!origem || ORIGENS_GERAL.includes(origem)) return cb(null, true)
+  if (!origensVistas.has(origem) && origensVistas.size < 200) {
+    origensVistas.add(origem)
+    console.warn(`[SEGURANCA][CORS] origem fora da lista: ${origem} — ${CORS_GERAL_MODO === 'enforce' ? 'BLOQUEADA' : 'permitida (modo report)'}`)
+  }
+  return cb(null, CORS_GERAL_MODO !== 'enforce')
+} })
 const ORIGENS_SUPERADMIN = (process.env.CORS_ORIGENS_SUPERADMIN || 'https://admin.tmp10.com.br,https://bright-mooncake-1b7cd3.netlify.app')
   .split(',').map((o) => o.trim()).filter(Boolean)
 const corsSuperAdmin = cors({ origin: (origem, cb) => cb(null, !origem || ORIGENS_SUPERADMIN.includes(origem)) })
@@ -40,6 +53,8 @@ const corsSuperAdmin = cors({ origin: (origem, cb) => cb(null, !origem || ORIGEN
 const ORIGENS_CONTA = (process.env.CORS_ORIGENS_CONTA || 'https://tmp10.com.br,https://www.tmp10.com.br,https://sistema.tmp10.com.br,https://roaring-pixie-c02520.netlify.app,https://tmp10combr.netlify.app')
   .split(',').map((o) => o.trim()).filter(Boolean)
 const corsConta = cors({ origin: (origem, cb) => cb(null, !origem || ORIGENS_CONTA.includes(origem)) })
+ORIGENS_GERAL = (process.env.CORS_ORIGENS_GERAL || [...ORIGENS_CONTA, ...ORIGENS_SUPERADMIN].join(','))
+  .split(',').map((o) => o.trim()).filter(Boolean)
 app.use((req, res, next) => {
   if (req.path.startsWith('/api/superadmin/')) return corsSuperAdmin(req, res, next)
   if (req.path.startsWith('/api/conta/')) return corsConta(req, res, next)
@@ -59,6 +74,15 @@ const sb = createClient(
     }
   }
 )
+
+// ── ETAPA 0 — Cofre de tokens (ver src/seguranca/cofreTokens.js e LEIA-ME-ETAPA0.md) ─────────────────────────
+// TOKENS_MODO: legado (padrão, nada muda) → duplo (migra e confere) → cofre (tokens só no cofre, criptografados).
+// TOKENS_CHAVE: 64 caracteres hexadecimais, só no Railway. FALHA FECHADA: com modo duplo/cofre e chave inválida, as
+// operações que usam token ficam bloqueadas e o log avisa — o sistema não volta sozinho para o legado.
+const { criarCofreTokens } = require('./src/seguranca/cofreTokens')
+const cofre = criarCofreTokens({ sb, chave: process.env.TOKENS_CHAVE, chaveAnterior: process.env.TOKENS_CHAVE_ANTERIOR,
+  modo: process.env.TOKENS_MODO, instancia: process.env.RAILWAY_REPLICA_ID || undefined })
+console.log(`🔐 [COFRE] tokens dos marketplaces — modo: ${cofre.modo()}${cofre.bloqueado() ? ' · ❌ BLOQUEADO: ' + cofre.erroConfig() : ''}`)
 
 // ── Super Admin da plataforma (/api/superadmin/*) — ver src/superadmin/ ──
 // Login pelo Supabase Auth + id do usuário em SUPERADMIN_AUTH_IDS. O banco é acessado só aqui, com a chave de serviço.
@@ -312,6 +336,10 @@ app.get('/ml/callback', async (req, res) => {
     return res.redirect(`${ERP_URL}?ml_error=true`)
   }
   const { accountId, empresaId } = ticket
+  if (cofre.bloqueado()) {
+    console.error(`[COFRE] conexão ML recusada: ${cofre.erroConfig()}`)
+    return res.redirect(`${ERP_URL}?ml_error=true`)
+  }
   try {
     const { data: tok } = await axios.post('https://api.mercadolibre.com/oauth/token', {
       grant_type: 'authorization_code',
@@ -330,16 +358,29 @@ app.get('/ml/callback', async (req, res) => {
       console.error(`Auth error: conta ML ${tok.user_id} já pertence a outra empresa — conexão recusada`)
       return res.redirect(`${ERP_URL}?ml_error=true`)
     }
-    await sb.from('ml_accounts').upsert({
+    const tokensML = { access_token: tok.access_token, refresh_token: tok.refresh_token, expires_at: new Date(Date.now() + tok.expires_in * 1000).toISOString() }
+    // ETAPA 0: a linha da conta recebe os tokens reais (legado/duplo) ou só o marcador (cofre)
+    // modo cofre: a linha NÃO recebe nada de token aqui — o marcador só entra depois que o cofre confirmar a gravação
+    const { error: errUpsertML } = await sb.from('ml_accounts').upsert({
       account_id: accountId,
       empresa_id: empresaId || null,
       ml_user_id: String(tok.user_id),
       nickname: userInfo.nickname,
-      access_token: tok.access_token,
-      refresh_token: tok.refresh_token,
-      expires_at: new Date(Date.now() + tok.expires_in * 1000).toISOString(),
+      ...(cofre.modo() === 'cofre' ? {} : cofre.camposConta(tokensML)),
       active: true
     }, { onConflict: 'ml_user_id' })
+    if (errUpsertML) throw new Error(errUpsertML.message)
+    if (cofre.modo() !== 'legado') {
+      // ml_user_id é a chave única do upsert → localiza a linha por ele; o cofre recebe a autorização (cifrada).
+      const { data: linhaML } = await sb.from('ml_accounts').select('id, empresa_id, nickname').eq('ml_user_id', String(tok.user_id)).limit(2)
+      if (!linhaML || linhaML.length !== 1) throw new Error('conta não localizada depois de salvar')
+      const gravado = await cofre.gravar({ id: String(linhaML[0].id), ml_user_id: String(tok.user_id), empresa_id: linhaML[0].empresa_id, nickname: linhaML[0].nickname }, tokensML)
+      // a conexão só é concluída com o token PERSISTIDO no cofre; pendente = não mostra sucesso
+      if (gravado.pendente || gravado.protegendo) {
+        console.error(`[COFRE] conexão ML ${userInfo.nickname}: autorização recebida mas ainda NÃO concluída com segurança (${gravado.pendente ? 'cofre pendente' : 'tabela ainda com credencial real'})`)
+        return res.redirect(`${ERP_URL}?ml_error=true&motivo=${encodeURIComponent('Conexão pendente: o cofre de tokens não confirmou a gravação. Tente de novo em alguns minutos.')}`)
+      }
+    }
     await syncMLOrders({ ml_user_id: String(tok.user_id), access_token: tok.access_token, nickname: userInfo.nickname, empresa_id: empresaId || null })
     res.redirect(`${ERP_URL}?ml_connected=true&nickname=${userInfo.nickname}`)
   } catch (e) {
@@ -390,6 +431,10 @@ app.get('/shopee/callback', async (req, res) => {
     return res.redirect(`${ERP_URL}?shopee_error=${encodeURIComponent('Link de conexão inválido ou vencido')}`)
   }
   const account_id = ticket.accountId, empresa_id = ticket.empresaId
+  if (cofre.bloqueado()) {
+    console.error(`[COFRE] conexão Shopee recusada: ${cofre.erroConfig()}`)
+    return res.redirect(`${ERP_URL}?shopee_error=${encodeURIComponent('Cofre de tokens indisponível — avise o administrador')}`)
+  }
   try {
     if (!code || !shop_id) throw new Error('Shopee não devolveu code/shop_id — autorização cancelada ou incompleta')
     const path = '/api/v2/auth/token/get'
@@ -401,21 +446,33 @@ app.get('/shopee/callback', async (req, res) => {
     )
     if (tok.error) throw new Error(`${tok.error}: ${tok.message}`)
 
+    const tokensShopee = { access_token: tok.access_token, refresh_token: tok.refresh_token, expires_at: new Date(Date.now() + tok.expire_in * 1000).toISOString() }
+    // ETAPA 0: a linha recebe os tokens reais (legado/duplo) ou só o marcador (cofre); depois o cofre recebe a autorização
     const updatePayload = {
       platform: 'shopee',
       ml_user_id: String(shop_id),
-      access_token: tok.access_token,
-      refresh_token: tok.refresh_token,
-      expires_at: new Date(Date.now() + tok.expire_in * 1000).toISOString(),
+      ...(cofre.modo() === 'cofre' ? {} : cofre.camposConta(tokensShopee)), // modo cofre: token só depois do cofre confirmar
       active: true
     }
+    let idShopee = null
     if (account_id) {
       // só a linha DESTA empresa (a do ticket) é atualizada
       const { data: atualizadas, error: errUpd } = await sb.from('ml_accounts').update(updatePayload).eq('id', account_id).eq('empresa_id', empresa_id).select('id')
       if (errUpd) throw new Error(errUpd.message)
       if (!atualizadas || !atualizadas.length) throw new Error('Conta não encontrada nesta empresa')
+      idShopee = String(atualizadas[0].id)
     } else {
-      await sb.from('ml_accounts').insert({ ...updatePayload, empresa_id: empresa_id || null, nickname: `Shopee ${shop_id}` })
+      const { data: inseridas, error: errIns } = await sb.from('ml_accounts').insert({ ...updatePayload, empresa_id: empresa_id || null, nickname: `Shopee ${shop_id}` }).select('id')
+      if (errIns) throw new Error(errIns.message)
+      idShopee = inseridas && inseridas[0] ? String(inseridas[0].id) : null
+    }
+    if (cofre.modo() !== 'legado') {
+      if (!idShopee) throw new Error('conta não localizada depois de salvar')
+      const gravado = await cofre.gravar({ id: idShopee, ml_user_id: String(shop_id), platform: 'shopee', empresa_id }, tokensShopee)
+      if (gravado.pendente || gravado.protegendo) {
+        console.error(`[COFRE] conexão Shopee ${shop_id}: autorização recebida mas ainda NÃO concluída com segurança (${gravado.pendente ? 'cofre pendente' : 'tabela ainda com credencial real'})`)
+        return res.redirect(`${ERP_URL}?shopee_error=${encodeURIComponent('Conexão pendente: o cofre de tokens não confirmou a gravação. Tente de novo em alguns minutos.')}`)
+      }
     }
     res.redirect(`${ERP_URL}?shopee_connected=true&shop_id=${shop_id}`)
   } catch (e) {
@@ -424,42 +481,50 @@ app.get('/shopee/callback', async (req, res) => {
   }
 })
 
-async function refreshShopeeToken(account) {
+// ETAPA 0: a renovação passa pelo cofre — uma por conta de cada vez (também entre instâncias), sempre com o
+// refresh_token mais recente; o token novo é gravado conforme TOKENS_MODO (nunca em ml_accounts no modo cofre).
+async function refreshShopeeToken(account, opcoes = {}) {
   try {
-    const path = '/api/v2/auth/access_token/get'
-    const timestamp = Math.floor(Date.now() / 1000)
-    const sign = shopeeSign(path, timestamp)
-    const { data } = await axios.post(
-      `${SHOPEE_HOST}${path}?partner_id=${SHOPEE_PARTNER_ID}&timestamp=${timestamp}&sign=${sign}`,
-      { refresh_token: account.refresh_token, shop_id: Number(account.ml_user_id), partner_id: Number(SHOPEE_PARTNER_ID) }
-    )
-    if (data.error) throw new Error(`${data.error}: ${data.message}`)
-    await sb.from('ml_accounts').update({
-      access_token: data.access_token,
-      refresh_token: data.refresh_token,
-      expires_at: new Date(Date.now() + data.expire_in * 1000).toISOString()
-    }).eq('ml_user_id', account.ml_user_id).eq('platform', 'shopee')
-    console.log(`🔑 [Shopee] Token renovado: loja ${account.ml_user_id}`)
-    return data.access_token
+    return await cofre.renovar({ ...account, platform: 'shopee' }, async (atual) => {
+      const path = '/api/v2/auth/access_token/get'
+      const timestamp = Math.floor(Date.now() / 1000)
+      const sign = shopeeSign(path, timestamp)
+      let data
+      try {
+        ({ data } = await axios.post(
+          `${SHOPEE_HOST}${path}?partner_id=${SHOPEE_PARTNER_ID}&timestamp=${timestamp}&sign=${sign}`,
+          { refresh_token: atual.refresh_token, shop_id: Number(account.ml_user_id), partner_id: Number(SHOPEE_PARTNER_ID) }
+        ))
+      } catch (e) {
+        const st = e.response && e.response.status
+        if (st >= 400 && st < 500 && st !== 429) e.recusado = true
+        throw e
+      }
+      // a Shopee responde a recusa no corpo (campo error): conta como recusa (2 seguidas → conta pede reconexão)
+      if (data.error) throw Object.assign(new Error(`${data.error}: ${data.message}`), { recusado: true })
+      console.log(`🔑 [Shopee] Token renovado: loja ${account.ml_user_id}`)
+      return { access_token: data.access_token, refresh_token: data.refresh_token, expires_at: new Date(Date.now() + data.expire_in * 1000).toISOString() }
+    }, opcoes)
   } catch (e) {
     console.error(`❌ [Shopee] FALHA ao renovar token da loja ${account.ml_user_id}:`, e.response?.data || e.message)
-    return account.access_token
+    return (await cofre.obter(account)).access_token
   }
 }
 
 async function getShopeeToken(account) {
-  if (!account.expires_at) return account.access_token
-  if (new Date(account.expires_at) < new Date(Date.now() + 5 * 60 * 1000)) {
-    return await refreshShopeeToken(account)
+  const t = await cofre.obter(account)
+  if (!t.expires_at) return t.access_token // mesma regra do original (conta bloqueada: obter devolve token nulo)
+  if (new Date(t.expires_at) < new Date(Date.now() + 5 * 60 * 1000)) {
+    return await refreshShopeeToken(account, { forcado: false })
   }
-  return account.access_token
+  return t.access_token
 }
 
 // Renova os tokens da Shopee automaticamente antes de vencerem (o access_token dura só algumas horas)
 cron.schedule('*/10 * * * *', rotinas.agendada('token-shopee', async () => {
   const { data: contas } = await sb.from('ml_accounts').select('*').eq('platform', 'shopee').eq('active', true)
   for (const acc of (contas || [])) {
-    if (acc.access_token && acc.refresh_token) await getShopeeToken(acc)
+    if (await cofre.temToken(acc)) await getShopeeToken(acc)
   }
 }, { limiteMs: LIMITE_ROTINA.tokenShopee }))
 
@@ -634,7 +699,7 @@ async function enriquecerItensShopee(account, itemList, items, token, ctx) {
 
 async function syncShopeeOrders(account, { signal } = {}) {
   try {
-    if (!account.access_token || !account.refresh_token) return 0
+    if (!(await cofre.temToken(account))) return 0
     const token = await getShopeeToken(account)
     const shopId = Number(account.ml_user_id)
     let totalNew = 0
@@ -866,33 +931,40 @@ async function syncShopeeOrders(account, { signal } = {}) {
 }
 
 // ── Token ─────────────────────────────────────────────────────────
-async function refreshToken(account) {
+// ETAPA 0: renovação pelo cofre (uma por conta, refresh_token mais recente, gravação conforme TOKENS_MODO)
+async function refreshToken(account, opcoes = {}) {
   try {
-    const { data } = await axios.post('https://api.mercadolibre.com/oauth/token', {
-      grant_type: 'refresh_token',
-      client_id: ML_CLIENT_ID,
-      client_secret: ML_CLIENT_SECRET,
-      refresh_token: account.refresh_token
-    })
-    await sb.from('ml_accounts').update({
-      access_token: data.access_token,
-      refresh_token: data.refresh_token,
-      expires_at: new Date(Date.now() + data.expires_in * 1000).toISOString()
-    }).eq('ml_user_id', account.ml_user_id)
-    console.log(`🔑 Token renovado com sucesso: ${account.nickname}`)
-    return data.access_token
+    return await cofre.renovar(account, async (atual) => {
+      let data
+      try {
+        ({ data } = await axios.post('https://api.mercadolibre.com/oauth/token', {
+          grant_type: 'refresh_token',
+          client_id: ML_CLIENT_ID,
+          client_secret: ML_CLIENT_SECRET,
+          refresh_token: atual.refresh_token
+        }))
+      } catch (e) {
+        // 400/401 = o ML recusou o refresh_token; "invalid_grant" (padrão OAuth) = definitivo → conta pede reconexão
+        const st = e.response && e.response.status
+        if (st === 400 || st === 401) { e.recusado = true; e.definitivo = !!(e.response.data && e.response.data.error === 'invalid_grant') }
+        throw e
+      }
+      console.log(`🔑 Token renovado com sucesso: ${account.nickname}`)
+      return { access_token: data.access_token, refresh_token: data.refresh_token, expires_at: new Date(Date.now() + data.expires_in * 1000).toISOString() }
+    }, opcoes)
   } catch (e) {
     console.error(`❌ FALHA ao renovar token de ${account.nickname}: ${e.response?.data ? JSON.stringify(e.response.data) : e.message}`)
-    return account.access_token
+    return (await cofre.obter(account)).access_token
   }
 }
 
 async function getToken(account) {
-  if (!account.expires_at) return account.access_token
-  if (new Date(account.expires_at) < new Date(Date.now() + 5 * 60 * 1000)) {
-    return await refreshToken(account)
+  const t = await cofre.obter(account)
+  if (!t.expires_at) return t.access_token // mesma regra do original (conta bloqueada: obter devolve token nulo)
+  if (new Date(t.expires_at) < new Date(Date.now() + 5 * 60 * 1000)) {
+    return await refreshToken(account, { forcado: false })
   }
-  return account.access_token
+  return t.access_token
 }
 
 // ── Detectar tipo via /shipments/{id} ─────────────────────────────
@@ -1950,7 +2022,7 @@ async function completarFotosVariacaoShopee(empresaId) {
   }
   for (const conta of (contas || [])) {
     const daConta = pendentes.filter((o) => o.account_nickname === conta.nickname)
-    if (!daConta.length || !conta.access_token) continue
+    if (!daConta.length || !(await cofre.temToken(conta))) continue
     const token = await getShopeeToken(conta); const shopId = Number(conta.ml_user_id)
     const ctx = { modelos: new Map(), grupos: undefined, signal: undefined }
     for (let i = 0; i < daConta.length; i += 50) {
@@ -2973,6 +3045,28 @@ app.listen(PORT, () => {
   setTimeout(rotinas.agendada('reclassificar', reclassifyOrders, { limiteMs: LIMITE_ROTINA.reclassificar }), 10000)
   setTimeout(rotinas.agendada('entregas', checkDeliveries, { limiteMs: LIMITE_ROTINA.entregas }), 20000)
 })
+
+// ── ETAPA 0 — cofre de tokens: pendências (só no modo cofre) e administração (X-Admin-Token; nenhuma rota devolve token)
+// Reconciliação a cada minuto (modos duplo/cofre): pendências desta instância + proteção da tabela + pendências
+// perdidas de outras instâncias — tudo a partir do BANCO (funciona depois de reiniciar). No modo legado não faz nada.
+cron.schedule('* * * * *', rotinas.agendada('cofre-reconciliar', async () => {
+  const r = await cofre.reconciliar()
+  const p = r.pendencias_locais || {}
+  if (p.gravados || p.ainda_pendentes || r.linhas_protegidas || r.linhas_ainda_expostas || r.pendencias_perdidas)
+    console.log(`🔐 [COFRE] reconciliação: pendências gravadas ${p.gravados || 0}, ainda pendentes ${p.ainda_pendentes || 0}, linhas protegidas ${r.linhas_protegidas}, ainda expostas ${r.linhas_ainda_expostas}, pendências perdidas → reconectar ${r.pendencias_perdidas}`)
+}, { limiteMs: 2 * MIN }))
+setTimeout(() => { cofre.reconciliar().catch((e) => console.error(`[COFRE] reconciliação inicial: ${e.message}`)) }, 5000)
+const { paginaCofre } = require('./src/seguranca/paginaCofre')
+app.get('/seguranca/cofre', (req, res) => { res.set('Cache-Control', 'no-store'); res.type('html').send(paginaCofre()) })
+const rotaCofre = (fn) => async (req, res) => {
+  try { res.json({ ok: true, modo: cofre.modo(), ...(await fn(req)) }) } catch (e) { res.status(e.status || 500).json({ ok: false, error: e.message }) }
+}
+const exigirConfirmacao = (req) => { if (!req.body || req.body.confirmar !== true) throw Object.assign(new Error('Envie {"confirmar": true}.'), { status: 400 }) }
+app.get('/api/seguranca/tokens/status', exigirAdmin, rotaCofre(async () => cofre.status()))
+app.post('/api/seguranca/tokens/migrar', exigirAdmin, rotaCofre(async (req) => { exigirConfirmacao(req); return { resultado: await cofre.migrar({ contaId: req.body.conta_id || null }) } }))
+app.post('/api/seguranca/tokens/limpar-legado', exigirAdmin, rotaCofre(async (req) => { exigirConfirmacao(req); return { resultado: await cofre.limparLegado() } }))
+app.post('/api/seguranca/tokens/restaurar-legado', exigirAdmin, rotaCofre(async (req) => { exigirConfirmacao(req); return { resultado: await cofre.restaurarLegado() } }))
+app.post('/api/seguranca/tokens/recifrar', exigirAdmin, rotaCofre(async (req) => { exigirConfirmacao(req); return { resultado: await cofre.recifrar() } }))
 
 // Exportado só para os testes automáticos (test/). Não muda o funcionamento do servidor.
 module.exports = app
