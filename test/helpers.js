@@ -52,8 +52,14 @@ function criarQuery(tabela) {
       if (tabela === 'ml_accounts') for (const r of linhas) if (r.tokens_versao === undefined) r.tokens_versao = 0
       if (registro.falhas[`${tabela}.${q.acao}`]) return { data: null, error: registro.falhas[`${tabela}.${q.acao}`] }
       if (q.acao === 'insert') {
-        const novos = (Array.isArray(q.payload) ? q.payload : [q.payload]).map((r) => ({ id: 'id-' + (++registro.seq), ...r }))
+        // registro.idUuid: tabelas cujo id gerado é UUID (opcional; padrão 'id-N')
+        const novoId = () => (registro.idUuid && registro.idUuid.includes(tabela) ? require('crypto').randomUUID() : 'id-' + (++registro.seq))
+        const novos = (Array.isArray(q.payload) ? q.payload : [q.payload]).map((r) => ({ id: novoId(), ...r }))
         for (const n of novos) {
+          // registro.unicos: { tabela: [['col1','col2'], ...] } — chaves únicas como no banco (opcional)
+          for (const cols of ((registro.unicos || {})[tabela] || [])) {
+            if (linhas.some((x) => cols.every((c) => x[c] !== undefined && x[c] === n[c]))) return { data: null, error: { code: '23505', message: `duplicate key (${cols.join(',')})` } }
+          }
           if (n.email && linhas.some((x) => (x.email || '').toLowerCase() === n.email.toLowerCase())) return { data: null, error: { code: '23505', message: 'duplicate key' } }
           if (tabela === 'ml_account_tokens' && linhas.some((x) => x.ml_account_id === n.ml_account_id)) return { data: null, error: { code: '23505', message: 'duplicate key ml_account_id' } }
         }
@@ -65,7 +71,7 @@ function criarQuery(tabela) {
         for (const n of (Array.isArray(q.payload) ? q.payload : [q.payload])) {
           const cols = String(chave).split(',').map((c) => c.trim())
           const existente = linhas.find((r) => cols.every((c) => r[c] !== undefined && r[c] === n[c]))
-          if (existente) Object.assign(existente, n); else linhas.push({ id: 'id-' + (++registro.seq), ...n })
+          if (existente) { if (!(q.opcoes && q.opcoes.ignoreDuplicates)) Object.assign(existente, n) } else linhas.push({ id: 'id-' + (++registro.seq), ...n })
         }
         return { data: q.payload, error: null }
       }
