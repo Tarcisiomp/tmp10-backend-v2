@@ -1,0 +1,65 @@
+RESULTADO — testes dos SQL da Etapa 0.10 — PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1) LOCAL, esquema SIMULADO. Gerado em 12/12/2026 14:50.
+== base: esquema simulado + SQL 33 original aplicados
+== dados simulados: TMP10 3 ML + 1 Shopee com credencial, 3 Shopee sem; Tarcisio 1 ML
+== T1 — SQL 37 (pré-verificação) no estado de 12/12/2026
+  OK    T1.1 itens P01–P11 todos true
+  OK    T1.2 informativos I01 (cofre vazio) = t e I02 (38 ainda não criado) = f
+  OK    T1.3 contas com credencial completa = 5
+  OK    T1.4 contas 'NÃO MIGRAR — sem credencial' = 3
+  OK    T1.5 conta piloto é a 1ª da lista
+  OK    T1.6 piloto isolado (0 outras contas com credencial na empresa Tarcisio)
+  OK    T1.7 saída do 37 sem token (SIM-AT)
+  OK    T1.7 saída do 37 sem token (SIM-RT)
+  OK    T1.8 37 roda dentro de transação READ ONLY sem erro
+  OK    T1.9 arquivo 37 sem comando de escrita (fora de textos entre aspas)
+  OK    T1.10 37 aponta usuário duplicado (P10 = f)
+  OK    T1.11 37 aponta marcador na tabela (P08 = f)
+== T2 — SQL 38 (controle e auditoria): aplicar 2 vezes (idempotente)
+  OK    T2.1 1ª aplicação sem erro
+  OK    T2.2 2ª aplicação sem erro
+  OK    T2.3 39: M01–M14 todos true
+  OK    T2.4 38 não alterou ml_accounts (tokens e tokens_versao iguais a antes)
+  OK    T2.5 38 não criou linha no cofre
+== T3 — permissões e gatilhos (comportamento real dos papéis)
+  OK    T3.1 anon NÃO lê o controle
+  OK    T3.2 authenticated NÃO lê a auditoria
+  OK    T3.3 authenticated NÃO grava no controle
+  OK    T3.4 service_role: empresa ERRADA no controle é recusada (isolamento)
+  OK    T3.5 service_role: empresa CERTA no controle é aceita
+  OK    T3.6 service_role: trocar a empresa de um registro é recusado
+  OK    T3.7 service_role: situação fora da lista é recusada
+  OK    T3.8 service_role NÃO apaga o controle
+  OK    T3.9 service_role inclui evento na auditoria
+  OK    T3.10 service_role NÃO altera a auditoria
+  OK    T3.11 service_role NÃO apaga a auditoria
+  OK    T3.12 nem o dono altera a auditoria (gatilho somente-inclusão)
+  OK    T3.13 anon NÃO executa as funções de gatilho
+== T4 — 39 aponta cada problema (cada caso desfeito com ROLLBACK)
+  OK    T4 [migrada sem linha no cofre] → só M08 falso
+  OK    T4 [migrada com só o access cifrado] → só M08 falso
+  OK    T4 [migrada sem credencial real na tabela] → só M09 M14 falso
+  OK    T4 [migração presa em andamento] → só M10 falso
+  OK    T4 [token vazado na auditoria] → só M11 falso
+  OK    T4 [token vazado no controle] → só M12 falso
+  OK    T4 [cofre pendente] → só M13 falso
+  OK    T4 [política criada no controle] → só M02 falso
+  OK    T4 [navegador com acesso à auditoria] → só M03 falso
+  OK    T4 [backend com DELETE no controle] → só M04 falso
+  OK    T4 [gatilho de isolamento desligado] → só M06 falso
+  OK    T4 [empresa misturada (gatilho desligado)] → só M06 M07 falso
+  OK    T4.z depois dos ROLLBACKs o 39 volta a 14 true
+  OK    T4.y arquivo 39 sem comando de escrita (fora de textos entre aspas)
+  OK    T4.x saída do 39 sem token
+== T5 — 38-reverter (travas)
+  OK    T5.1 sem confirmação → RECUSA
+  OK    T5.2 com conta migrada → RECUSA
+  OK    T5.3 nada foi removido
+  OK    T5.4 revertida + confirmação → reverte sem erro
+  OK    T5.5 objetos do 38 removidos (tabelas, funções)
+  OK    T5.6 cofre e ml_accounts intactos depois da reversão (linha do cofre e tokens da tabela continuam)
+  OK    T5.7 reverter de novo (idempotente)
+  OK    T5.8 reaplicar o 38 depois da reversão
+== T6 — 36 (conferência do SQL 33 da Etapa 0.9) continua 22/22 com o 38 aplicado
+  OK    T6.1 36: 22 itens true e nenhum false
+
+TOTAL: 54 OK, 0 falha(s)
