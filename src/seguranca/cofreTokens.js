@@ -27,6 +27,16 @@
 //   • modo cofre: toda credencial real que ainda estiver em ml_accounts é trocada pelo marcador (versão atômica);
 //   • pendência de outra instância sem sinal de vida há 5 min → "reconectar" + alerta (o token novo se perdeu).
 //
+// ETAPA 0.10 — MIGRAÇÃO CONTA POR CONTA (só vale no modo duplo; o modo legado continua IDÊNTICO):
+//   • escopo (variável TOKENS_CONTAS_COFRE): lista de ids de ml_accounts que o backend PODE tocar no cofre.
+//     Vazia = nenhuma conta (modo duplo se comporta como legado para todas). "todas" = todas as contas.
+//     Conta FORA do escopo, no modo duplo, funciona exatamente como no legado: nada é lido nem gravado no cofre
+//     (sem isso, a 1ª renovação de cada conta criaria a linha no cofre sozinha — migração sem autorização).
+//   • exigirMigracaoConfirmada: conta DENTRO do escopo grava nos dois lugares, mas só passa a LER do cofre depois que
+//     public.ml_token_migracoes marcar situacao='migrada' (o que só acontece depois da conferência de integridade e da
+//     leitura pelo obter() oficial — ver src/seguranca/migracaoTokens.js). Gravar no cofre NÃO é migrar.
+//   • modo cofre: TOKENS_CONTAS_COFRE vazia ou "todas" = todas as contas (como na Etapa 0); lista PARCIAL = falha fechada.
+//   Quando o escopo NÃO é informado (undefined) o comportamento é o da Etapa 0 (testes e uso antigo).
 // Nenhuma função deste arquivo devolve token para rota HTTP: status e administração devolvem só contagens e sim/não.
 const crypto = require('crypto')
 const os = require('os')
@@ -70,16 +80,34 @@ function decifrar(chave, pacote, contaId) {
   return Buffer.concat([d.update(Buffer.from(ct, 'base64url')), d.final()]).toString('utf8')
 }
 
-function criarCofreTokens({ sb, chave, chaveAnterior, modo, log = console.warn, agora = () => Date.now(), instancia, esperaMs = 500 } = {}) {
+// Escopo da migração (TOKENS_CONTAS_COFRE). undefined/null = não informado (comportamento da Etapa 0: todas).
+function lerEscopo(escopo) {
+  if (escopo === undefined || escopo === null) return { informado: false, todas: true, ids: null, erro: null }
+  const texto = String(escopo).trim()
+  if (texto.toLowerCase() === 'todas') return { informado: true, todas: true, ids: null, erro: null }
+  const ids = texto.split(/[\s,;]+/).filter(Boolean)
+  const invalidos = ids.filter((x) => !/^[A-Za-z0-9_-]{1,64}$/.test(x))
+  if (invalidos.length) return { informado: true, todas: false, ids: new Set(), erro: `TOKENS_CONTAS_COFRE inválida (${invalidos.length} item(ns) fora do formato de id de conta; use ids de ml_accounts separados por vírgula, ou "todas")` }
+  return { informado: true, todas: false, ids: new Set(ids), erro: null }
+}
+
+function criarCofreTokens({ sb, chave, chaveAnterior, modo, log = console.warn, agora = () => Date.now(), instancia, esperaMs = 500, escopo, exigirMigracaoConfirmada = false } = {}) {
   if (!sb) throw new Error('criarCofreTokens: cliente Supabase obrigatório')
   const pedido = String(modo == null ? '' : modo).trim().toLowerCase() || 'legado'
   const k = lerChave(chave)
   const kAnt = lerChave(chaveAnterior)
   const dono = String(instancia || `${os.hostname()}:${process.pid}`).slice(0, 80)
+  let esc = lerEscopo(escopo)
+  // modo cofre: não existe "tabela como reserva" — vazio mantém o comportamento da Etapa 0 (todas as contas);
+  // uma lista PARCIAL é erro (falha fechada abaixo). No modo duplo, vazio = nenhuma conta.
+  if (pedido === 'cofre' && esc.informado && !esc.todas && !esc.erro && esc.ids.size === 0) esc = { informado: true, todas: true, ids: null, erro: null }
   let erroConfig = null
   if (!MODOS.includes(pedido)) erroConfig = `TOKENS_MODO="${pedido}" inválido (use legado, duplo ou cofre)`
   else if (pedido !== 'legado' && !k) erroConfig = 'TOKENS_CHAVE ausente ou inválida (precisa de 64 caracteres hexadecimais)'
   else if (chaveAnterior && String(chaveAnterior).trim() && !kAnt) erroConfig = 'TOKENS_CHAVE_ANTERIOR inválida (precisa de 64 caracteres hexadecimais)'
+  else if (pedido !== 'legado' && esc.erro) erroConfig = esc.erro
+  else if (pedido === 'cofre' && !esc.todas) erroConfig = 'TOKENS_MODO=cofre não aceita lista parcial em TOKENS_CONTAS_COFRE: use "todas" ou deixe vazia (todas as contas migradas e conferidas antes). Para migrar conta por conta use TOKENS_MODO=duplo'
+  if (pedido === 'legado' && esc.erro) log(`[COFRE] aviso: ${esc.erro} (sem efeito no modo legado)`)
   const modoAtual = MODOS.includes(pedido) ? pedido : 'cofre' // modo inválido: trata como cofre bloqueado (falha fechada)
   if (erroConfig) log(`[COFRE] CRÍTICO: ${erroConfig}. Operações que usam token dos marketplaces estão BLOQUEADAS até corrigir a variável no Railway. Para voltar ao funcionamento antigo: TOKENS_MODO=legado.`)
   let ultimoAvisoConfig = 0
@@ -95,6 +123,48 @@ function criarCofreTokens({ sb, chave, chaveAnterior, modo, log = console.warn, 
   const pendentes = new Map() // contaId → { t, desde, conta } (token novo que o cofre ainda não aceitou)
   const emAndamento = new Map() // renovação em curso neste processo, por conta
   const protegendo = new Set()   // modo cofre: token já no cofre, mas a linha de ml_accounts AINDA tem credencial real → bloqueada
+
+  // ── ETAPA 0.10: escopo e estado da migração (só têm efeito no modo duplo) ──────────────────────────────────────
+  const noEscopo = (contaId) => esc.todas || (!!contaId && esc.ids.has(String(contaId)))
+  const TABELA_MIGRACAO = 'ml_token_migracoes'
+  const cacheMigracao = new Map() // contaId → { migrada, ate }
+  const rebaixadas = new Set()    // contas que, NESTE processo, não podem ler do cofre (cofre recusou gravação depois da migração)
+  async function migracaoConfirmada(contaId) {
+    if (!exigirMigracaoConfirmada) return true
+    if (!contaId || rebaixadas.has(String(contaId))) return false
+    const id = String(contaId)
+    const c = cacheMigracao.get(id)
+    if (c && c.ate > agora()) return c.migrada
+    try {
+      const { data, error } = await sb.from(TABELA_MIGRACAO).select('situacao').eq('ml_account_id', id).maybeSingle()
+      if (error) throw new Error(error.message)
+      const migrada = !!(data && data.situacao === 'migrada')
+      cacheMigracao.set(id, { migrada, ate: agora() + CACHE_MS })
+      return migrada
+    } catch (e) {
+      // falha segura no modo duplo: sem confirmação → lê da tabela (que o modo duplo mantém sempre atualizada)
+      log(`[COFRE] estado da migração da conta ${id} indisponível (${e.message}) — usando a tabela (modo duplo).`)
+      return false
+    }
+  }
+  // Modo duplo: a conta usa o cofre para LER? (escopo + migração confirmada). Modo cofre: sempre. Legado: nunca.
+  async function leDoCofre(contaId) {
+    if (!usaCofre()) return false
+    if (modoAtual === 'cofre') return true
+    return noEscopo(contaId) && (await migracaoConfirmada(contaId))
+  }
+  const esquecerMigracao = (contaId) => { if (contaId) { cacheMigracao.delete(String(contaId)); rebaixadas.delete(String(contaId)); cache.delete(String(contaId)) } else { cacheMigracao.clear(); rebaixadas.clear() } }
+  // Conta migrada cujo cofre recusou uma gravação nova (a tabela ficou mais nova): volta a ler da tabela.
+  async function rebaixarMigracao(contaId, motivo) {
+    if (!exigirMigracaoConfirmada || !contaId) return
+    const id = String(contaId)
+    rebaixadas.add(id); cacheMigracao.delete(id); cache.delete(id)
+    try {
+      const { data } = await sb.from(TABELA_MIGRACAO).update({ situacao: 'falhou', etapa: 'gravacao_apos_migracao', ultimo_erro: String(motivo || '').slice(0, 300), atualizado_em: new Date(agora()).toISOString() })
+        .eq('ml_account_id', id).eq('situacao', 'migrada').select('ml_account_id')
+      if (data && data.length) log(`[COFRE] CRÍTICO: conta ${id}: o cofre recusou o token novo depois da migração — a conta VOLTOU a ler da tabela (migração marcada como falhou; refaça a migração depois de corrigir).`)
+    } catch (e) { log(`[COFRE] CRÍTICO: conta ${id}: não foi possível registrar a volta para a tabela (${e.message}); esta instância já lê da tabela.`) }
+  }
 
   async function idDaConta(conta) {
     if (conta && conta.id) return String(conta.id)
@@ -270,6 +340,8 @@ function criarCofreTokens({ sb, chave, chaveAnterior, modo, log = console.warn, 
       contaId = await idDaConta(conta)
       if (contaId && pendentes.has(contaId) && !(await descarregarPendente(contaId))) return nada(pendentes.has(contaId) ? 'pendente' : 'protegendo')
       if (contaId && protegendo.has(contaId) && !(await protegerLinha(contaId))) return nada('protegendo')
+      // ETAPA 0.10 (modo duplo): fora do escopo ou migração ainda não confirmada → a tabela vale (igual ao legado)
+      if (modoAtual === 'duplo' && !(await leDoCofre(contaId))) return legado
       const c = contaId ? await lerDoCofre(contaId, { usarCache: true }) : null
       if (c && c.estado === 'reconectar') return nada('reconectar', c.expires_at)
       if (c && c.estado === 'pendente') {
@@ -329,8 +401,21 @@ function criarCofreTokens({ sb, chave, chaveAnterior, modo, log = console.warn, 
     if (bloqueado()) throw new Error(erroConfig)
     let contaId = null
     let noCofre = false
+    let foraDoEscopo = false
     if (usaCofre()) {
       contaId = await idDaConta(conta).catch(() => null)
+      // ETAPA 0.10: conta fora do escopo, no modo duplo, grava SÓ na tabela (exatamente como no legado)
+      foraDoEscopo = modoAtual === 'duplo' && !noEscopo(contaId)
+    }
+    if (foraDoEscopo) {
+      let q = sb.from('ml_accounts').update(camposConta(t))
+      q = contaId ? q.eq('id', contaId) : (conta && conta.id ? q.eq('id', conta.id) : q.eq('ml_user_id', String(conta.ml_user_id)))
+      if (!contaId && !(conta && conta.id) && conta.platform === 'shopee') q = q.eq('platform', 'shopee')
+      const { error } = await q
+      if (error) throw new Error(`gravação na conta falhou: ${error.message}`)
+      return { cofre: false, linha: true, pendente: false }
+    }
+    if (usaCofre()) {
       try { await salvarNoCofre(contaId, t); noCofre = true } catch (e) {
         if (modoAtual === 'cofre') {
           const chaveP = contaId || `${(conta && conta.platform) || 'ml'}:${conta && conta.ml_user_id}`
@@ -341,6 +426,8 @@ function criarCofreTokens({ sb, chave, chaveAnterior, modo, log = console.warn, 
           return { cofre: false, linha: false, pendente: true }
         }
         log(`[COFRE] modo duplo: ${e.message} — a conta continua com o token na tabela (nada se perde).`)
+        // ETAPA 0.10: se a conta já lia do cofre, o cofre ficou VELHO → volta a ler da tabela (que recebe o token novo)
+        await rebaixarMigracao(contaId, e.message)
       }
     }
     let q = sb.from('ml_accounts').update(camposConta(t))
@@ -392,7 +479,11 @@ function criarCofreTokens({ sb, chave, chaveAnterior, modo, log = console.warn, 
     const chave = String((conta && (conta.id || conta.ml_user_id)) || '?')
     if (emAndamento.has(chave)) return emAndamento.get(chave)
     const p = (async () => {
-      if (!usaCofre()) {
+      // ETAPA 0.10 (modo duplo): conta fora do escopo ou ainda não migrada renova como no legado (a tabela é a fonte);
+      // se estiver no escopo, o gravar() também atualiza o cofre (que fica pronto para a conferência da migração)
+      let comoLegado = !usaCofre()
+      if (!comoLegado && modoAtual === 'duplo') comoLegado = !(await leDoCofre(await idDaConta(conta).catch(() => null)))
+      if (comoLegado) {
         // modo legado: comportamento ORIGINAL do TMP10 (a falha de gravação era ignorada e o token novo, usado)
         const novos = await fn(await obter(conta))
         await gravar(conta, novos).catch((e) => log(`[COFRE] CRÍTICO: token renovado de ${(conta && conta.nickname) || chave} não foi gravado: ${e.message}`))
@@ -537,7 +628,7 @@ function criarCofreTokens({ sb, chave, chaveAnterior, modo, log = console.warn, 
         linha_bloqueada_protegendo: protegendo.has(String(c.id)),
         linha_tem_marcador: c.access_token === MARCADOR, expires_at: c.expires_at || null,
         no_cofre: false, cofre_decifra: null, cofre_igual_linha: null, cofre_expires_at: null, chave: null,
-        pendente_em_memoria: pendentes.has(String(c.id)) }
+        pendente_em_memoria: pendentes.has(String(c.id)), no_escopo: noEscopo(String(c.id)) }
       if (k) {
         try {
           const t = await lerDoCofre(String(c.id))
@@ -556,7 +647,7 @@ function criarCofreTokens({ sb, chave, chaveAnterior, modo, log = console.warn, 
     const conectadas = linhas.filter((l) => l.linha_tem_token_real || l.cofre_decifra)
     return {
       modo: modoAtual, bloqueado: bloqueado(), erro_config: erroConfig, chave_configurada: !!k, chave_anterior_configurada: !!kAnt,
-      impressao_chave: impressao(k), contas: linhas,
+      impressao_chave: impressao(k), escopo: escopoInfo(), contas: linhas,
       resumo: { total: linhas.length, conectadas: conectadas.length,
         no_cofre_ok: linhas.filter((l) => l.cofre_decifra).length,
         faltam_no_cofre: conectadas.filter((l) => !l.cofre_decifra).length,
@@ -578,7 +669,10 @@ function criarCofreTokens({ sb, chave, chaveAnterior, modo, log = console.warn, 
     const contas = (await contasComColunas()).filter((c) => !contaId || String(c.id) === String(contaId))
     if (contaId && !contas.length) throw Object.assign(new Error('Conta não encontrada.'), { status: 404 })
     const r = { copiadas: 0, conferidas: 0, ja_no_cofre: 0, sem_token: 0, divergentes: [], falhas: [] }
+    if (esc.informado) r.fora_do_escopo = 0
     for (const c of contas) {
+      // ETAPA 0.10: conta fora de TOKENS_CONTAS_COFRE nunca é copiada (o cofre dela ficaria velho na 1ª renovação)
+      if (!noEscopo(String(c.id))) { r.fora_do_escopo++; continue }
       if (!(ehReal(c.access_token) && ehReal(c.refresh_token))) { r.sem_token++; continue }
       try {
         const g = await salvarNoCofre(String(c.id), { access_token: c.access_token, refresh_token: c.refresh_token, expires_at: c.expires_at }, { soSeNaoExistir: true })
@@ -676,8 +770,101 @@ function criarCofreTokens({ sb, chave, chaveAnterior, modo, log = console.warn, 
     return r
   }
 
+  // ── ETAPA 0.10: apoio à migração conta por conta (src/seguranca/migracaoTokens.js). Nada aqui devolve token. ──────
+  function escopoInfo() {
+    return { informado: esc.informado, todas: esc.todas, contas: esc.ids ? [...esc.ids] : null, quantidade: esc.todas ? null : esc.ids.size,
+      exige_migracao_confirmada: !!exigirMigracaoConfirmada, erro: esc.erro }
+  }
+
+  // Confere a linha do cofre de UMA conta contra os valores esperados (lidos da tabela). Devolve só sim/não.
+  // aad_vinculado: prova que o pacote só abre com o id DESTA conta (não serve em outra conta/empresa).
+  async function conferirConta(contaId, esperado = {}) {
+    const r = { existe: false, decifra: false, access_presente: false, refresh_presente: false, access_igual: false, refresh_igual: false,
+      expires_igual: false, chave_atual: false, aad_vinculado: false, estado: null, renovacao_em_andamento: false }
+    if (!k) return { ...r, erro: 'TOKENS_CHAVE não configurada' }
+    const id = String(contaId)
+    cache.delete(id)
+    const { data, error } = await sb.from(TABELA).select('ml_account_id, access_token_cifrado, refresh_token_cifrado, expires_at, chave_versao, estado, renovacao_ate').eq('ml_account_id', id).maybeSingle()
+    if (error) return { ...r, erro: 'leitura do cofre falhou' }
+    if (!data) return r
+    r.existe = true
+    r.estado = data.estado || 'ok'
+    r.renovacao_em_andamento = !!(data.renovacao_ate && Date.parse(data.renovacao_ate) > agora())
+    let a = null, rf = null
+    try { a = data.access_token_cifrado ? decifrar(k, data.access_token_cifrado, id) : null; rf = data.refresh_token_cifrado ? decifrar(k, data.refresh_token_cifrado, id) : null; r.decifra = true } catch (e) { return { ...r, erro: 'não decifra com TOKENS_CHAVE' } }
+    r.access_presente = ehReal(a); r.refresh_presente = ehReal(rf)
+    r.access_igual = r.access_presente && a === esperado.access_token
+    r.refresh_igual = r.refresh_presente && rf === esperado.refresh_token
+    r.expires_igual = (data.expires_at ? Date.parse(data.expires_at) : null) === (esperado.expires_at ? Date.parse(esperado.expires_at) : null)
+    r.cofre_expires_at = data.expires_at || null // validade não é segredo: usada para saber qual lado é o mais novo
+    r.chave_atual = data.chave_versao === impressao(k)
+    if (data.access_token_cifrado) { try { decifrar(k, data.access_token_cifrado, `${id}#outra-conta`); r.aad_vinculado = false } catch (e) { r.aad_vinculado = true } }
+    a = null; rf = null
+    return r
+  }
+
+  // Grava no cofre a credencial ATUAL da tabela para a migração de UMA conta (modo duplo, conta no escopo, ainda NÃO
+  // migrada — a tabela é a fonte). Cifra ANTES de qualquer gravação. Nunca apaga: INSERT se não existe; se existe e já
+  // é igual, nada grava; se existe e é diferente (linha velha de uma volta anterior), atualiza com comparação atômica
+  // de atualizado_em (se uma renovação gravou no meio, devolve 'concorrente' para o chamador reler e tentar de novo).
+  async function alinharParaMigracao(contaId, t, { cifrarFn = cifrar } = {}) {
+    if (bloqueado()) throw Object.assign(new Error(erroConfig), { etapa: 'configuracao' })
+    if (modoAtual !== 'duplo') throw Object.assign(new Error('a migração conta por conta só roda com TOKENS_MODO=duplo'), { etapa: 'configuracao' })
+    if (!k) throw Object.assign(new Error('TOKENS_CHAVE não configurada'), { etapa: 'configuracao' })
+    const id = String(contaId)
+    if (!noEscopo(id)) throw Object.assign(new Error('conta fora de TOKENS_CONTAS_COFRE'), { etapa: 'escopo' })
+    if (!(ehReal(t.access_token) && ehReal(t.refresh_token))) throw Object.assign(new Error('credencial incompleta (access_token e refresh_token são obrigatórios)'), { etapa: 'credencial' })
+    esquecerMigracao(id)
+    if (exigirMigracaoConfirmada && (await migracaoConfirmada(id))) throw Object.assign(new Error('conta já migrada — o cofre é a fonte e não é sobrescrito pela tabela'), { etapa: 'estado_migracao' })
+    let ac, rc
+    try { ac = cifrarFn(k, t.access_token, id); rc = cifrarFn(k, t.refresh_token, id) } catch (e) { throw Object.assign(new Error(`criptografia falhou: ${e.message}`), { etapa: 'criptografia' }) }
+    if (typeof ac !== 'string' || typeof rc !== 'string' || !ac.startsWith(`${VERSAO}.`) || !rc.startsWith(`${VERSAO}.`)) throw Object.assign(new Error('criptografia falhou: pacote inválido'), { etapa: 'criptografia' })
+    const linha = { ml_account_id: id, access_token_cifrado: ac, refresh_token_cifrado: rc, expires_at: t.expires_at || null, chave_versao: impressao(k),
+      estado: 'ok', estado_motivo: null, recusas_renovacao: 0, atualizado_em: new Date(agora()).toISOString() }
+    cache.delete(id)
+    const { data: atual, error: eLer } = await sb.from(TABELA).select('ml_account_id, estado, atualizado_em, renovacao_ate').eq('ml_account_id', id).maybeSingle()
+    if (eLer) throw Object.assign(new Error(`leitura do cofre falhou: ${eLer.message}`), { etapa: 'gravacao' })
+    if (!atual) {
+      const { error } = await sb.from(TABELA).insert(linha)
+      if (error && String(error.code) === '23505') return { acao: 'concorrente' }
+      if (error) throw Object.assign(new Error(`gravação no cofre falhou: ${error.message}`), { etapa: 'gravacao' })
+      return { acao: 'inserida' }
+    }
+    if ((atual.estado || 'ok') !== 'ok') throw Object.assign(new Error(`linha do cofre em estado "${atual.estado}" — precisa de análise antes da migração`), { etapa: 'estado_cofre' })
+    if (atual.renovacao_ate && Date.parse(atual.renovacao_ate) > agora()) return { acao: 'concorrente' }
+    const conf = await conferirConta(id, t)
+    if (conf.decifra && conf.access_igual && conf.refresh_igual && conf.expires_igual && conf.chave_atual) return { acao: 'ja_igual' }
+    let q = sb.from(TABELA).update(linha).eq('ml_account_id', id).eq('estado', 'ok')
+    q = atual.atualizado_em ? q.eq('atualizado_em', atual.atualizado_em) : q.is('atualizado_em', null)
+    const { data: feitas, error } = await q.select('ml_account_id')
+    if (error) throw Object.assign(new Error(`gravação no cofre falhou: ${error.message}`), { etapa: 'gravacao' })
+    if (!feitas || !feitas.length) return { acao: 'concorrente' }
+    return { acao: 'atualizada' }
+  }
+
+  // Volta para a tabela a credencial do cofre de UMA conta (modo duplo). Usado na reversão quando o cofre está mais
+  // novo que a tabela (a tabela recusou uma gravação). Comparação atômica de tokens_versao. Nunca devolve token.
+  async function restaurarLinhaDoCofre(contaId) {
+    if (bloqueado()) throw Object.assign(new Error(erroConfig), { status: 400 })
+    if (modoAtual !== 'duplo') throw Object.assign(new Error('restauração por conta só no modo duplo'), { status: 400 })
+    const id = String(contaId)
+    const t = await lerDoCofre(id)
+    if (!t || !ehReal(t.access_token) || !ehReal(t.refresh_token)) return { restaurada: false, motivo: 'cofre sem credencial completa' }
+    if (t.estado !== 'ok') return { restaurada: false, motivo: `cofre em estado ${t.estado}` }
+    const { data: linha, error: e1 } = await sb.from('ml_accounts').select('tokens_versao').eq('id', id).maybeSingle()
+    if (e1 || !linha) return { restaurada: false, motivo: 'conta não encontrada' }
+    const { data, error } = await sb.from('ml_accounts').update({ access_token: t.access_token, refresh_token: t.refresh_token, expires_at: t.expires_at })
+      .eq('id', id).eq('tokens_versao', Number(linha.tokens_versao) || 0).select('id')
+    if (error) return { restaurada: false, motivo: error.message }
+    if (!data || !data.length) return { restaurada: false, motivo: 'a conta mudou durante a restauração — rode de novo' }
+    return { restaurada: true }
+  }
+
   return { modo: () => modoAtual, bloqueado, erroConfig: () => erroConfig, obter, temToken, gravar, renovar, camposConta, salvarNoCofre,
-    idDaConta, status, migrar, limparLegado, restaurarLegado, recifrar, reprocessarPendentes, reconciliar, pendentes: () => pendentes.size + protegendo.size }
+    idDaConta, status, migrar, limparLegado, restaurarLegado, recifrar, reprocessarPendentes, reconciliar, pendentes: () => pendentes.size + protegendo.size,
+    // ETAPA 0.10
+    noEscopo, escopoInfo, contaLeDoCofre: leDoCofre, esquecerMigracao, conferirConta, alinharParaMigracao, restaurarLinhaDoCofre,
+    impressaoChave: () => impressao(k), chaveConfigurada: () => !!k }
 }
 
 module.exports = { criarCofreTokens, cifrar, decifrar, lerChave, impressao, MARCADOR, MODOS }
