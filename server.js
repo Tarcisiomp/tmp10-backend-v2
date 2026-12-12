@@ -81,7 +81,9 @@ const sb = createClient(
 // operações que usam token ficam bloqueadas e o log avisa — o sistema não volta sozinho para o legado.
 const { criarCofreTokens } = require('./src/seguranca/cofreTokens')
 const cofre = criarCofreTokens({ sb, chave: process.env.TOKENS_CHAVE, chaveAnterior: process.env.TOKENS_CHAVE_ANTERIOR,
-  modo: process.env.TOKENS_MODO, instancia: process.env.RAILWAY_REPLICA_ID || undefined })
+  modo: process.env.TOKENS_MODO, instancia: process.env.RAILWAY_REPLICA_ID || undefined,
+  // ETAPA 0.10: só as contas de TOKENS_CONTAS_COFRE tocam o cofre (vazia = nenhuma) e só leem dele depois de "migrada"
+  escopo: process.env.TOKENS_CONTAS_COFRE || '', exigirMigracaoConfirmada: true })
 console.log(`🔐 [COFRE] tokens dos marketplaces — modo: ${cofre.modo()}${cofre.bloqueado() ? ' · ❌ BLOQUEADO: ' + cofre.erroConfig() : ''}`)
 
 // ── Super Admin da plataforma (/api/superadmin/*) — ver src/superadmin/ ──
@@ -3067,6 +3069,11 @@ app.post('/api/seguranca/tokens/migrar', exigirAdmin, rotaCofre(async (req) => {
 app.post('/api/seguranca/tokens/limpar-legado', exigirAdmin, rotaCofre(async (req) => { exigirConfirmacao(req); return { resultado: await cofre.limparLegado() } }))
 app.post('/api/seguranca/tokens/restaurar-legado', exigirAdmin, rotaCofre(async (req) => { exigirConfirmacao(req); return { resultado: await cofre.restaurarLegado() } }))
 app.post('/api/seguranca/tokens/recifrar', exigirAdmin, rotaCofre(async (req) => { exigirConfirmacao(req); return { resultado: await cofre.recifrar() } }))
+// ETAPA 0.10 — migração conta por conta (src/seguranca/migracaoTokens.js): plano, pré-verificação, migrar, pós-verificação,
+// reverter e histórico. Só modo duplo, só contas de TOKENS_CONTAS_COFRE, só com {"confirmar": true}; nenhuma rota devolve token.
+const { criarMigracaoTokens } = require('./src/seguranca/migracaoTokens')
+const { criarRotasMigracaoTokens } = require('./src/seguranca/rotasMigracao')
+app.use(criarRotasMigracaoTokens({ migracao: criarMigracaoTokens({ sb, cofre, instancia: process.env.RAILWAY_REPLICA_ID || undefined }), exigirAdmin }))
 
 // ── ETAPA 1 — Central de Comandos (src/comandos/) — DESLIGADA por padrão (COMANDOS_HABILITADO=1 só depois dos SQL 41 e 44)
 // Só as empresas de COMANDOS_EMPRESAS_PILOTO. Consultas leem o TMP10; alterações só em SIMULAÇÃO (nada vai ao marketplace).
