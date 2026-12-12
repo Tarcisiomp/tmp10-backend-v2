@@ -65,5 +65,7 @@ test('CORS: /api/superadmin só o painel; /api/conta só ERP e site; o resto con
   assert.equal(await origem('/api/conta/cadastro', 'https://tmp10.com.br'), 'https://tmp10.com.br')
   assert.equal(await origem('/api/conta/usuarios', 'https://admin.tmp10.com.br'), undefined)
   assert.equal(await origem('/api/conta/usuarios', 'https://site-qualquer.example'), undefined)
-  assert.equal(await origem('/api/sync', 'https://site-qualquer.example'), '*')
+  // Etapa 0: rotas gerais em modo report (padrão) — permite, mas registra; CORS_GERAL_MODO=enforce passa a bloquear
+  assert.equal(await origem('/api/sync', 'https://site-qualquer.example'), 'https://site-qualquer.example')
+  assert.equal(await origem('/api/sync', 'https://sistema.tmp10.com.br'), 'https://sistema.tmp10.com.br')
 })

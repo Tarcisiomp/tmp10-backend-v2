@@ -68,7 +68,7 @@ test('venda nova do ML (não Full): baixa pelo serviço oficial, com a referênc
   assert.ok(!registro.ops.some((o) => o.tabela === 'products' && o.payload && 'estoque_atual' in o.payload), 'ninguém grava estoque_atual direto')
 })
 
-test('importar produtos do ML: produto que já existe NÃO tem o estoque sobrescrito; produto novo começa com o número do anúncio', async () => {
+test('importar produtos do ML: produto que já existe NÃO tem o estoque sobrescrito; produto novo nasce SEM estoque oficial (pendente de contagem)', async () => {
   registro.axiosGet = async (url) => {
     if (url.includes('/items/search')) return url.includes('scroll_id') ? { data: { results: [] } } : { data: { results: ['MLB1', 'MLB2'], scroll_id: 's1' } }
     // 09/12/2026: multiget antigo descontinuado pelo ML (403); a importação usa GET /items/bulk?ids= ({ id, status_code, body })
@@ -83,7 +83,10 @@ test('importar produtos do ML: produto que já existe NÃO tem o estoque sobresc
   const existe = registro.db.products.find((p) => p.sku === 'EXISTE')
   assert.equal(existe.estoque_atual, 42, 'estoque oficial mantido'); assert.equal(existe.name, 'Existe', 'nome atualizado')
   const novo = registro.db.products.find((p) => p.sku === 'NOVO')
-  assert.equal(novo.estoque_atual, 9); assert.equal(novo.empresa_id, A)
+  // REGRA DEFINITIVA (server.js, salvarProdutoImportado): a quantidade anunciada NUNCA vira estoque físico do TMP10
+  assert.equal(novo.estoque_atual, null, 'produto novo sem estoque oficial'); assert.equal(novo.empresa_id, A)
+  const marca = registro.ops.find((o) => o.tabela === 'estoque_movimentos' && o.acao === 'insert' && o.payload && o.payload.sku === 'NOVO')
+  assert.ok(marca && marca.payload.origem === 'importacao_pendente_contagem', 'marcado como pendente de contagem')
   assert.equal(registro.db.product_ml_links.length, 2, 'vínculos criados')
 })
 

@@ -31,7 +31,13 @@ const ROTAS_ADMIN = [
   ['GET', '/api/ml/accounts?empresa_id=emp-1'],
   ['GET', '/api/orders'],
   ['PATCH', '/api/orders/abc'],
-  ['GET', '/api/stats']
+  ['GET', '/api/stats'],
+  // ETAPA 0 (cofre de tokens): administração da migração — nenhuma devolve token
+  ['GET', '/api/seguranca/tokens/status'],
+  ['POST', '/api/seguranca/tokens/migrar'],
+  ['POST', '/api/seguranca/tokens/limpar-legado'],
+  ['POST', '/api/seguranca/tokens/restaurar-legado'],
+  ['POST', '/api/seguranca/tokens/recifrar']
 ]
 
 // Rotas que continuam abertas: raiz, push (protegido pelo pushSeguro) e o aviso do próprio Mercado Livre.
@@ -92,12 +98,13 @@ test('config: modo inválido é recusado', () => {
 })
 
 // ── 2. Inventário de rotas (nenhuma rota esquecida) ─────────────────
-test('as 49 rotas continuam registradas e todas estão classificadas', () => {
+test('as 55 rotas continuam registradas e todas estão classificadas', () => {
   const regs = [...SERVER.matchAll(/app\.(get|post|put|patch|delete|all)\('([^']+)'/g)]
   // 44 + 2 do push definitivo: GET /api/push/chave-publica (aberta: chave PÚBLICA) e POST /api/push/testar (exige sessão)
   // + 2 da Fase 2: POST /api/ml/auth-link e POST /api/shopee/auth-link (exigem sessão de administrador)
   // + 1 de 03/12: POST /api/shopee/completar-fotos-variacao (exige sessão de ADMINISTRADOR da empresa — guarda.sessaoAdmin)
-  assert.equal(regs.length, 49, 'número de rotas mudou — revisar a classificação')
+  // + 6 da Etapa 0 (cofre de tokens): GET /seguranca/cofre (página SEM dados) e 5 rotas /api/seguranca/tokens/* (X-Admin-Token)
+  assert.equal(regs.length, 55, 'número de rotas mudou — revisar a classificação')
   assert.ok(SERVER.includes("app.post('/api/shopee/completar-fotos-variacao', guarda.sessaoAdmin,"), 'rota nova protegida por sessão de administrador')
   const comAdmin = [...SERVER.matchAll(/app\.(get|post|put|patch|delete|all)\('([^']+)', exigirAdmin,/g)]
   assert.equal(comAdmin.length, ROTAS_ADMIN.length, 'quantidade de rotas protegidas')
@@ -158,7 +165,7 @@ test('modo report: deixa passar e registra no log', () => {
 
 // ── 6. Rotinas automáticas continuam registradas ────────────────────
 test('as 12 rotinas automáticas (cron) continuam registradas + 1 do Super Admin + 2 do Estoque Central (conferência Shopee e fila)', () => {
-  assert.equal(registro.crons, 15)
+  assert.equal(registro.crons, 16) // + 1 da Etapa 0: cofre-pendencias (só age se houver token pendente)
 })
 
 // ── 7. Perguntas passam a gravar a empresa ──────────────────────────

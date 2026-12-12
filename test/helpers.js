@@ -21,6 +21,15 @@ function aplicarFiltros(linhas, filtros) {
     if (m === 'lte') return r[col] <= val
     if (m === 'gt') return r[col] > val
     if (m === 'gte') return r[col] >= val
+    if (m === 'is') return val === null ? r[col] === null || r[col] === undefined : r[col] === val
+    // .or('col.is.null,col.lt.VALOR') — subconjunto usado pela trava de renovação do cofre de tokens
+    if (m === 'or') return String(col).split(',').some((cond) => {
+      const [c, op, ...resto] = cond.split('.'); const v = resto.join('.')
+      if (op === 'is' && v === 'null') return r[c] === null || r[c] === undefined
+      if (op === 'lt') return r[c] !== null && r[c] !== undefined && r[c] < v
+      if (op === 'eq') return String(r[c]) === v
+      return false
+    })
     return true
   }))
 }
@@ -33,14 +42,20 @@ function criarQuery(tabela) {
     q[m] = (payload, opcoes) => { q.acao = m; q.payload = payload; q.opcoes = opcoes || {}; registro.ops.push({ tabela, acao: m, payload, filtros: q.filtros, opcoes: q.opcoes }); return q }
   }
   const resultado = () => {
+    // gancho opcional para simular outra instância agindo "no meio" de uma operação: registro.ganchos['tabela.acao'](q)
+    const gancho = registro.ganchos && registro.ganchos[`${tabela}.${q.acao}`]
+    if (gancho) gancho(q)
     // Banco em memória (registro.db) — usado pelos testes da conta central
     if (registro.db[tabela]) {
       const linhas = registro.db[tabela]
+      // ml_accounts.tokens_versao: igual ao trigger do SQL 33 (padrão 0; +1 quando access/refresh_token mudam)
+      if (tabela === 'ml_accounts') for (const r of linhas) if (r.tokens_versao === undefined) r.tokens_versao = 0
       if (registro.falhas[`${tabela}.${q.acao}`]) return { data: null, error: registro.falhas[`${tabela}.${q.acao}`] }
       if (q.acao === 'insert') {
         const novos = (Array.isArray(q.payload) ? q.payload : [q.payload]).map((r) => ({ id: 'id-' + (++registro.seq), ...r }))
         for (const n of novos) {
           if (n.email && linhas.some((x) => (x.email || '').toLowerCase() === n.email.toLowerCase())) return { data: null, error: { code: '23505', message: 'duplicate key' } }
+          if (tabela === 'ml_account_tokens' && linhas.some((x) => x.ml_account_id === n.ml_account_id)) return { data: null, error: { code: '23505', message: 'duplicate key ml_account_id' } }
         }
         linhas.push(...novos)
         return { data: novos, error: null }
@@ -55,7 +70,15 @@ function criarQuery(tabela) {
         return { data: q.payload, error: null }
       }
       const alvo = aplicarFiltros(linhas, q.filtros)
-      if (q.acao === 'update') { for (const r of alvo) Object.assign(r, q.payload); return { data: alvo, error: null } }
+      if (q.acao === 'update') {
+        for (const r of alvo) {
+          const mudouToken = tabela === 'ml_accounts' && (('access_token' in q.payload && q.payload.access_token !== r.access_token) || ('refresh_token' in q.payload && q.payload.refresh_token !== r.refresh_token))
+          const { tokens_versao: _ignorado, ...resto } = tabela === 'ml_accounts' ? q.payload : { tokens_versao: undefined, ...q.payload }
+          Object.assign(r, tabela === 'ml_accounts' ? resto : q.payload)
+          if (mudouToken) r.tokens_versao = (r.tokens_versao || 0) + 1
+        }
+        return { data: alvo, error: null }
+      }
       if (q.acao === 'delete') { registro.db[tabela] = linhas.filter((r) => !alvo.includes(r)); return { data: alvo, error: null } }
       return { data: alvo.map((r) => ({ ...r })), error: null, count: alvo.length }
     }

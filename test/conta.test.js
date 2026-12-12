@@ -248,9 +248,12 @@ test('CORS: /api/conta/* aceita só os endereços oficiais do TMP10', async () =
   assert.equal(ruim.headers['access-control-allow-origin'], undefined)
 })
 
-test('CORS: as outras rotas continuam como antes (sem mudança para integrações)', async () => {
+test('CORS: as outras rotas — modo report (padrão) ainda permite origem desconhecida, mas registra no log', async () => {
   const r = await chamar(app, 'GET', '/', { headers: { origin: 'https://qualquer.com' } })
-  assert.equal(r.headers['access-control-allow-origin'], '*')
+  assert.equal(r.headers['access-control-allow-origin'], 'https://qualquer.com')
+  assert.ok(registro.logs.some((l) => l.includes('[CORS] origem fora da lista: https://qualquer.com')), 'origem desconhecida registrada')
+  const oficial = await chamar(app, 'GET', '/', { headers: { origin: 'https://sistema.tmp10.com.br' } })
+  assert.equal(oficial.headers['access-control-allow-origin'], 'https://sistema.tmp10.com.br')
 })
 
 // ── Sessão encerrada ─────────────────────────────────────────────────
