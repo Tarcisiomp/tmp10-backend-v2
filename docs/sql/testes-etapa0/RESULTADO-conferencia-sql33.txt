@@ -1,0 +1,127 @@
+RESULTADO — conferência do SQL 33 (original x executado) — PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1) LOCAL, esquema SIMULADO no formato do Supabase. Gerado em 12/12/2026 12:31.
+
+== C1 comparação instrução por instrução (analisador oficial do PostgreSQL; sem banco)
+  instruções que alteram o banco — original: 20 | executado: 20
+     1. TransactionStmt                    IGUAL
+     2. VariableSetStmt                    IGUAL
+     3. CreateStmt                         IGUAL
+     4. AlterTableStmt                     IGUAL
+     5. AlterTableStmt                     IGUAL
+     6. AlterTableStmt                     IGUAL
+     7. AlterTableStmt                     IGUAL
+     8. AlterTableStmt                     IGUAL
+     9. AlterTableStmt                     IGUAL
+    10. AlterTableStmt                     IGUAL
+    11. CreateFunctionStmt(plpgsql)        IGUAL
+    12. DropStmt                           IGUAL
+    13. CreateTrigStmt                     IGUAL
+    14. GrantStmt                          IGUAL
+    15. CommentStmt                        IGUAL
+    16. AlterTableStmt                     IGUAL
+    17. GrantStmt                          IGUAL
+    18. GrantStmt                          IGUAL
+    19. GrantStmt                          IGUAL
+    20. TransactionStmt                    IGUAL
+  RESULTADO: as duas versões fazem exatamente as mesmas instruções no banco
+  OK   C1 as 20 instruções são iguais
+== C2 o comparador ENXERGA diferença de verdade (cópias alteradas de propósito do texto executado)
+  OK   C2 percebeu: tirar a cascata
+  OK   C2 percebeu: mudar um estado
+  OK   C2 percebeu: tirar anon da guarda
+  OK   C2 percebeu: não revogar DELETE
+  OK   C2 percebeu: versão inicial 1
+== C3 banco A recebe o SQL 33 ORIGINAL; banco B recebe o SQL 33 EXECUTADO (transcrito)
+  OK   C3 original aplicado
+  OK   C3 executado aplicado
+== C4 retrato do catálogo (colunas, restrições, permissões, RLS, função, gatilho, comentário) A x B
+  linhas no retrato: A=27 B=27
+  OK   C4 retratos idênticos
+== C5 conferência 36 no banco A (original) — esperado: todos os itens ok
+  tabela public.ml_account_tokens existe|sim|sim|t
+  quantidade de colunas|14|14|t
+  colunas faltando (estão no original e não no banco)|(nenhuma)|(nenhuma)|t
+  colunas a mais (estão no banco e não no original)|(nenhuma)|(nenhuma)|t
+  colunas com tipo, obrigatoriedade ou valor padrão diferente do original|(nenhuma)|(nenhuma)|t
+  chave primária em (id)|sim|sim|t
+  ml_account_id único (o backend grava com upsert por conta)|UNIQUE (ml_account_id)|UNIQUE (ml_account_id)|t
+  ml_account_id aponta para ml_accounts(id) e apaga junto (cascata)|FOREIGN KEY (ml_account_id) REFERENCES ml_accounts(id) ON DELETE CASCADE|FOREIGN KEY (ml_account_id) REFERENCES ml_accounts(id) ON DELETE CASCADE|t
+  estado aceita só ok / pendente / reconectar|CHECK com os 3 estados|CHECK ((estado = ANY (ARRAY['ok'::text, 'pendente'::text, 'reconectar'::text])))|t
+  RLS ligado no cofre|true|true|t
+  políticas de RLS no cofre (nenhuma = ninguém do navegador passa)|0|0|t
+  privilégios do navegador (anon / authenticated / PUBLIC) no cofre|(nenhum)|(nenhum)|t
+  backend (service_role) pode LER, CRIAR e ATUALIZAR linhas do cofre|SELECT, INSERT, UPDATE = sim|SELECT=true INSERT=true UPDATE=true|t
+  backend (service_role) NÃO pode APAGAR nem ESVAZIAR o cofre|DELETE, TRUNCATE = não|DELETE=false TRUNCATE=false|t
+  comentário da tabela igual ao original|TMP10 Etapa 0: tokens ML/Shopee criptografados (AES-256-GCM). Acesso SOMENTE do backend (service_role).|TMP10 Etapa 0: tokens ML/Shopee criptografados (AES-256-GCM). Acesso SOMENTE do backend (service_role).|t
+  ml_accounts.tokens_versao (bigint, obrigatório, padrão 0)|bigint / NO / 0|bigint / NO / 0|t
+  função public.tmp10_ml_tokens_guarda() existe (plpgsql, retorna trigger)|plpgsql / trigger|plpgsql / trigger|t
+  conteúdo da função igual ao do SQL 33 original (comparado sem maiúsculas, espaços e comentários)|9ed5a2b0b25ea168d25f7d5734f5fdff|9ed5a2b0b25ea168d25f7d5734f5fdff|t
+  função roda com o papel de quem chamou (não é SECURITY DEFINER) e sem configuração extra|SECURITY INVOKER / sem config|SECURITY INVOKER / sem config|t
+  navegador (anon / authenticated / PUBLIC) NÃO pode executar a função diretamente|EXECUTE = não para os 3|anon=false authenticated=false PUBLIC=false|t
+  gatilho tmp10_ml_tokens_guarda em ml_accounts: ANTES de INSERT e UPDATE, por linha, ligado|BEFORE / INSERT+UPDATE / ROW / ligado|BEFORE / INSERT+UPDATE / ROW / ligado|t
+  gatilho chama a função public.tmp10_ml_tokens_guarda()|sim|sim|t
+  INFORMATIVO — gatilhos na tabela do cofre|(nenhum no original)|(nenhum)|
+  INFORMATIVO — papéis com algum privilégio no cofre|(postgres e service_role, no mínimo)|postgres, service_role|
+  OK   C5 banco A: 22 itens ok, 0 falsos, sem erro
+== C6 conferência 36 no banco B (executado) — esperado: todos os itens ok
+  OK   C6 banco B: 22 itens ok, 0 falsos, sem erro
+  OK   C6 resultado da conferência idêntico em A e B
+== C7 mesmos cenários de comportamento da Etapa 0 (E0-1..E0-9) em A e em B — saídas devem ser iguais
+  linhas de saída: A=37 B=37
+    UPDATE 1
+    E0-1 versão sobe quando o token muda (esperado 1):
+    E0-2 mudar só o apelido NÃO sobe a versão (esperado 1):
+    UPDATE 1
+    E0-3 ninguém escolhe a versão (tentar gravar 99; esperado 1):
+    UPDATE 1
+    E0-4 troca atômica: atualização com versão ANTIGA não pega nenhuma linha (esperado UPDATE 0):
+    UPDATE 0
+    E0-5 troca atômica com a versão certa (esperado UPDATE 1, versão 2):
+    UPDATE 1
+    E0-6 navegador logado tenta gravar credencial real (esperado ERRO):
+    ERROR:  o navegador não pode gravar credenciais de marketplace
+    E0-7 navegador grava só refresh real (esperado ERRO):
+    ERROR:  o navegador não pode gravar credenciais de marketplace
+    E0-8 navegador muda ativo/apelido como o ERP faz (esperado OK):
+    UPDATE 1
+    E0-9 navegador cria conta como o ERP faz, sem token (esperado OK) e com token (esperado ERRO):
+    INSERT 0 1
+    ERROR:  o navegador não pode gravar credenciais de marketplace
+  OK   C7 comportamento idêntico
+== C8 rodar o SQL 33 ORIGINAL de novo por cima do banco B (o que aconteceria se alguém reaplicasse) — idempotente
+  OK   C8 reaplicado sem erro
+  OK   C8 conferência continua 22/22 ok
+== C9 a conferência 36 é SOMENTE LEITURA e não lê nenhuma linha de ml_accounts / ml_account_tokens
+  papel_atual|auditor_sem_acesso|somente_leitura=on
+  prova de que o papel realmente NÃO lê as tabelas: permission denied for table ml_account_tokens
+  OK   C9 rodou com papel SEM acesso às duas tabelas, em transação READ ONLY, 22/22 ok
+  OK   C9 o arquivo 36 não tem nenhum comando de escrita
+== C10 a conferência 36 aponta CADA tipo de divergência (cada alteração é desfeita com ROLLBACK)
+  OK   C10 [service_role com DELETE] → falso: backend (service_role) NÃO pode APAGAR nem ESVAZIAR o cofre
+  OK   C10 [anon com SELECT] → falso: privilégios do navegador (anon / authenticated / PUBLIC) no cofre
+  OK   C10 [PUBLIC com SELECT] → falso: privilégios do navegador (anon / authenticated / PUBLIC) no cofre
+  OK   C10 [service_role sem UPDATE] → falso: backend (service_role) pode LER, CRIAR e ATUALIZAR linhas do cofre
+  OK   C10 [chave_versao sem padrão] → falso: colunas com tipo, obrigatoriedade ou valor padrão diferente do original
+  OK   C10 [expires_at como timestamp sem fuso] → falso: colunas com tipo, obrigatoriedade ou valor padrão diferente do original
+  OK   C10 [coluna extra] → falso: quantidade de colunas;colunas a mais (estão no banco e não no original)
+  OK   C10 [coluna faltando] → falso: quantidade de colunas;colunas faltando (estão no original e não no banco)
+  OK   C10 [sem UNIQUE] → falso: ml_account_id único (o backend grava com upsert por conta)
+  OK   C10 [FK sem cascata] → falso: ml_account_id aponta para ml_accounts(id) e apaga junto (cascata)
+  OK   C10 [CHECK diferente] → falso: estado aceita só ok / pendente / reconectar
+  OK   C10 [RLS desligado] → falso: RLS ligado no cofre
+  OK   C10 [política criada] → falso: políticas de RLS no cofre (nenhuma = ninguém do navegador passa)
+  OK   C10 [comentário diferente] → falso: comentário da tabela igual ao original
+  OK   C10 [tokens_versao aceita nulo] → falso: ml_accounts.tokens_versao (bigint, obrigatório, padrão 0)
+  OK   C10 [função sem a guarda do anon] → falso: conteúdo da função igual ao do SQL 33 original (comparado sem maiúsculas, espaços e comentários)
+  OK   C10 [função SECURITY DEFINER] → falso: função roda com o papel de quem chamou (não é SECURITY DEFINER) e sem configuração extra
+  OK   C10 [authenticated pode executar] → falso: navegador (anon / authenticated / PUBLIC) NÃO pode executar a função diretamente
+  OK   C10 [PUBLIC pode executar] → falso: navegador (anon / authenticated / PUBLIC) NÃO pode executar a função diretamente
+  OK   C10 [gatilho desligado] → falso: gatilho tmp10_ml_tokens_guarda em ml_accounts: ANTES de INSERT e UPDATE, por linha, ligado
+  OK   C10 [gatilho só em UPDATE] → falso: gatilho tmp10_ml_tokens_guarda em ml_accounts: ANTES de INSERT e UPDATE, por linha, ligado
+  OK   C10 [cofre não existe] → falso: tabela public.ml_account_tokens existe;quantidade de colunas;colunas faltando (estão no original e não no banco);chave primária em (id);ml_account_id único (o backend grava com upsert por conta);ml_account_id aponta para ml_accounts(id) e apaga junto (cascata);estado aceita só ok / pendente / reconectar;RLS ligado no cofre
+  OK   C10 [função não existe] → falso: função public.tmp10_ml_tokens_guarda() existe (plpgsql, retorna trigger);conteúdo da função igual ao do SQL 33 original (comparado sem maiúsculas, espaços e comentários);função roda com o papel de quem chamou (não é SECURITY DEFINER) e sem configuração extra;navegador (anon / authenticated / PUBLIC) NÃO pode executar a função diretamente;gatilho tmp10_ml_tokens_guarda em ml_accounts: ANTES de INSERT e UPDATE, por linha, ligado;gatilho chama a função public.tmp10_ml_tokens_guarda()
+  OK   C10 depois dos ROLLBACKs o banco B continua 22/22 ok
+== C11 o arquivo transcrito NÃO executa por engano (trava na primeira instrução)
+  OK   C11 parou com a mensagem da trava
+  OK   C11 nada foi criado
+
+TOTAL: 0 falhas
