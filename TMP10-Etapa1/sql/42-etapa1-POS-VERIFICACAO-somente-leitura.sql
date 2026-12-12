@@ -21,4 +21,11 @@ union all select 'fluxo: comando nasce só recebido/recusado (gatilho)', exists 
 union all select 'fluxo: transições, permissão, pausa e modo (gatilho)', exists (select 1 from pg_trigger where tgname = 'tmp10_cmd_fluxo')
 union all select 'fluxo: itens só antes da aprovação (gatilho)', exists (select 1 from pg_trigger where tgname = 'tmp10_cmd_item_novo')
 union all select 'funções internas sem EXECUTE para o navegador', not exists (select 1 from information_schema.routine_privileges where routine_schema='public'
-  and routine_name like 'tmp10_cmd_%' and grantee in ('anon','authenticated','PUBLIC'));
+  and routine_name like 'tmp10_cmd_%' and grantee in ('anon','authenticated','PUBLIC'))
+union all select 'aprovação: AUTOAPROVAÇÃO recusada pelo banco (gatilho da prova)', pg_get_functiondef('public.tmp10_cmd_aprovacao_valida()'::regprocedure) like '%autoaprovação proibida%'
+union all select 'PIN: contagem e bloqueio atômicos no banco (3 funções; só o backend executa)',
+  has_function_privilege('service_role', 'public.tmp10_cmd_pin_ler(uuid, uuid)', 'EXECUTE') and has_function_privilege('service_role', 'public.tmp10_cmd_pin_falha(uuid, uuid)', 'EXECUTE')
+  and has_function_privilege('service_role', 'public.tmp10_cmd_pin_sucesso(uuid, uuid)', 'EXECUTE') and not has_function_privilege('authenticated', 'public.tmp10_cmd_pin_falha(uuid, uuid)', 'EXECUTE')
+  and not has_function_privilege('anon', 'public.tmp10_cmd_pin_sucesso(uuid, uuid)', 'EXECUTE')
+union all select 'funções SECURITY DEFINER da Etapa 1 com search_path = pg_catalog, public', not exists (select 1 from pg_proc p where p.pronamespace = 'public'::regnamespace
+  and p.proname like 'tmp10_cmd_%' and p.prosecdef and not coalesce('search_path=pg_catalog, public' = any(p.proconfig), false));

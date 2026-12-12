@@ -10,7 +10,7 @@ run "-f $S/testes/esquema-simulado-para-teste.sql" >/dev/null
 echo "== pré-verificação (40)"; run "-At -f $S/40-etapa1-PRE-VERIFICACAO-somente-leitura.sql" | sed 's/^/  /'
 echo "== pré-verificação (40) — testes NEGATIVOS (cada falha tem de ser acusada; banco volta ao normal depois de cada um)"
 run "-c \"update ml_accounts set refresh_token='RT-SIM-SOZINHO' where id=(select id from ml_accounts order by id limit 1)\"" >/dev/null
-run "-At -f $S/40-etapa1-PRE-VERIFICACAO-somente-leitura.sql" | grep "nenhum token real" | sed 's/^/  NEG refresh real sozinho → /'
+run "-At -f $S/40-etapa1-PRE-VERIFICACAO-somente-leitura.sql" | grep "nenhum token real" | sed 's/^/  INFO refresh real sozinho (deve mostrar NÃO e NÃO bloquear) → /'
 run "-c \"update ml_accounts set refresh_token='[protegido-no-cofre]' where id=(select id from ml_accounts order by id limit 1)\"" >/dev/null
 for tb in comandos comandos_recibos aprovacao_pins; do
   run "-c \"create table public.$tb (x int)\"" >/dev/null
@@ -38,6 +38,15 @@ SQL2="set role service_role; insert into comandos (empresa_id, usuario_id, orige
 sleep 0.5; ( su postgres -c "psql -X -q -d $DB -c \"$SQL2\"" > $W/s2.txt 2>&1 ) & wait
 echo "  sessão 1: $(grep -c ERROR $W/s1.txt) erro(s)"; echo "  sessão 2: $(grep -o 'ERROR:.*' $W/s2.txt | head -1)"
 run "-Atc \"select '  comandos com a chave chave-paralela-01: '||count(*)||' (esperado 1), origem gravada: '||string_agg(origem,',') from comandos where chave_idempotencia='chave-paralela-01'\""
+echo "== PIN: erros SIMULTÂNEOS em CONEXÕES INDEPENDENTES (um processo psql por tentativa, todos ao mesmo tempo)"
+U2="a0000000-0000-0000-0000-0000000000a2"; EA="11111111-1111-1111-1111-111111111111"
+for N in 3 8; do
+  run "-c \"update aprovacao_pins set tentativas_falhas = 0, bloqueado_ate = null where usuario_id = '$U2'\"" >/dev/null
+  for i in $(seq 1 $N); do ( su postgres -c "psql -X -q -At -d $DB -c \"set role service_role; select tentativas||'|'||bloqueado from tmp10_cmd_pin_falha('$U2','$EA')\"" > $W/pin_${N}_$i.txt 2>&1 ) & done; wait
+  run "-Atc \"select '  PIN '||$N||' erros simultâneos → tentativas_falhas='||tentativas_falhas||' bloqueado='||coalesce(bloqueado_ate > now(), false)||' (bloqueio em s: '||coalesce(round(extract(epoch from bloqueado_ate - now()))::text,'-')||')' from aprovacao_pins where usuario_id = '$U2'\""
+  echo "  respostas das $N conexões: $(cat $W/pin_${N}_*.txt | sort | tr '\n' ' ')"
+  rm -f $W/pin_${N}_*.txt
+done
 echo "== reversão: 41-reverter ANTES do 44-reverter (esperado RECUSA, nada removido)"
 run "-f $S/41-etapa1-central-comandos-reverter.sql" | grep -o "rode antes o 44[^ ]*"
 run "-Atc \"select '  tabela comandos ainda existe: '||(to_regclass('public.comandos') is not null)\""

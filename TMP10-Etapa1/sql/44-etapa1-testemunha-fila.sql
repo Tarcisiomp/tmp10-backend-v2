@@ -76,7 +76,7 @@ set search_path = pg_catalog as $f$
 -- pendente mais antigo (o backend reenvia ESSE). Senão emite o recibo e cria a fila de envio, tudo na mesma transação.
 create or replace function public.tmp10_cmd_testemunha_emitir(p_empresa uuid, p_canais text[])
 returns table (recibo_id bigint, numero integer, novo boolean) language plpgsql security definer
-set search_path = public, pg_catalog as $f$
+set search_path = pg_catalog, public as $f$
 declare r public.comandos_recibos; pend bigint; c text;
 begin
   if p_canais is null or cardinality(p_canais) = 0 then raise exception 'informe ao menos um canal'; end if;
@@ -96,7 +96,7 @@ end $f$;
 create or replace function public.tmp10_cmd_testemunha_pegar(p_dono text, p_reserva_segundos integer default 120, p_limite integer default 20)
 returns table (recibo_id bigint, canal text, tentativas integer, empresa_id uuid, numero integer, ultimo_evento_id bigint, ultimo_hash text,
                eventos bigint, hash_recibo_anterior text, hash_recibo text, criado_txt text) language plpgsql security definer
-set search_path = public, pg_catalog as $f$
+set search_path = pg_catalog, public as $f$
 begin
   if coalesce(p_dono, '') = '' then raise exception 'informe a instância (dono)'; end if;
   return query
@@ -118,7 +118,7 @@ end $f$;
 -- crescente (1, 2, 4… minutos, até 6 h). Devolve false se a reserva já não era dele (outra instância assumiu).
 create or replace function public.tmp10_cmd_testemunha_resultado(p_recibo bigint, p_canal text, p_dono text, p_ok boolean, p_id_externo text default null, p_erro text default null)
 returns boolean language plpgsql security definer
-set search_path = public, pg_catalog as $f$
+set search_path = pg_catalog, public as $f$
 declare n integer;
 begin
   update public.comandos_recibos_envios e set
@@ -136,7 +136,7 @@ end $f$;
 -- CONFIRMAR: alguém conferiu o recibo RECEBIDO (e-mail) e o hash bate com o do banco. Divergência → erro (alarme).
 create or replace function public.tmp10_cmd_testemunha_confirmar(p_empresa uuid, p_numero integer, p_hash text, p_usuario uuid)
 returns bigint language plpgsql security definer
-set search_path = public, pg_catalog as $f$
+set search_path = pg_catalog, public as $f$
 declare r public.comandos_recibos; novo bigint;
 begin
   select * into r from public.comandos_recibos x where x.empresa_id = p_empresa and x.numero = p_numero;
@@ -154,7 +154,7 @@ create or replace function public.tmp10_cmd_testemunha_situacao(p_empresa uuid)
 returns table (ultimo_recibo integer, ultimo_recibo_em timestamptz, envios_pendentes bigint, envios_enviando bigint, envios_com_falha bigint,
                maior_tentativa integer, ultimo_aceito_em timestamptz, recibos_sem_aceite bigint, recibos_sem_confirmacao bigint,
                lacunas_numeracao bigint) language sql stable security definer
-set search_path = public, pg_catalog as $f$
+set search_path = pg_catalog, public as $f$
   select (select max(numero) from public.comandos_recibos where empresa_id = p_empresa),
          (select max(criado_em) from public.comandos_recibos where empresa_id = p_empresa),
          (select count(*) from public.comandos_recibos_envios where empresa_id = p_empresa and estado = 'pendente'),

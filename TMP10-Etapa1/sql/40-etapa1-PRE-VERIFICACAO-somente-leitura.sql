@@ -1,7 +1,10 @@
 -- TMP10 — ETAPA 1 (Central de Comandos IA) — PRÉ-VERIFICAÇÃO. SOMENTE LEITURA.
--- Rode só DEPOIS da Etapa 0 concluída. Todos os itens devem dar "ok = true" antes do 41.
-select 'Etapa 0: cofre de tokens existe' as item, to_regclass('public.ml_account_tokens') is not null as ok
-union all select 'Etapa 0: nenhum token real em ml_accounts (access nem refresh)', not exists (select 1 from public.ml_accounts where (access_token is not null and access_token <> '[protegido-no-cofre]') or (refresh_token is not null and refresh_token <> '[protegido-no-cofre]'))
+-- Todos os itens devem dar "ok = true" antes do 41.
+-- Os 2 itens "INFORMATIVO" (Etapa 0) NÃO bloqueiam (decisão do Tarcisio, 12/12/2026): o SQL 41/44 não depende do cofre
+-- de tokens, e a Central fica limitada a consultas e SIMULAÇÃO. Isso NÃO significa Etapa 0 concluída: a resposta real
+-- (sim/não) aparece no texto do item. Execução real em marketplace só depois da Etapa 0 concluída e com nova autorização.
+select 'INFORMATIVO (não bloqueia) — Etapa 0: cofre de tokens existe? ' || case when to_regclass('public.ml_account_tokens') is not null then 'SIM' else 'NÃO' end as item, true as ok
+union all select 'INFORMATIVO (não bloqueia) — Etapa 0: nenhum token real em ml_accounts (access nem refresh)? ' || case when not exists (select 1 from public.ml_accounts where (access_token is not null and access_token <> '[protegido-no-cofre]') or (refresh_token is not null and refresh_token <> '[protegido-no-cofre]')) then 'SIM' else 'NÃO' end, true
 union all select 'empresas.id é uuid', (select data_type = 'uuid' from information_schema.columns where table_schema='public' and table_name='empresas' and column_name='id')
 union all select 'users.id é uuid', (select data_type = 'uuid' from information_schema.columns where table_schema='public' and table_name='users' and column_name='id')
 union all select 'ml_accounts.id é uuid', (select data_type = 'uuid' from information_schema.columns where table_schema='public' and table_name='ml_accounts' and column_name='id')

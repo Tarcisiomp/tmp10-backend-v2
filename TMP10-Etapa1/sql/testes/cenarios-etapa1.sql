@@ -5,13 +5,16 @@
 \set B '\'22222222-2222-2222-2222-222222222222\''
 \set C1 '\'cccccccc-0000-0000-0000-000000000001\''
 \set ADM '\'a0000000-0000-0000-0000-00000000000a\''
+\set ADM2 '\'a0000000-0000-0000-0000-0000000000a2\''
 \set FUN '\'a0000000-0000-0000-0000-0000000000f1\''
 set role service_role;
 \echo '-- preparação: permissões (nega por padrão), PIN (hash scrypt), modo da ação'
 insert into permissoes_usuario (empresa_id, usuario_id, permissao, permitido) values
  (:A, :ADM, 'estoque.ajustar', true), (:A, :ADM, 'estoque.aprovar', true), (:A, :ADM, 'contas.pagar', true), (:A, :ADM, 'vendas.resumo', true),
  (:A, :FUN, 'estoque.ajustar', true), (:A, :FUN, 'estoque.zerar', false);
-insert into aprovacao_pins (usuario_id, empresa_id, pin_hash) values (:ADM, :A, 'scrypt$c2Fs$aGFzaA');
+insert into aprovacao_pins (usuario_id, empresa_id, pin_hash) values (:ADM, :A, 'scrypt$c2Fs$aGFzaA'), (:ADM2, :A, 'scrypt$c2Fs$aGFzaA');
+-- 2º administrador: é quem aprova os pedidos do 1º (autoaprovação é proibida)
+insert into permissoes_usuario (empresa_id, usuario_id, permissao, permitido) values (:A, :ADM2, 'estoque.aprovar', true);
 insert into comandos_config (empresa_id, acao, modo) values (:A, 'estoque.ajustar', 'ativo');
 \echo '== NASCIMENTO DO COMANDO =='
 \echo 'N0 [esperado OK] comando novo "recebido" (o hash enviado "qualquer" é trocado pelo do banco)'
@@ -86,20 +89,24 @@ insert into comandos_aprovacoes (comando_id, empresa_id, aprovador_id, metodo, p
 \echo 'T11 [esperado ERRO] prova com aprovador INATIVO'
 insert into comandos_aprovacoes (comando_id, empresa_id, aprovador_id, metodo, previa_hash) select :C1, :A, 'a0000000-0000-0000-0000-0000000000d0', 'pin', previa_hash from comandos where id = :C1;
 \echo 'T12 [esperado ERRO] prova para OUTRA prévia (previa_hash diferente)'
-insert into comandos_aprovacoes (comando_id, empresa_id, aprovador_id, metodo, previa_hash) values (:C1, :A, :ADM, 'pin', 'OUTRA');
+insert into comandos_aprovacoes (comando_id, empresa_id, aprovador_id, metodo, previa_hash) values (:C1, :A, :ADM2, 'pin', 'OUTRA');
 \echo 'F08 [esperado ERRO] funcionário ativo da empresa mas SEM permissão estoque.aprovar'
 insert into comandos_aprovacoes (comando_id, empresa_id, aprovador_id, metodo, previa_hash) select :C1, :A, :FUN, 'senha', previa_hash from comandos where id = :C1;
 \echo 'F09 [esperado ERRO] PIN BLOQUEADO (tentativas demais) não aprova'
-update aprovacao_pins set bloqueado_ate = now() + interval '15 minutes' where usuario_id = :ADM;
-insert into comandos_aprovacoes (comando_id, empresa_id, aprovador_id, metodo, previa_hash) select :C1, :A, :ADM, 'pin', previa_hash from comandos where id = :C1;
-update aprovacao_pins set bloqueado_ate = null where usuario_id = :ADM;
+update aprovacao_pins set bloqueado_ate = now() + interval '15 minutes' where usuario_id = :ADM2;
+insert into comandos_aprovacoes (comando_id, empresa_id, aprovador_id, metodo, previa_hash) select :C1, :A, :ADM2, 'pin', previa_hash from comandos where id = :C1;
+update aprovacao_pins set bloqueado_ate = null where usuario_id = :ADM2;
 \echo 'F10 [esperado ERRO] aprovação durante a PAUSA GERAL'
 insert into comandos_empresa (empresa_id, pausa_geral) values (:A, true);
-insert into comandos_aprovacoes (comando_id, empresa_id, aprovador_id, metodo, previa_hash) select :C1, :A, :ADM, 'pin', previa_hash from comandos where id = :C1;
+insert into comandos_aprovacoes (comando_id, empresa_id, aprovador_id, metodo, previa_hash) select :C1, :A, :ADM2, 'pin', previa_hash from comandos where id = :C1;
 update comandos_empresa set pausa_geral = false where empresa_id = :A;
-\echo 'T13 [esperado OK, OK] prova válida (gravada pelo backend após conferir o PIN) e então aprovado (data do banco)'
+\echo 'A01 [esperado ERRO] AUTOAPROVAÇÃO: o administrador que PEDIU (e tem estoque.aprovar) grava a prova do próprio pedido'
 insert into comandos_aprovacoes (comando_id, empresa_id, aprovador_id, metodo, previa_hash) select :C1, :A, :ADM, 'pin', previa_hash from comandos where id = :C1;
-update comandos set estado = 'aprovado', aprovado_por = :ADM, aprovado_em = '2000-01-01', metodo_aprovacao = 'pin' where id = :C1;
+\echo 'A02 [esperado ERRO] AUTOAPROVAÇÃO: marcar aprovado com aprovado_por = quem pediu (direto no banco)'
+update comandos set estado = 'aprovado', aprovado_por = :ADM, metodo_aprovacao = 'pin' where id = :C1;
+\echo 'T13 / A03 [esperado OK, OK] OUTRO administrador autorizado: prova válida e então aprovado (data do banco)'
+insert into comandos_aprovacoes (comando_id, empresa_id, aprovador_id, metodo, previa_hash) select :C1, :A, :ADM2, 'pin', previa_hash from comandos where id = :C1;
+update comandos set estado = 'aprovado', aprovado_por = :ADM2, aprovado_em = '2000-01-01', metodo_aprovacao = 'pin' where id = :C1;
 select estado, aprovado_em > now() - interval '1 minute' as data_do_banco from comandos where id = :C1;
 \echo 'T14 [esperado 2 ERROS] trocar a prévia depois de aprovada / alterar a prova'
 update comandos set previa = '{"outra":1}' where id = :C1;
@@ -188,6 +195,67 @@ select pg_sleep(1.3);
 update comandos set estado = 'aguardando_aprovacao' where id = 'cccccccc-0000-0000-0000-0000000000c1';
 \echo 'T21 [esperado ERRO] PIN em texto puro'
 insert into aprovacao_pins (usuario_id, empresa_id, pin_hash) values (:FUN, :A, '123456');
+\echo '== SIMULAÇÃO DE ALTERAÇÃO (estado final "simulado": nada é enviado ao marketplace) =='
+update comandos_config set modo = 'simulacao', alvos_piloto = '[]' where empresa_id = :A and acao = 'estoque.ajustar';
+insert into comandos (id, empresa_id, usuario_id, origem, acao, parametros, parametros_hash, chave_idempotencia, risco, exige_aprovacao) values ('cccccccc-0000-0000-0000-0000000000d1', :A, :ADM, 'navegador', 'estoque.ajustar', '{"sku":"S"}', 'h', 'chave-sim-alt-01', 'estoque', true);
+update comandos set estado = 'validado' where id = 'cccccccc-0000-0000-0000-0000000000d1';
+update comandos set estado = 'previa_pronta', previa = '{"sku":"S","de":1,"para":2}', previa_expira_em = now() + interval '10 minutes' where id = 'cccccccc-0000-0000-0000-0000000000d1';
+\echo 'S01 [esperado ERRO] previa_pronta → simulado SEM aprovação (a ação exige aprovação)'
+update comandos set estado = 'simulado' where id = 'cccccccc-0000-0000-0000-0000000000d1';
+update comandos set estado = 'aguardando_aprovacao' where id = 'cccccccc-0000-0000-0000-0000000000d1';
+\echo 'S02 [esperado ERRO] aguardando_aprovacao → simulado (pulando a aprovação)'
+update comandos set estado = 'simulado' where id = 'cccccccc-0000-0000-0000-0000000000d1';
+insert into comandos_aprovacoes (comando_id, empresa_id, aprovador_id, metodo, previa_hash) select 'cccccccc-0000-0000-0000-0000000000d1', :A, :ADM2, 'pin', previa_hash from comandos where id = 'cccccccc-0000-0000-0000-0000000000d1';
+update comandos set estado = 'aprovado', aprovado_por = :ADM2, metodo_aprovacao = 'pin' where id = 'cccccccc-0000-0000-0000-0000000000d1';
+\echo 'S03 [esperado 2 ERROS] aprovado → simulado com a ação em PILOTO / com PAUSA GERAL'
+update comandos_config set modo = 'piloto' where empresa_id = :A and acao = 'estoque.ajustar';
+update comandos set estado = 'simulado' where id = 'cccccccc-0000-0000-0000-0000000000d1';
+update comandos_config set modo = 'simulacao' where empresa_id = :A and acao = 'estoque.ajustar';
+update comandos_empresa set pausa_geral = true where empresa_id = :A;
+update comandos set estado = 'simulado' where id = 'cccccccc-0000-0000-0000-0000000000d1';
+update comandos_empresa set pausa_geral = false where empresa_id = :A;
+\echo 'S04 [esperado OK] aprovado → simulado (modo simulação, com prova, sem pausa): data de fim do banco'
+update comandos set estado = 'simulado', resumo_resultado = '{"simulacao":true,"enviado_ao_marketplace":false}' where id = 'cccccccc-0000-0000-0000-0000000000d1';
+select estado, concluido_em > now() - interval '1 minute' as data_do_banco from comandos where id = 'cccccccc-0000-0000-0000-0000000000d1';
+\echo 'S05 [esperado 2 ERROS] estado final "simulado" não muda: → executando / → concluido'
+update comandos set estado = 'executando' where id = 'cccccccc-0000-0000-0000-0000000000d1';
+update comandos set estado = 'concluido' where id = 'cccccccc-0000-0000-0000-0000000000d1';
+\echo 'S06 [esperado ERRO] PAGAMENTO nunca é simulado (risco financeiro)'
+update comandos set estado = 'simulado' where id = 'cccccccc-0000-0000-0000-0000000000a1';
+\echo 'S07 [esperado OK] ação SEM exigência de aprovação, em simulação: previa_pronta → simulado direto'
+update comandos set estado = 'simulado' where id = 'cccccccc-0000-0000-0000-0000000000b3';
+\echo '== PIN: contagem e bloqueio ATÔMICOS no banco (relógio do banco) =='
+update aprovacao_pins set tentativas_falhas = 0, bloqueado_ate = null where usuario_id = :ADM;
+\echo 'P01 [esperado OK] 4 erros SEQUENCIAIS: 1, 2, 3, 4 — ainda não bloqueia'
+select 'CONFERE' as c, string_agg(t::text, ',' order by n) = '1,2,3,4' and bool_and(not b) as ok from (select n, (tmp10_cmd_pin_falha(:ADM, :A)).* from generate_series(1,4) n) x(n, t, b, ate);
+\echo 'P02 [esperado OK] 5º erro → BLOQUEIA por 15 minutos (900 s pelo relógio do banco)'
+select 'CONFERE' as c, f.tentativas = 5 and f.bloqueado and round(extract(epoch from f.bloqueado_ate - now())) = 900 as ok from tmp10_cmd_pin_falha(:ADM, :A) f;
+\echo 'P03 [esperado OK] durante o bloqueio: erro não soma, PIN certo é RECUSADO (sucesso = false), leitura diz bloqueado'
+select 'CONFERE' as c, f.tentativas = 5 and f.bloqueado and not tmp10_cmd_pin_sucesso(:ADM, :A) and (select l.bloqueado from tmp10_cmd_pin_ler(:ADM, :A) l) as ok from tmp10_cmd_pin_falha(:ADM, :A) f;
+\echo 'P04 [esperado ERRO] prova de aprovação com o PIN bloqueado (o gatilho usa o mesmo relógio do banco)'
+insert into permissoes_usuario (empresa_id, usuario_id, permissao, permitido) values (:A, :ADM2, 'estoque.ajustar', true) on conflict (empresa_id, usuario_id, permissao) do update set permitido = true;
+insert into comandos (id, empresa_id, usuario_id, origem, acao, parametros, parametros_hash, chave_idempotencia, risco, exige_aprovacao) values ('cccccccc-0000-0000-0000-0000000000e2', :A, :ADM2, 'navegador', 'estoque.ajustar', '{"sku":"P"}', 'h', 'chave-pin-bloq-01', 'estoque', true);
+update comandos set estado = 'validado' where id = 'cccccccc-0000-0000-0000-0000000000e2';
+update comandos set estado = 'previa_pronta', previa = '{"sku":"P"}', previa_expira_em = now() + interval '10 minutes' where id = 'cccccccc-0000-0000-0000-0000000000e2';
+update comandos set estado = 'aguardando_aprovacao' where id = 'cccccccc-0000-0000-0000-0000000000e2';
+insert into comandos_aprovacoes (comando_id, empresa_id, aprovador_id, metodo, previa_hash) select id, empresa_id, :ADM, 'pin', previa_hash from comandos where id = 'cccccccc-0000-0000-0000-0000000000e2';
+\echo 'P05 [esperado OK] passados os 15 minutos (bloqueio movido para o passado): PIN certo LIBERA e zera; a prova é aceita'
+update aprovacao_pins set bloqueado_ate = now() - interval '1 second' where usuario_id = :ADM;
+select 'CONFERE' as c, tmp10_cmd_pin_sucesso(:ADM, :A) as ok;
+select 'CONFERE' as c, l.tentativas_falhas = 0 and not l.bloqueado as ok from tmp10_cmd_pin_ler(:ADM, :A) l;
+insert into comandos_aprovacoes (comando_id, empresa_id, aprovador_id, metodo, previa_hash) select id, empresa_id, :ADM, 'pin', previa_hash from comandos where id = 'cccccccc-0000-0000-0000-0000000000e2';
+\echo 'P06 [esperado OK] depois de um bloqueio vencido, a contagem RECOMEÇA em 1'
+update aprovacao_pins set tentativas_falhas = 5, bloqueado_ate = now() - interval '1 second' where usuario_id = :ADM;
+select 'CONFERE' as c, f.tentativas = 1 and not f.bloqueado as ok from tmp10_cmd_pin_falha(:ADM, :A) f;
+\echo 'P07 [esperado ERRO] erro de PIN para quem não tem PIN (não é ignorado: o banco recusa)'
+select * from tmp10_cmd_pin_falha('a0000000-0000-0000-0000-0000000000f1', :A);
+\echo 'P08 [esperado 3 ERROS] navegador (authenticated/anon) não executa as funções do PIN'
+reset role; set role authenticated;
+select * from tmp10_cmd_pin_falha(:ADM, :A);
+select tmp10_cmd_pin_sucesso(:ADM, :A);
+reset role; set role anon;
+select * from tmp10_cmd_pin_ler(:ADM, :A);
+reset role; set role service_role;
 \echo 'F24 [esperado ERRO] evento atribuído a usuário de OUTRA empresa'
 insert into comandos_eventos (comando_id, empresa_id, usuario_id, tipo, dados) values ('cccccccc-0000-0000-0000-000000000001', :A, 'b0000000-0000-0000-0000-00000000000b', 'criado', '{"n":0}');
 \echo 'T22 [esperado 3 OK] eventos de auditoria (encadeados)'

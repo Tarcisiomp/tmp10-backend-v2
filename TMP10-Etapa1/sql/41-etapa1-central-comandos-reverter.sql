@@ -12,5 +12,6 @@ drop table if exists public.comandos_eventos, public.comandos_itens, public.coma
 drop function if exists public.tmp10_cmd_mesma_empresa(), public.tmp10_cmd_imutaveis(), public.tmp10_cmd_eventos_imutaveis(),
   public.tmp10_cmd_aprovacao_valida(), public.tmp10_cmd_item_imutavel(), public.tmp10_cmd_eventos_encadear(), public.tmp10_cmd_ts(timestamptz),
   public.tmp10_cmd_novo(), public.tmp10_cmd_fluxo(), public.tmp10_cmd_item_novo(), public.tmp10_cmd_hash_json(jsonb),
-  public.tmp10_cmd_pausada(uuid), public.tmp10_cmd_permitido(uuid, uuid, text);
+  public.tmp10_cmd_pausada(uuid), public.tmp10_cmd_permitido(uuid, uuid, text),
+  public.tmp10_cmd_pin_ler(uuid, uuid), public.tmp10_cmd_pin_falha(uuid, uuid), public.tmp10_cmd_pin_sucesso(uuid, uuid);
 commit;

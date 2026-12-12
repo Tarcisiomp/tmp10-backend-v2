@@ -22,9 +22,13 @@ todo = '\n'.join(txt)
 gerais = [
   ('instalações sem falha', 'FALHOU' not in todo),
   ('pré/pós-verificações: nenhum item false (fora dos testes negativos)', not re.search(r'^(?!  NEG).*\|f$', todo, re.M)),
-  ('pré(40) 10 + pós(42) 23 + pós(45) 8 = 41 itens true (2 rodadas do pré)', len(re.findall(r'^  [^|N][^|]*\|t$', todo, re.M)) == 41 + 10),
-  ('negativos do pré(40): 6 falhas acusadas', len(re.findall(r'^  NEG [^\n]*\|f$', todo, re.M)) == 6),
+  ('pré(40) 10 + pós(42) 26 + pós(45) 8 = 44 itens true (2 rodadas do pré)', len(re.findall(r'^  (?!NEG |INFO )[^|]*\|t$', todo, re.M)) == 44 + 10),
+  ('negativos do pré(40): 5 falhas acusadas', len(re.findall(r'^  NEG [^\n]*\|f$', todo, re.M)) == 5),
+  ('pré(40) informativo: refresh real sozinho mostra NÃO e NÃO bloqueia', re.search(r'^  INFO [^\n]*\? NÃO\|t$', todo, re.M) is not None),
   ('idempotência paralela: 1 comando', 'chave-paralela-01: 1 (esperado 1)' in todo),
+  ('cenários P (PIN): 6 conferências "CONFERE | t" e nenhuma "| f"', len(re.findall(r'^ CONFERE \| t$', todo, re.M)) == 6 and not re.search(r'^ CONFERE \| f$', todo, re.M)),
+  ('PIN: 3 erros simultâneos (conexões independentes) = 3, sem bloqueio', 'PIN 3 erros simultâneos → tentativas_falhas=3 bloqueado=false' in todo),
+  ('PIN: 8 erros simultâneos = bloqueio com 5 e 15 min', re.search(r'PIN 8 erros simultâneos → tentativas_falhas=5 bloqueado=true \(bloqueio em s: (899|900)\)', todo) is not None),
   ('41-reverter recusa com o 44 instalado', 'rode antes o 44' in todo and 'tabela comandos ainda existe: true' in todo),
   ('reversão completa sem sobras', 'tabelas=0 funções=0 gatilhos=0' in todo),
 ]

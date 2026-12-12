@@ -8,6 +8,7 @@
 --   comandos_empresa    — pausa geral da Central por empresa
 --   permissoes_usuario  — matriz por usuário e ação (NEGA POR PADRÃO: só vale o que estiver aqui com permitido = true)
 --   aprovacao_pins      — PIN de aprovação (só o HASH scrypt; o PIN nunca é gravado), tentativas e bloqueio
+--                         (contagem e bloqueio ATÔMICOS no banco: tmp10_cmd_pin_ler / _falha / _sucesso)
 --   comandos_aprovacoes — prova da aprovação: gravada pelo backend SÓ depois de conferir PIN/senha do usuário logado
 --                         (inalterável: UPDATE/DELETE/TRUNCATE recusados; o backend só tem SELECT/INSERT)
 --   comandos_recibos    — RECIBOS da testemunha externa: fotografia assinada (hash) do fim da cadeia de auditoria, emitida
@@ -64,7 +65,7 @@ create table if not exists public.comandos (
   parametros_hash text not null,
   chave_idempotencia text not null check (length(chave_idempotencia) between 8 and 120),
   estado text not null default 'recebido' check (estado in ('recebido','validado','previa_pronta','aguardando_aprovacao','aprovado',
-                                                            'executando','concluido','parcial','falhou','cancelado','expirado','recusado')),
+                                                            'executando','concluido','parcial','falhou','cancelado','expirado','recusado','simulado')),
   risco text not null check (risco in ('leitura','interno','estoque','marketplace','financeiro')),
   exige_aprovacao boolean not null default false,
   previa jsonb,
@@ -86,7 +87,7 @@ create table if not exists public.comandos (
     or estado in ('recebido','validado','previa_pronta','aguardando_aprovacao','cancelado','expirado','recusado')
     or (aprovado_por is not null and aprovado_em is not null and metodo_aprovacao is not null and previa_hash is not null)),
   -- financeiro (pagamento) nunca é executável pela Central
-  constraint comandos_financeiro_nao_executa check (risco <> 'financeiro' or estado not in ('aprovado','executando','concluido','parcial'))
+  constraint comandos_financeiro_nao_executa check (risco <> 'financeiro' or estado not in ('aprovado','executando','concluido','parcial','simulado'))
 );
 create index if not exists comandos_empresa_estado_idx on public.comandos (empresa_id, estado, criado_em desc);
 create index if not exists comandos_usuario_idx on public.comandos (empresa_id, usuario_id, criado_em desc);
@@ -118,7 +119,7 @@ create table if not exists public.comandos_eventos (
   empresa_id uuid not null references public.empresas(id),
   usuario_id uuid,
   tipo text not null check (tipo in ('criado','duplicado','validado','recusado','previa','aprovacao_pedida','aprovado','aprovacao_negada',
-                                      'executando','item_concluido','item_falhou','concluido','parcial','falhou','cancelado','expirado','pausa')),
+                                      'executando','item_concluido','item_falhou','concluido','parcial','falhou','cancelado','expirado','pausa','simulado')),
   dados jsonb not null default '{}'::jsonb,
   criado_em timestamptz not null default now(),
   hash_anterior text,                                -- hash do evento anterior DA MESMA EMPRESA ('inicio' no primeiro)
@@ -238,7 +239,7 @@ begin
     raise exception 'prévia e aprovador não mudam depois da aprovação';
   end if;
   -- sem prova de aprovação gravada pelo backend, comando sensível não avança
-  if new.exige_aprovacao and new.estado in ('aprovado','executando','concluido','parcial','falhou') then
+  if new.exige_aprovacao and new.estado in ('aprovado','executando','concluido','parcial','falhou','simulado') then
     if not exists (select 1 from public.comandos_aprovacoes a where a.comando_id = new.id and a.aprovador_id = new.aprovado_por
                    and a.previa_hash = new.previa_hash and a.metodo = new.metodo_aprovacao and a.empresa_id = new.empresa_id) then
       raise exception 'aprovação sem prova (PIN/senha conferidos pelo backend) para esta prévia';
@@ -253,6 +254,10 @@ create or replace function public.tmp10_cmd_aprovacao_valida() returns trigger l
 set search_path = public, pg_catalog as $f$
 begin
   if tg_op = 'UPDATE' then raise exception 'prova de aprovação não pode ser alterada'; end if;
+  -- AUTOAPROVAÇÃO proibida: quem pediu não aprova o próprio pedido (nem administrador, nem com permissão de aprovar)
+  if exists (select 1 from public.comandos c where c.id = new.comando_id and c.usuario_id = new.aprovador_id) then
+    raise exception 'autoaprovação proibida: quem pediu não pode aprovar o próprio pedido';
+  end if;
   if not exists (select 1 from public.users u where u.id = new.aprovador_id and u.empresa_id = new.empresa_id and u.active is true) then
     raise exception 'aprovador não é usuário ativo desta empresa';
   end if;
@@ -354,7 +359,7 @@ create or replace function public.tmp10_cmd_fluxo() returns trigger language plp
 set search_path = public, pg_catalog as $f$
 declare permitidas text[]; cfg public.comandos_config; pausa boolean;
 begin
-  if old.estado in ('concluido','parcial','falhou','cancelado','expirado','recusado') then
+  if old.estado in ('concluido','parcial','falhou','cancelado','expirado','recusado','simulado') then
     raise exception 'comando em estado final (%) não muda mais', old.estado;
   end if;
   -- prévia: só pode ser montada/trocada ANTES de pedir aprovação; o hash é sempre o do banco
@@ -376,14 +381,14 @@ begin
   permitidas := case old.estado
     when 'recebido'             then array['validado','recusado','cancelado']
     when 'validado'             then array['previa_pronta','recusado','cancelado']
-    when 'previa_pronta'        then array['aguardando_aprovacao','executando','concluido','cancelado','expirado','recusado']
+    when 'previa_pronta'        then array['aguardando_aprovacao','executando','concluido','simulado','cancelado','expirado','recusado']
     when 'aguardando_aprovacao' then array['aprovado','cancelado','expirado','recusado']
-    when 'aprovado'             then array['executando','cancelado','expirado']
+    when 'aprovado'             then array['executando','simulado','cancelado','expirado']
     when 'executando'           then array['concluido','parcial','falhou']
     else array[]::text[] end;
   if not (new.estado = any(permitidas)) then raise exception 'transição não permitida: % → %', old.estado, new.estado; end if;
   pausa := public.tmp10_cmd_pausada(new.empresa_id);
-  if pausa and new.estado in ('validado','previa_pronta','aguardando_aprovacao','aprovado','executando') then
+  if pausa and new.estado in ('validado','previa_pronta','aguardando_aprovacao','aprovado','executando','simulado') then
     raise exception 'Central em PAUSA GERAL: o comando não avança';
   end if;
   if new.estado = 'validado' and not public.tmp10_cmd_permitido(new.empresa_id, new.usuario_id, new.acao) then
@@ -403,8 +408,21 @@ begin
       raise exception 'ação % desligada', new.acao;
     end if;
   end if;
-  if new.estado in ('aguardando_aprovacao','aprovado','executando') and new.previa_expira_em <= now() then
+  -- SIMULAÇÃO de alteração (Etapa 1.0): o fim é 'simulado' — NADA foi enviado ao marketplace.
+  -- Só com a ação em modo 'simulacao', usuário ainda permitido, sem pausa, nunca financeiro; se exigir aprovação, só depois de aprovado.
+  if new.estado = 'simulado' then
+    if new.risco = 'financeiro' then raise exception 'financeiro nunca é executado nem simulado pela Central'; end if;
+    if new.exige_aprovacao and old.estado <> 'aprovado' then raise exception 'comando exige aprovação antes de simular'; end if;
+    if not public.tmp10_cmd_permitido(new.empresa_id, new.usuario_id, new.acao) then raise exception 'usuário sem permissão para % (ou inativo)', new.acao; end if;
+    if not exists (select 1 from public.comandos_config c where c.empresa_id = new.empresa_id and c.acao = new.acao and c.modo = 'simulacao') then
+      raise exception 'ação % não está em modo simulação', new.acao;
+    end if;
+  end if;
+  if new.estado in ('aguardando_aprovacao','aprovado','executando','simulado') and new.previa_expira_em <= now() then
     raise exception 'prévia vencida: gere outra prévia (novo comando)';
+  end if;
+  if new.estado = 'aprovado' and new.aprovado_por = new.usuario_id then
+    raise exception 'autoaprovação proibida: quem pediu não pode aprovar o próprio pedido';
   end if;
   -- datas e aprovação: SEMPRE do banco, e só na transição certa
   new.aprovado_em := case when new.estado = 'aprovado' then now() else old.aprovado_em end;
@@ -425,7 +443,7 @@ begin
     end if;
     new.iniciado_em := now();
   end if;
-  if new.estado in ('concluido','parcial','falhou','cancelado','expirado','recusado') then new.concluido_em := now(); end if;
+  if new.estado in ('concluido','parcial','falhou','cancelado','expirado','recusado','simulado') then new.concluido_em := now(); end if;
   return new;
 end $f$;
 drop trigger if exists tmp10_cmd_fluxo on public.comandos;
@@ -447,12 +465,61 @@ end $f$;
 drop trigger if exists tmp10_cmd_item_novo on public.comandos_itens;
 create trigger tmp10_cmd_item_novo before insert on public.comandos_itens for each row execute function public.tmp10_cmd_item_novo();
 
+-- ── PIN de aprovação: contagem de erros e bloqueio ATÔMICOS no banco (relógio do banco; vale com várias instâncias) ──
+-- O hash é conferido no backend (scrypt), mas QUEM DECIDE se está bloqueado, conta o erro e libera é o banco:
+--   tmp10_cmd_pin_ler     → hash + bloqueado? (now() do banco)
+--   tmp10_cmd_pin_falha   → trava a linha (FOR UPDATE), soma 1 erro; no 5º bloqueia por 15 min. Erros simultâneos são
+--                           contados um a um (nenhum se perde). Bloqueado: não muda nada e devolve o bloqueio.
+--   tmp10_cmd_pin_sucesso → zera os erros SÓ se não estiver bloqueado neste instante (PIN certo durante o bloqueio = recusa)
+-- SECURITY INVOKER (padrão): rodam com as permissões do backend sobre aprovacao_pins, nada além.
+create or replace function public.tmp10_cmd_pin_ler(p_usuario uuid, p_empresa uuid)
+returns table (pin_hash text, bloqueado boolean, bloqueado_ate timestamptz, tentativas_falhas integer)
+language sql stable set search_path = pg_catalog, public as $f$
+  select p.pin_hash, coalesce(p.bloqueado_ate > now(), false), case when p.bloqueado_ate > now() then p.bloqueado_ate end, p.tentativas_falhas
+    from public.aprovacao_pins p where p.usuario_id = p_usuario and p.empresa_id = p_empresa
+$f$;
+
+create or replace function public.tmp10_cmd_pin_falha(p_usuario uuid, p_empresa uuid)
+returns table (tentativas integer, bloqueado boolean, bloqueado_ate timestamptz)
+language plpgsql set search_path = pg_catalog, public as $f$
+declare r public.aprovacao_pins; n integer;
+begin
+  select * into r from public.aprovacao_pins p where p.usuario_id = p_usuario and p.empresa_id = p_empresa for update;
+  if not found then raise exception 'PIN não cadastrado para este usuário nesta empresa'; end if;
+  if r.bloqueado_ate is not null and r.bloqueado_ate > now() then
+    return query select r.tentativas_falhas, true, r.bloqueado_ate; return;
+  end if;
+  n := case when r.bloqueado_ate is not null then 1 else r.tentativas_falhas + 1 end; -- bloqueio vencido: recomeça
+  if n >= 5 then
+    update public.aprovacao_pins p set tentativas_falhas = 5, bloqueado_ate = now() + interval '15 minutes', atualizado_em = now()
+     where p.usuario_id = p_usuario and p.empresa_id = p_empresa;
+    return query select 5, true, now() + interval '15 minutes'; return;
+  end if;
+  update public.aprovacao_pins p set tentativas_falhas = n, bloqueado_ate = null, atualizado_em = now()
+   where p.usuario_id = p_usuario and p.empresa_id = p_empresa;
+  return query select n, false, null::timestamptz;
+end $f$;
+
+create or replace function public.tmp10_cmd_pin_sucesso(p_usuario uuid, p_empresa uuid)
+returns boolean language plpgsql set search_path = pg_catalog, public as $f$
+declare n integer;
+begin
+  update public.aprovacao_pins p set tentativas_falhas = 0, bloqueado_ate = null, atualizado_em = now()
+   where p.usuario_id = p_usuario and p.empresa_id = p_empresa and (p.bloqueado_ate is null or p.bloqueado_ate <= now());
+  get diagnostics n = row_count;
+  return n = 1;
+end $f$;
+
 -- auditoria encadeada por hash (por empresa), com sha256() nativo do PostgreSQL (11+): sem extensão nem permissão extra.
-create or replace function public.tmp10_cmd_eventos_encadear() returns trigger language plpgsql
-set search_path = public, pg_catalog as $f$
+-- SECURITY DEFINER só para sortear o id na sequência sob a trava, sem dar ao backend acesso direto à sequência
+create or replace function public.tmp10_cmd_eventos_encadear() returns trigger language plpgsql security definer
+set search_path = pg_catalog, public as $f$
 declare anterior text;
 begin
   perform pg_advisory_xact_lock(hashtext('tmp10_cmd_eventos:' || new.empresa_id::text));
+  -- o id é sorteado DE NOVO aqui, já com a trava da empresa: assim a ordem dos ids é SEMPRE a ordem da cadeia, mesmo com
+  -- eventos gravados ao mesmo tempo (antes, o id vinha antes da trava e a verificação acusava "fora de ordem" sem adulteração)
+  new.id := nextval(pg_get_serial_sequence('public.comandos_eventos', 'id'));
   select e.hash into anterior from public.comandos_eventos e where e.empresa_id = new.empresa_id order by e.id desc limit 1;
   new.hash_anterior := coalesce(anterior, 'inicio');
   new.hash := encode(sha256(convert_to(concat_ws('|', new.hash_anterior, new.id::text, new.comando_id::text, new.empresa_id::text,
@@ -508,9 +575,12 @@ end $$;
 revoke execute on function public.tmp10_cmd_mesma_empresa(), public.tmp10_cmd_imutaveis(), public.tmp10_cmd_eventos_imutaveis(),
   public.tmp10_cmd_aprovacao_valida(), public.tmp10_cmd_item_imutavel(), public.tmp10_cmd_eventos_encadear(),
   public.tmp10_cmd_emitir_recibo(uuid), public.tmp10_cmd_ts(timestamptz), public.tmp10_cmd_hash_json(jsonb), public.tmp10_cmd_pausada(uuid),
-  public.tmp10_cmd_permitido(uuid, uuid, text), public.tmp10_cmd_novo(), public.tmp10_cmd_fluxo(), public.tmp10_cmd_item_novo() from public, anon, authenticated;
+  public.tmp10_cmd_permitido(uuid, uuid, text), public.tmp10_cmd_novo(), public.tmp10_cmd_fluxo(), public.tmp10_cmd_item_novo(),
+  public.tmp10_cmd_pin_ler(uuid, uuid), public.tmp10_cmd_pin_falha(uuid, uuid), public.tmp10_cmd_pin_sucesso(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.tmp10_cmd_ts(timestamptz) to service_role;
 grant execute on function public.tmp10_cmd_emitir_recibo(uuid) to service_role;
 -- funções auxiliares chamadas DENTRO dos gatilhos (rodam com o papel de quem grava = backend)
 grant execute on function public.tmp10_cmd_hash_json(jsonb), public.tmp10_cmd_pausada(uuid), public.tmp10_cmd_permitido(uuid, uuid, text) to service_role;
+-- PIN: o backend conta erros e libera SÓ por estas funções (atômicas, relógio do banco)
+grant execute on function public.tmp10_cmd_pin_ler(uuid, uuid), public.tmp10_cmd_pin_falha(uuid, uuid), public.tmp10_cmd_pin_sucesso(uuid, uuid) to service_role;
 commit;
