@@ -1,21 +1,21 @@
-/* ============================================================================================================ */
-/* TMP10 — ETAPA 0.11 — 46b — CONFERE se tmp10_seg.minha_empresa_id() e tmp10_seg.sou_vendedor_externo() devolvem, */
-/* para CADA login real, exatamente o que está no cadastro (users). SOMENTE LEITURA. */
-/* ATENÇÃO À NUMERAÇÃO: 40 a 45 são da Etapa 1 (TMP10-Etapa1/sql — Central e Testemunha). Estes são 46, 46b e 47. */
-/* ============================================================================================================ */
-/* Como funciona: para cada usuário com login, finge a sessão dele (exatamente como o Supabase faz numa requisição do */
-/* navegador: papel "authenticated" + o id do login) e chama as duas funções. Não grava nada. */
-
-/* O RESULTADO APARECE COMO UMA MENSAGEM DE "ERRO", DE PROPÓSITO: o erro desfaz a transação inteira e garante que */
-/* nada fica alterado (nem a sessão fingida). Procure a linha que começa com "RESULTADO 46b". */
-
-/* Esperado:  "minha_empresa_id errada em 0"; "inativo com empresa em 0"; "sou_vendedor_externo diferente em 0"; */
-/* "sem login (anon) devolve NULL (correto)". */
-/* Não mostra senha, token nem e-mail. Mostra só a contagem (e os ids internos das linhas com divergência, se houver). */
-/* EXECUÇÃO (Revisão 4): dois comandos — "set transaction read only;" e o bloco abaixo. No SQL Editor do Supabase (texto */
-/* inteiro numa transação implícita) a 1ª linha deixa tudo SOMENTE LEITURA: qualquer escrita seria recusada pelo banco. */
-/* ============================================================================================================ */
-set transaction read only;   /* 1º comando: transação SOMENTE LEITURA (fingir a sessão com SET ROLE/set_config é permitido) */
+-- ============================================================================================================
+-- TMP10 — ETAPA 0.11 — 46b — CONFERE se tmp10_seg.minha_empresa_id() e tmp10_seg.sou_vendedor_externo() devolvem,
+-- para CADA login real, exatamente o que está no cadastro (users). SOMENTE LEITURA.
+-- ATENÇÃO À NUMERAÇÃO: 40 a 45 são da Etapa 1 (TMP10-Etapa1/sql — Central e Testemunha). Estes são 46, 46b e 47.
+-- ============================================================================================================
+-- Como funciona: para cada usuário com login, finge a sessão dele (exatamente como o Supabase faz numa requisição do
+-- navegador: papel "authenticated" + o id do login) e chama as duas funções. Não grava nada.
+--
+-- O RESULTADO APARECE COMO UMA MENSAGEM DE "ERRO", DE PROPÓSITO: o erro desfaz a transação inteira e garante que
+-- nada fica alterado (nem a sessão fingida). Procure a linha que começa com "RESULTADO 46b".
+--
+-- Esperado:  "minha_empresa_id errada em 0"; "inativo com empresa em 0"; "sou_vendedor_externo diferente em 0";
+--            "sem login (anon) devolve NULL (correto)".
+-- Não mostra senha, token nem e-mail. Mostra só a contagem (e os ids internos das linhas com divergência, se houver).
+-- EXECUÇÃO (Revisão 4): dois comandos — "set transaction read only;" e o bloco abaixo. No SQL Editor do Supabase (texto
+-- inteiro numa transação implícita) a 1ª linha deixa tudo SOMENTE LEITURA: qualquer escrita seria recusada pelo banco.
+-- ============================================================================================================
+set transaction read only;   -- 1º comando: transação SOMENTE LEITURA (fingir a sessão com SET ROLE/set_config é permitido)
 
 do $$
 declare
@@ -43,7 +43,7 @@ begin
       inativos_com_empresa := inativos_com_empresa + 1;
     end if;
   end loop;
-  /* sem login (chave pública) */
+  -- sem login (chave pública)
   perform set_config('request.jwt.claims', '', true);
   perform set_config('request.jwt.claim.sub', '', true);
   execute 'set local role anon';

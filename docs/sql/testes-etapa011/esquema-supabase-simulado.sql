@@ -83,8 +83,8 @@ create policy pr_empresa on public.products for all to authenticated using (empr
 create table public.fin_contas (id uuid primary key default gen_random_uuid(), empresa_id uuid references public.empresas(id), saldo numeric default 0);
 alter table public.fin_contas enable row level security;
 create policy fc_empresa on public.fin_contas for all to authenticated using (empresa_id = (select tmp10_seg.minha_empresa_id())) with check (empresa_id = (select tmp10_seg.minha_empresa_id()));
-create or replace function public.fin_ajustar_saldo(p_conta uuid, p_valor numeric) returns void language sql security definer set search_path = '' as $f$
-  update public.fin_contas set saldo = saldo + p_valor where id = p_conta and empresa_id = (select tmp10_seg.minha_empresa_id())
+create or replace function public.fin_ajustar_saldo(p_conta_id uuid, p_valor numeric) returns void language sql security definer set search_path = '' as $f$
+  update public.fin_contas set saldo = saldo + p_valor where id = p_conta_id and empresa_id = (select tmp10_seg.minha_empresa_id())
 $f$;
 
 -- clientes_saas no estado do SQL 32; ml_accounts para o SQL 33 (aplicado em seguida pelo script)

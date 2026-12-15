@@ -1,39 +1,39 @@
-/* ============================================================================================================ */
-/* TMP10 — ETAPA 0.11 — CORREÇÕES DE SEGURANÇA (permissões do navegador). UMA transação: tudo ou nada. */
-/* ATENÇÃO À NUMERAÇÃO: 40 a 45 são da Etapa 1 (TMP10-Etapa1/sql — Central e Testemunha). Estes são 46, 46b e 47. */
-/* ============================================================================================================ */
-/* PRÉ-REQUISITO: rodar o 46 e o 46b e me enviar os resultados ANTES. Este arquivo só deve ser executado com a sua */
-/* autorização, depois dessa análise. */
-
-/* O QUE FAZ (só PERMISSÕES e UMA política; NÃO apaga nem altera nenhum dado; NÃO toca em tokens, contas, cofre, OAuth): */
-/* A) metas_financeiras (sem uso, 0 linhas): o navegador logado fica SÓ com leitura da própria empresa, e o vendedor */
-/* externo não lê. anon e PUBLIC: nada (nem por coluna). empresa_id obrigatório (só se não houver linha sem empresa). */
-/* B) funções p13_* (gatilhos): ninguém do navegador executa diretamente. Os gatilhos continuam funcionando. */
-/* C) users: o navegador (anon, authenticated, PUBLIC) fica sem INSERT/UPDATE/DELETE — nem na tabela nem em coluna. */
-/* O navegador logado lê todas as colunas MENOS password. A chave pública (anon) só perde a leitura se NÃO houver */
-/* usuário ativo no login antigo (sem auth_id) — senão o login antigo dele pararia (ver relatório). */
-/* D) empresas: o navegador logado só ALTERA as 13 colunas de configuração usadas pelo ERP (caixa e revenda) — nenhuma */
-/* outra, nem por permissão de coluna. Sem INSERT/DELETE. A chave pública perde a escrita; a leitura sai junto com */
-/* a de users (mesma condição do login antigo). */
-
-/* SEM CASCADE (Revisão 2): todas as retiradas usam RESTRICT. Se anon/authenticated tiverem REPASSADO alguma permissão a */
-/* outro papel (concessão dependente), o 47 aborta ANTES de mudar qualquer coisa — CASCADE derrubaria em silêncio */
-/* permissões de terceiros que não estão na foto. */
-/* COMO RETIRA (corrigido na Revisão 1): no PostgreSQL, um REVOKE só retira o que foi concedido por QUEM o executa. */
-/* Permissão de COLUNA dada por OUTRO papel sobrevive ao REVOKE de tabela e ao REVOKE de coluna. Por isso o 47: */
-/* 1) lê do catálogo cada permissão (de tabela E de coluna) do papel e a retira uma por uma; */
-/* 2) se ela foi concedida por outro papel, retira ASSUMINDO esse papel — quando quem executa tem direito a isso; */
-/* 3) no fim CONFERE o resultado EFETIVO (has_column_privilege / has_any_column_privilege). Se sobrar QUALQUER acesso */
-/* proibido, ABORTA a transação inteira (nada muda) e diz qual permissão sobrou e quem a concedeu. */
-
-/* SEGURANÇA DA OPERAÇÃO: foto exata ANTES (tabela, coluna, grant option, concedente, política, NOT NULL) em */
-/* tmp10_backup.etapa011_*; trava de pré-condições; idempotente (a foto original nunca é sobrescrita). */
-/* PARA DESFAZER: 47-seguranca-correcoes-reverter.sql */
-/* ============================================================================================================ */
+-- ============================================================================================================
+-- TMP10 — ETAPA 0.11 — CORREÇÕES DE SEGURANÇA (permissões do navegador). UMA transação: tudo ou nada.
+-- ATENÇÃO À NUMERAÇÃO: 40 a 45 são da Etapa 1 (TMP10-Etapa1/sql — Central e Testemunha). Estes são 46, 46b e 47.
+-- ============================================================================================================
+-- PRÉ-REQUISITO: rodar o 46 e o 46b e me enviar os resultados ANTES. Este arquivo só deve ser executado com a sua
+-- autorização, depois dessa análise.
+--
+-- O QUE FAZ (só PERMISSÕES e UMA política; NÃO apaga nem altera nenhum dado; NÃO toca em tokens, contas, cofre, OAuth):
+--   A) metas_financeiras (sem uso, 0 linhas): o navegador logado fica SÓ com leitura da própria empresa, e o vendedor
+--      externo não lê. anon e PUBLIC: nada (nem por coluna). empresa_id obrigatório (só se não houver linha sem empresa).
+--   B) funções p13_* (gatilhos): ninguém do navegador executa diretamente. Os gatilhos continuam funcionando.
+--   C) users: o navegador (anon, authenticated, PUBLIC) fica sem INSERT/UPDATE/DELETE — nem na tabela nem em coluna.
+--      O navegador logado lê todas as colunas MENOS password. A chave pública (anon) só perde a leitura se NÃO houver
+--      usuário ativo no login antigo (sem auth_id) — senão o login antigo dele pararia (ver relatório).
+--   D) empresas: o navegador logado só ALTERA as 13 colunas de configuração usadas pelo ERP (caixa e revenda) — nenhuma
+--      outra, nem por permissão de coluna. Sem INSERT/DELETE. A chave pública perde a escrita; a leitura sai junto com
+--      a de users (mesma condição do login antigo).
+--
+-- SEM CASCADE (Revisão 2): todas as retiradas usam RESTRICT. Se anon/authenticated tiverem REPASSADO alguma permissão a
+-- outro papel (concessão dependente), o 47 aborta ANTES de mudar qualquer coisa — CASCADE derrubaria em silêncio
+-- permissões de terceiros que não estão na foto.
+-- COMO RETIRA (corrigido na Revisão 1): no PostgreSQL, um REVOKE só retira o que foi concedido por QUEM o executa.
+-- Permissão de COLUNA dada por OUTRO papel sobrevive ao REVOKE de tabela e ao REVOKE de coluna. Por isso o 47:
+--   1) lê do catálogo cada permissão (de tabela E de coluna) do papel e a retira uma por uma;
+--   2) se ela foi concedida por outro papel, retira ASSUMINDO esse papel — quando quem executa tem direito a isso;
+--   3) no fim CONFERE o resultado EFETIVO (has_column_privilege / has_any_column_privilege). Se sobrar QUALQUER acesso
+--      proibido, ABORTA a transação inteira (nada muda) e diz qual permissão sobrou e quem a concedeu.
+--
+-- SEGURANÇA DA OPERAÇÃO: foto exata ANTES (tabela, coluna, grant option, concedente, política, NOT NULL) em
+-- tmp10_backup.etapa011_*; trava de pré-condições; idempotente (a foto original nunca é sobrescrita).
+-- PARA DESFAZER: 47-seguranca-correcoes-reverter.sql
+-- ============================================================================================================
 begin;
 set local lock_timeout = '10s';
 
-/* 0) Pré-condições */
+-- 0) Pré-condições
 do $$
 declare v_pol text[]; v_dep text;
 begin
@@ -50,10 +50,10 @@ begin
   if v_pol is not null and not (v_pol <@ array['metas_financeiras_da_empresa', 'metas_financeiras_leitura_da_empresa']::text[]) then
     raise exception 'ABORTADO (nada mudou): metas_financeiras tem políticas não previstas: %', v_pol;
   end if;
-  /* Concessões DEPENDENTES: se anon/authenticated repassaram (com grant option) alguma permissão destas tabelas ou das */
-  /* p13_* a OUTRO papel, retirar exigiria CASCADE, que derrubaria em silêncio permissões de terceiros que não estão na */
-  /* foto. Por isso o 47 usa RESTRICT e ABORTA aqui, antes de qualquer mudança, listando o que existe. Escopo: SÓ os objetos */
-  /* que o 47 altera (mesmo escopo do item X02a do 46). Repasses em outros objetos (X02b) não bloqueiam e não são tocados. */
+  -- Concessões DEPENDENTES: se anon/authenticated repassaram (com grant option) alguma permissão destas tabelas ou das
+  -- p13_* a OUTRO papel, retirar exigiria CASCADE, que derrubaria em silêncio permissões de terceiros que não estão na
+  -- foto. Por isso o 47 usa RESTRICT e ABORTA aqui, antes de qualquer mudança, listando o que existe. Escopo: SÓ os objetos
+  -- que o 47 altera (mesmo escopo do item X02a do 46). Repasses em outros objetos (X02b) não bloqueiam e não são tocados.
   select string_agg(x, '; ') into v_dep from (
     select c.relname || ': ' || a.privilege_type || ' repassado por ' || pg_get_userbyid(a.grantor) || ' a ' || case when a.grantee = 0 then 'PUBLIC' else pg_get_userbyid(a.grantee) end as x
     from pg_class c cross join lateral aclexplode(c.relacl) a
@@ -71,7 +71,7 @@ begin
   end if;
 end $$;
 
-/* 1) Foto ANTES (só na primeira execução) */
+-- 1) Foto ANTES (só na primeira execução)
 create schema if not exists tmp10_backup;
 revoke all on schema tmp10_backup from public, anon, authenticated;
 create table if not exists tmp10_backup.etapa011_privilegios (objeto text not null, tipo text not null, coluna text, papel text not null,
@@ -111,17 +111,8 @@ begin
     ('metas_empresa_id_era_not_null', (select attnotnull::text from pg_attribute where attrelid = 'public.metas_financeiras'::regclass and attname = 'empresa_id'));
 end $$;
 
-/* 2) Ferramenta temporária (some no fim da sessão): retira de um papel, numa tabela, as permissões indicadas — de */
-/* TABELA e de COLUNA —, uma por uma, inclusive as concedidas por outro papel (assumindo esse papel, se possível). */
-/* Pode quem executa assumir (SET ROLE) o papel p_papel? O PostgreSQL confere isso pelo SESSION_USER (o usuário da */
-/* conexão), não pelo current_user: superusuário pode tudo; no 16+ exige a opção SET (direta ou em cadeia); antes, ser membro. */
-create or replace function pg_temp.tmp10_pode_assumir(p_papel oid) returns boolean language plpgsql as $f$
-begin
-  if (select rolsuper from pg_roles where rolname = session_user) then return true; end if;
-  if current_setting('server_version_num')::int >= 160000 then return pg_has_role(session_user, p_papel, 'SET'); end if;
-  return pg_has_role(session_user, p_papel, 'MEMBER');
-end $f$;
-
+-- 2) Ferramenta temporária (some no fim da sessão): retira de um papel, numa tabela, as permissões indicadas — de
+--    TABELA e de COLUNA —, uma por uma, inclusive as concedidas por outro papel (assumindo esse papel, se possível).
 create or replace function pg_temp.tmp10_retirar(p_tabela regclass, p_papel text, p_privs text[]) returns void language plpgsql as $f$
 declare
   r record;
@@ -139,17 +130,17 @@ begin
   loop
     v_cmd := case when r.coluna is null then format('revoke %s on table %s from %s restrict', r.priv, p_tabela, v_alvo)
                   else format('revoke %s (%I) on table %s from %s restrict', r.priv, r.coluna, p_tabela, v_alvo) end;
-    if pg_get_userbyid(r.grantor) = v_eu or not pg_temp.tmp10_pode_assumir(r.grantor) then
-      execute v_cmd;                                   /* concedida por mim/dono (ou sem como assumir o concedente: a conferência final decide) */
+    if pg_get_userbyid(r.grantor) = v_eu or not pg_has_role(v_eu, r.grantor, 'MEMBER') then
+      execute v_cmd;                                   -- concedida por mim/dono (ou sem como assumir o concedente: a conferência final decide)
     else
       execute format('set local role %I', pg_get_userbyid(r.grantor));
-      execute v_cmd;                                   /* concedida por outro papel: retira como ele */
+      execute v_cmd;                                   -- concedida por outro papel: retira como ele
       execute format('set local role %I', v_eu);
     end if;
   end loop;
 end $f$;
 
-/* A) metas_financeiras */
+-- A) metas_financeiras
 select pg_temp.tmp10_retirar('public.metas_financeiras', 'anon', array['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']);
 select pg_temp.tmp10_retirar('public.metas_financeiras', 'PUBLIC', array['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']);
 select pg_temp.tmp10_retirar('public.metas_financeiras', 'authenticated', array['INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']);
@@ -170,7 +161,7 @@ begin
   end if;
 end $$;
 
-/* B) funções p13_* de gatilho: sem execução direta pelo navegador */
+-- B) funções p13_* de gatilho: sem execução direta pelo navegador
 do $$
 declare f regprocedure;
 begin
@@ -180,7 +171,7 @@ begin
   end loop;
 end $$;
 
-/* C) users */
+-- C) users
 do $$
 declare v_cols text; v_legado int; v_lia boolean;
 begin
@@ -204,7 +195,7 @@ begin
   end if;
 end $$;
 
-/* D) empresas */
+-- D) empresas
 do $$
 declare v_cols text; v_alterava boolean;
 begin
@@ -220,7 +211,7 @@ begin
   if v_alterava and v_cols is not null then execute format('grant update (%s) on table public.empresas to authenticated', v_cols); end if;
 end $$;
 
-/* E) CONFERÊNCIA EFETIVA dentro da transação: sobrou acesso proibido? → ABORTA tudo (nada muda) */
+-- E) CONFERÊNCIA EFETIVA dentro da transação: sobrou acesso proibido? → ABORTA tudo (nada muda)
 do $$
 declare v_erros text[] := '{}'; r record; v_anon_retirada boolean;
   v_13 text[] := array['caixa_saldo_inicial', 'revenda_chave_pix_recebimento', 'revenda_custo_maquininha_parcelas', 'revenda_desconto_avista',
@@ -228,7 +219,7 @@ declare v_erros text[] := '{}'; r record; v_anon_retirada boolean;
                        'revenda_tipo_chave_pix_recebimento', 'revenda_valor_minimo_parcela', 'revenda_valor_minimo_parcela_cartao', 'revenda_valor_minimo_pedido'];
 begin
   v_anon_retirada := (select valor from tmp10_backup.etapa011_marcas where chave = 'anon_leitura') like 'retirada%';
-  /* has_*_privilege considera tabela + coluna + PUBLIC + papéis herdados = o acesso REAL do papel */
+  -- has_*_privilege considera tabela + coluna + PUBLIC + papéis herdados = o acesso REAL do papel
   for r in select unnest(array['anon', 'authenticated']) as papel loop
     if has_any_column_privilege(r.papel, 'public.users'::regclass, 'INSERT') then v_erros := v_erros || (r.papel || ': INSERT em users'); end if;
     if has_any_column_privilege(r.papel, 'public.users'::regclass, 'UPDATE') then v_erros := v_erros || (r.papel || ': UPDATE em users'); end if;
@@ -262,7 +253,7 @@ end $$;
 
 commit;
 
-/* Conferência rápida (a completa é o 46 de novo). Considera permissões de tabela E de coluna. */
+-- Conferência rápida (a completa é o 46 de novo). Considera permissões de tabela E de coluna.
 select 'metas: navegador só lê' as item, not has_any_column_privilege('authenticated', 'public.metas_financeiras', 'INSERT,UPDATE') and not has_table_privilege('authenticated', 'public.metas_financeiras', 'DELETE') as ok
 union all select 'metas: anon sem nada (nem coluna)', not has_any_column_privilege('anon', 'public.metas_financeiras', 'SELECT,INSERT,UPDATE,REFERENCES')
 union all select 'metas: política exclui vendedor externo', exists (select 1 from pg_policies where tablename = 'metas_financeiras' and qual ilike '%sou_vendedor_externo%')

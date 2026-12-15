@@ -21,6 +21,8 @@ backend(){ printf "begin;\nset local role service_role;\n%s\nrollback;\n" "$1" >
 # 46 e 46b rodam como o SQL Editor do Supabase: o ARQUIVO INTEIRO num único comando (transação implícita)
 sup(){ su postgres -c "bash $TMP/executar-como-supabase.sh $DB $TMP/$1" 2>&1; }
 item46(){ sup 46-seguranca-AUDITORIA-GERAL-somente-leitura.sql | awk -F'|' -v p="$1" 'index($2, p) == 1 { print $3; exit }'; }
+# código do 46 sem comentários de bloco/linha e sem textos entre aspas (para procurar comandos)
+codigo46(){ perl -0pe "s{/\*.*?\*/}{}gs; s{'(?:[^']|'')*'}{''}g; s{--[^\n]*}{}g" $TMP/46-seguranca-AUDITORIA-GERAL-somente-leitura.sql; }
 # impressão digital das permissões EFETIVAS + política + NOT NULL (para provar que o reverter volta exatamente ao antes)
 DIGITAL="select md5(string_agg(x, ';' order by x)) from (
   select r || ':' || t || ':' || pv || '=' || has_table_privilege(r, t::regclass, pv) as x from unnest(array['anon','authenticated','public']) r,
@@ -76,7 +78,7 @@ confere "T1 E0 (1ª consulta do SQL 35): 11 true e só o 'fase final' false" "$(
 S=$(su postgres -c "psql -X -q -At -d $DB -c 'begin transaction read only' -f $TMP/46-seguranca-AUDITORIA-GERAL-somente-leitura.sql -c 'commit'" 2>&1 | grep -ci 'error'); confere "T1 46 também roda dentro de uma transação READ ONLY EXTERNA (aberta pelo teste)" "$S" "0"
 contem "T1 46b: função devolve a empresa certa para todos os logins" "$(su postgres -c "psql -X -q -d $DB -f $TMP/46b-seguranca-CONFERIR-FUNCAO-EMPRESA-somente-leitura.sql" 2>&1)" "4 login(s) ativo(s) conferido(s); minha_empresa_id errada em 0; inativo com empresa em 0; sou_vendedor_externo diferente do cadastro em 0; sem login (anon) devolve NULL (correto)"
 for s in SIM-AT SIM-RT SENHA-LEGADO senhaAntiga; do confere "T1 saída do 46 sem segredo ($s)" "$(sup 46-seguranca-AUDITORIA-GERAL-somente-leitura.sql | grep -c $s)" "0"; done
-confere "T1 46 e 46b sem comando que grava em tabela" "$(sed -e 's/--.*$//' $TMP/46-seguranca-AUDITORIA-GERAL-somente-leitura.sql $TMP/46b-seguranca-CONFERIR-FUNCAO-EMPRESA-somente-leitura.sql | sed -e "s/'[^']*'//g" | grep -ciE '\b(insert|update|delete|truncate|alter|create|drop|grant|revoke)\b')" "0"
+confere "T1 46 e 46b sem comando que grava em tabela" "$( { codigo46; sed -e 's/--.*$//' $TMP/46b-seguranca-CONFERIR-FUNCAO-EMPRESA-somente-leitura.sql | sed -e "s/'[^']*'//g"; } | grep -ciE '\b(insert|update|delete|truncate|alter|create|drop|grant|revoke)\b')" "0"
 
 echo "== T2 — os buracos existem ANTES (prova de que os testes do 'depois' valem)"
 confere "T2.1 chave pública lê a senha do usuário do login antigo" "$(como anon "select password from public.users;")" "SENHA-LEGADO-VISIVEL"
@@ -115,6 +117,8 @@ confere "T4.18 gatilho P13 de produto continua funcionando" "$(como $UA "insert 
 contem "T4.19 navegador NÃO chama a função P13 direto" "$(como anon "select public.p13_comissao_vendedor();")" "permission denied"
 confere "T4.20 RPC do ERP (fin_ajustar_saldo) continua: conta da própria empresa" "$(como $UA "select public.fin_ajustar_saldo('e0000000-0000-0000-0000-00000000000a', 5); select saldo from public.fin_contas where id = 'e0000000-0000-0000-0000-00000000000a';")" "5"
 confere "T4.21 RPC do ERP não mexe na conta de outra empresa" "$(como $UA "select public.fin_ajustar_saldo('e0000000-0000-0000-0000-00000000000b', 5);") $(q "select saldo from public.fin_contas where id = 'e0000000-0000-0000-0000-00000000000b'")" " 0"
+confere "T4.20b RPC chamada como o ERP publicado chama (parâmetros nomeados p_conta_id/p_valor)" "$(como $UA "select public.fin_ajustar_saldo(p_conta_id => 'e0000000-0000-0000-0000-00000000000a', p_valor => 0);" 2>&1 | grep -ciE 'error|denied')" "0"
+confere "T4.20c o 47 NÃO retira EXECUTE de authenticated em fin_ajustar_saldo (o ERP depende dela)" "$(q "select has_function_privilege('authenticated', 'public.fin_ajustar_saldo(uuid, numeric)', 'EXECUTE')")" "t"
 confere "T4.22 login antigo (chave pública) ainda funciona enquanto houver usuário antigo" "$(como anon "select name from public.users where username = 'legadoa' and active;")" "Legado A"
 confere "T4.23 chave pública ainda lê o status da empresa (empresaSemAcesso do login antigo)" "$(como anon "select status from public.empresas where id = '$EA';")" "ativo"
 contem "T4.24 chave pública NÃO grava em empresas" "$(como anon "update public.empresas set status = 'ativo';")" "permission denied"
@@ -309,24 +313,28 @@ confere "T14.8 repasse em users (dentro do 47): X02a = false" "$(item46 X02a)" "
 confere "T14.9 detalhe D7 marca o repasse de users como 'sim (bloqueia o 47)'" "$(sup 46-seguranca-AUDITORIA-GERAL-somente-leitura.sql | grep -cE '^D7 repasse\|users\.name\|\|sim \(bloqueia o 47\)\|tipo=coluna; privilegio=SELECT; concedente=authenticated; beneficiario=tmp10_t5_')" "1"
 contem "T14.10 e o 47 aborta nesse caso" "$(arq 47-seguranca-correcoes.sql)" "users.name: SELECT repassado por authenticated a tmp10_t5_$$"
 S=$(su postgres -c "psql -X -q -At -d $DB -c 'begin transaction read only' -f $TMP/46-seguranca-AUDITORIA-GERAL-somente-leitura.sql -c 'commit'" 2>&1 | grep -ci 'error'); confere "T14.11 46 (com X02a/X02b e detalhe D7) também roda dentro de uma transação READ ONLY EXTERNA (aberta pelo teste)" "$S" "0"
-confere "T14.12 46 sem comando de escrita (o único SET é o 'set transaction read only')" "$(sed -e 's/--.*$//' $TMP/46-seguranca-AUDITORIA-GERAL-somente-leitura.sql | sed -e "s/'[^']*'//g" | grep -iE '\b(insert|update|delete|truncate|alter|create|drop|grant|revoke|set|do|call|copy|lock)\b' | tr -s ' ' | sed 's/^ //; s/ *$//')" "set transaction read only;"
+confere "T14.12 46 sem comando de escrita e sem SET/DO/CALL/COPY/LOCK (só SELECT)" "$(codigo46 | grep -ciE '\b(insert|update|delete|truncate|alter|create|drop|grant|revoke|set|do|call|copy|lock|execute|perform)\b')" "0"
 confere "T14.13 saída do 46 sem token nem senha" "$(sup 46-seguranca-AUDITORIA-GERAL-somente-leitura.sql | grep -cE 'SIM-AT|SIM-RT|SENHA-LEGADO|senhaAntiga')" "0"
 q "drop owned by tmp10_t5_$$;" >/dev/null 2>&1
 
-echo "== T15 — Revisão 4: o PRÓPRIO 46/46b impõe SOMENTE LEITURA, no modo de execução do SQL Editor do Supabase"
+echo "== T15 — Revisões 4/4.2: 46 = UM SELECT robusto ao jeito de colar/enviar; 46b impõe SOMENTE LEITURA (modo SQL Editor)"
 novo_banco
 OUT=$(sup 46-seguranca-AUDITORIA-GERAL-somente-leitura.sql)
 confere "T15.1 46 como comando único (Supabase): sem erro e sem aviso" "$(echo "$OUT" | grep -ciE 'error|warning')" "0"
 confere "T15.2 o ÚNICO resultado traz o checklist inteiro (E0, M, U, EM, F, P, X, R, C, AG)" "$(echo "$OUT" | cut -d'|' -f1 | grep -vE '^D[0-9]' | sort -u | tr '\n' ' ')" "AG C E0 EM F M P R U X "
 confere "T15.3 e também os detalhes (antigas consultas 2–4) na mesma tabela" "$(echo "$OUT" | cut -d'|' -f1 | grep -E '^D[2-4]' | sort -u | tr '\n' ' ')" "D2 tabela D3 funcao D4 politica "
 confere "T15.4 E0 completo na tabela única (12 itens)" "$(echo "$OUT" | grep -c '^E0|')" "12"
-confere "T15.5 o arquivo tem exatamente 2 comandos (SET + SELECT)" "$(sed -e 's/--.*$//' $TMP/46-seguranca-AUDITORIA-GERAL-somente-leitura.sql | sed -e "s/'[^']*'//g" | tr -cd ';' | wc -c)" "2"
-confere "T15.6 o 1º comando é 'set transaction read only'" "$(sed -e 's/--.*$//' $TMP/46-seguranca-AUDITORIA-GERAL-somente-leitura.sql | grep -v '^\s*$' | head -1 | sed 's/ *$//')" "set transaction read only;"
-# prova de que é o ARQUIVO que protege: injeta uma escrita depois da 1ª linha e roda no modo Supabase
-{ sed -n '1,/^set transaction read only;/p' $TMP/46-seguranca-AUDITORIA-GERAL-somente-leitura.sql; echo "insert into public.metas_financeiras (mes, ano, meta_faturamento, empresa_id) values (1, 2099, 1, '$EA');"; sed -n '/^set transaction read only;/,$p' $TMP/46-seguranca-AUDITORIA-GERAL-somente-leitura.sql | tail -n +2; } > $TMP/46-com-escrita.sql; chmod a+r $TMP/46-com-escrita.sql
-ANTES=$(q "select count(*) from public.metas_financeiras")
-contem "T15.7 escrita injetada no 46 é RECUSADA pelo próprio arquivo (read-only)" "$(sup 46-com-escrita.sql)" "cannot execute INSERT in a read-only transaction"
-confere "T15.8 nada gravado" "$(q "select count(*) from public.metas_financeiras")" "$ANTES"
+confere "T15.5 o arquivo é UM único comando (um só ';', no fim)" "$(codigo46 | tr -cd ';' | wc -c)/$(codigo46 | tr -d ' \n' | tail -c 1)" "1/;"
+confere "T15.6 robusto: sem comentário de linha, sem ';' dentro de texto, sem barra invertida, com LIMIT explícito no fim" "$(f=$TMP/46-seguranca-AUDITORIA-GERAL-somente-leitura.sql; perl -0ne "s{'(?:[^']|'')*'}{}g; print((/--/ ? 'tem--' : 'ok'), '|')" $f; perl -0ne "my @t = /'(?:[^']|'')*'/g; print((grep(/;/, @t) ? 'tem;' : 'ok'), '|')" $f; grep -c '\\\\' $f; codigo46 | grep -ciE 'limit [0-9]+;\s*$')" "ok|ok|0
+1"
+contem "T15.7 roda numa sessão em que TODA transação é somente leitura (default_transaction_read_only=on)" "$(su postgres -c "PGOPTIONS='-c default_transaction_read_only=on' bash $TMP/executar-como-supabase.sh $DB $TMP/46-seguranca-AUDITORIA-GERAL-somente-leitura.sql" 2>&1 | grep -c '^E0|')" "12"
+confere "T15.8 executar o 46 não abre identificador de escrita (pg_current_xact_id_if_assigned continua NULL)" "$(su postgres -c "psql -X -q -At -d $DB -c 'begin' -f $TMP/46-seguranca-AUDITORIA-GERAL-somente-leitura.sql -c 'select coalesce(pg_current_xact_id_if_assigned()::text, chr(78)||chr(85)||chr(76)||chr(76))' -c 'rollback'" 2>&1 | tail -1)" "NULL"
+# o texto pode chegar ao editor sem quebras de linha, com CRLF ou sem comentários: o resultado tem de ser o MESMO
+REF=$(sup 46-seguranca-AUDITORIA-GERAL-somente-leitura.sql | md5sum)
+python3 -c "import re,sys; s=open(sys.argv[1]).read(); open(sys.argv[2],'w').write(s.replace(chr(10),' ')); open(sys.argv[3],'w').write(s.replace(chr(10),chr(13)+chr(10))); open(sys.argv[4],'w').write(re.sub(r'/[*].*?[*]/','',s,flags=re.S))" $TMP/46-seguranca-AUDITORIA-GERAL-somente-leitura.sql $TMP/46-uma-linha.sql $TMP/46-crlf.sql $TMP/46-sem-coment.sql; chmod a+r $TMP/46-*.sql
+confere "T15.16 46 colado SEM quebras de linha dá o mesmo resultado" "$(sup 46-uma-linha.sql | md5sum)" "$REF"
+confere "T15.17 46 com quebras de linha do Windows (CRLF) dá o mesmo resultado" "$(sup 46-crlf.sql | md5sum)" "$REF"
+confere "T15.18 46 sem os comentários dá o mesmo resultado" "$(sup 46-sem-coment.sql | md5sum)" "$REF"
 contem "T15.9 46b como comando único: SET TRANSACTION READ ONLY + fingir sessões funciona" "$(sup 46b-seguranca-CONFERIR-FUNCAO-EMPRESA-somente-leitura.sql)" "4 login(s) ativo(s) conferido(s); minha_empresa_id errada em 0"
 { sed -n '1,/^set transaction read only;/p' $TMP/46b-seguranca-CONFERIR-FUNCAO-EMPRESA-somente-leitura.sql; echo "update public.users set role = 'x';"; sed -n '/^set transaction read only;/,$p' $TMP/46b-seguranca-CONFERIR-FUNCAO-EMPRESA-somente-leitura.sql | tail -n +2; } > $TMP/46b-com-escrita.sql; chmod a+r $TMP/46b-com-escrita.sql
 contem "T15.10 escrita injetada no 46b também é RECUSADA" "$(sup 46b-com-escrita.sql)" "cannot execute UPDATE in a read-only transaction"

@@ -1,4 +1,4 @@
-RESULTADO — testes dos SQL 46/46b/47/47-reverter (Etapa 0.11) — PostgreSQL 16.15 LOCAL, banco SIMULADO. Gerado em 12/12/2026 18:25.
+RESULTADO — testes dos SQL 46/46b/47/47-reverter (Etapa 0.11) — PostgreSQL 16.15 LOCAL, banco SIMULADO. Gerado em 13/12/2026 10:50.
 == base: Supabase simulado (pior estado plausível) + SQL 33 original
 == T1 — auditoria 46 ANTES acha cada problema
   OK    T1 M05 = false (problema detectado)
@@ -82,6 +82,8 @@ RESULTADO — testes dos SQL 46/46b/47/47-reverter (Etapa 0.11) — PostgreSQL 1
   OK    T4.19 navegador NÃO chama a função P13 direto
   OK    T4.20 RPC do ERP (fin_ajustar_saldo) continua: conta da própria empresa
   OK    T4.21 RPC do ERP não mexe na conta de outra empresa
+  OK    T4.20b RPC chamada como o ERP publicado chama (parâmetros nomeados p_conta_id/p_valor)
+  OK    T4.20c o 47 NÃO retira EXECUTE de authenticated em fin_ajustar_saldo (o ERP depende dela)
   OK    T4.22 login antigo (chave pública) ainda funciona enquanto houver usuário antigo
   OK    T4.23 chave pública ainda lê o status da empresa (empresaSemAcesso do login antigo)
   OK    T4.24 chave pública NÃO grava em empresas
@@ -266,17 +268,20 @@ RESULTADO — testes dos SQL 46/46b/47/47-reverter (Etapa 0.11) — PostgreSQL 1
   OK    T14.9 detalhe D7 marca o repasse de users como 'sim (bloqueia o 47)'
   OK    T14.10 e o 47 aborta nesse caso
   OK    T14.11 46 (com X02a/X02b e detalhe D7) também roda dentro de uma transação READ ONLY EXTERNA (aberta pelo teste)
-  OK    T14.12 46 sem comando de escrita (o único SET é o 'set transaction read only')
+  OK    T14.12 46 sem comando de escrita e sem SET/DO/CALL/COPY/LOCK (só SELECT)
   OK    T14.13 saída do 46 sem token nem senha
-== T15 — Revisão 4: o PRÓPRIO 46/46b impõe SOMENTE LEITURA, no modo de execução do SQL Editor do Supabase
+== T15 — Revisões 4/4.2: 46 = UM SELECT robusto ao jeito de colar/enviar; 46b impõe SOMENTE LEITURA (modo SQL Editor)
   OK    T15.1 46 como comando único (Supabase): sem erro e sem aviso
   OK    T15.2 o ÚNICO resultado traz o checklist inteiro (E0, M, U, EM, F, P, X, R, C, AG)
   OK    T15.3 e também os detalhes (antigas consultas 2–4) na mesma tabela
   OK    T15.4 E0 completo na tabela única (12 itens)
-  OK    T15.5 o arquivo tem exatamente 2 comandos (SET + SELECT)
-  OK    T15.6 o 1º comando é 'set transaction read only'
-  OK    T15.7 escrita injetada no 46 é RECUSADA pelo próprio arquivo (read-only)
-  OK    T15.8 nada gravado
+  OK    T15.5 o arquivo é UM único comando (um só ';', no fim)
+  OK    T15.6 robusto: sem comentário de linha, sem ';' dentro de texto, sem barra invertida, com LIMIT explícito no fim
+  OK    T15.7 roda numa sessão em que TODA transação é somente leitura (default_transaction_read_only=on)
+  OK    T15.8 executar o 46 não abre identificador de escrita (pg_current_xact_id_if_assigned continua NULL)
+  OK    T15.16 46 colado SEM quebras de linha dá o mesmo resultado
+  OK    T15.17 46 com quebras de linha do Windows (CRLF) dá o mesmo resultado
+  OK    T15.18 46 sem os comentários dá o mesmo resultado
   OK    T15.9 46b como comando único: SET TRANSACTION READ ONLY + fingir sessões funciona
   OK    T15.10 escrita injetada no 46b também é RECUSADA
   OK    T15.11 nada alterado em users
@@ -285,4 +290,4 @@ RESULTADO — testes dos SQL 46/46b/47/47-reverter (Etapa 0.11) — PostgreSQL 1
   OK    T15.15 D3 mostra só nome, segurança, search_path, retorno e permissões
   OK    T15.12 com o 47 aplicado, o 46 (comando único) continua respondendo
 
-TOTAL: 268 OK, 0 falha(s)
+TOTAL: 273 OK, 0 falha(s)
