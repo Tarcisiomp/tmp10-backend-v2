@@ -3084,5 +3084,12 @@ app.use(criarRotasComandos({ sb, env: process.env, servicos: { inteligencia: int
 require('./src/comandos/integracaoTestemunha').instalarTestemunha({ app, cron, rotinas, sb, axios, exigirAdmin, envioPush,
   env: process.env, instancia: process.env.RAILWAY_REPLICA_ID || undefined })
 
+// ── CENTRAL DE PROMOÇÕES (src/promocoes/) — DESLIGADA por padrão (PROMOCOES_HABILITADO=1 só depois do SQL 50)
+// Mesmas empresas da Central de Comandos; ATIVAR passa pela Central (PIN + Testemunha) e, nesta etapa, só SIMULA.
+// Lê o Mercado Livre pelo getToken/cofre já existentes; nenhuma rota envia promoção ao Mercado Livre.
+const { criarRotasPromocoes } = require('./src/promocoes/rotas')
+app.use(criarRotasPromocoes({ sb, env: process.env, http: axios, getToken, urlItensML, entradasItensML,
+  servicos: { inteligencia: inteligencia.servico }, envioPush }))
+
 // Exportado só para os testes automáticos (test/). Não muda o funcionamento do servidor.
 module.exports = app
