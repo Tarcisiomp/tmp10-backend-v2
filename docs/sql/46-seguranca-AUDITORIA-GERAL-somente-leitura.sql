@@ -1,28 +1,17 @@
--- ============================================================================================================
--- TMP10 — ETAPA 0.11 — AUDITORIA GERAL DE SEGURANÇA. SOMENTE LEITURA. Nenhum token, senha ou dado de cliente é mostrado.
--- ATENÇÃO À NUMERAÇÃO: 40 a 45 são da Etapa 1 (TMP10-Etapa1/sql — Central e Testemunha). Estes são 46, 46b e 47.
--- ============================================================================================================
--- Substitui, numa execução só, a 1ª consulta do SQL 35 e acrescenta: metas_financeiras, users, empresas, funções
--- tmp10_seg, funções P13, RLS das tabelas de public, cofre/Etapa 0.10, agendamentos no banco e permissões POR COLUNA.
--- Todos os itens de escrita/leitura consideram o acesso EFETIVO (tabela + coluna + PUBLIC), não só o da tabela.
--- Só SELECT. Pode rodar quantas vezes quiser (antes e depois do SQL 47).
---
--- EXECUÇÃO (Revisão 4): o arquivo tem SÓ DOIS comandos — "set transaction read only;" e UM select. O SQL Editor do
--- Supabase envia o texto inteiro de uma vez (uma transação implícita) e mostra só o ÚLTIMO resultado; por isso:
---   • a 1ª linha torna a transação SOMENTE LEITURA: qualquer escrita seria recusada pelo próprio banco;
---   • tudo (checklist + detalhes) sai numa ÚNICA tabela, que é o resultado visível. Use "Download CSV" para me enviar.
---   • NÃO use BEGIN/COMMIT aqui (o último resultado viraria o COMMIT e nada apareceria).
--- COMO LER (colunas: secao | item | ok | esperado_agora | detalhe):
---   ok = true  → seguro;  ok = false → precisa de atenção;  ok vazio (null) → objeto não existe neste banco.
---   "esperado_agora" diz o que é normal ANTES do SQL 47 ("true", "false" ou "informativo").
---   Linhas E0…AG = checklist. Linhas "D2 tabela" … "D7 repasse" = detalhes (antigas consultas 2 a 7).
---   Me envie a tabela inteira (Download CSV).
--- ============================================================================================================
+/* ============================================================================================================
+   TMP10 - ETAPA 0.11 - SQL 46 - AUDITORIA GERAL DE SEGURANCA - REVISAO 4.2 (versao para o SQL Editor do Supabase)
+   SOMENTE LEITURA: e UM UNICO comando SELECT (WITH ... SELECT). Nao ha INSERT, UPDATE, DELETE, DDL, GRANT, REVOKE,
+   SET, DO, CALL nem chamada de funcao do TMP10: so leitura do catalogo do PostgreSQL. Nenhum token, senha ou dado
+   de cliente e exibido. A secao D3 mostra so metadados das funcoes (sem o codigo).
 
+   COMO RODAR: cole o arquivo inteiro numa consulta nova e clique em Run. Sai UMA tabela com as colunas
+   secao | item | ok | esperado_agora | detalhe. Linhas E0..AG = checklist. "D2 tabela".."D7 repasse" = detalhes.
+   ok = true (seguro), false (atencao), vazio (objeto nao existe). Baixe com "Download CSV".
 
-set transaction read only;   -- 1º comando: a transação inteira fica SOMENTE LEITURA (o banco recusa qualquer escrita)
-
--- ÚNICO resultado: checklist + detalhes
+   Formato robusto (R4.2): sem comentario de linha (so comentarios de bloco como este), sem ponto e virgula dentro
+   de textos, sem barra invertida e com LIMIT explicito no fim (o editor nao acrescenta o LIMIT 100 dele).
+   ============================================================================================================ */
+/* ÚNICO resultado: checklist + detalhes */
 with
 erp_empresas(col) as (values ('caixa_saldo_inicial'), ('revenda_chave_pix_recebimento'), ('revenda_custo_maquininha_parcelas'),
   ('revenda_desconto_avista'), ('revenda_logo_url'), ('revenda_max_parcelas_cartao'), ('revenda_percentual_nf'), ('revenda_prazos_dias'),
@@ -33,13 +22,13 @@ fn as (
   select p.oid, n.nspname, p.proname, p.prosecdef, p.proconfig, p.prorettype, pg_get_functiondef(p.oid) as def,
          coalesce(p.proacl, acldefault('f', p.proowner)) as acl
   from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-  where p.prokind = 'f' and (n.nspname = 'tmp10_seg' or (n.nspname = 'public' and (p.proname like 'p13\_%' or p.proname = 'fin_ajustar_saldo')))
+  where p.prokind = 'f' and (n.nspname = 'tmp10_seg' or (n.nspname = 'public' and (left(p.proname, 4) = 'p13_' or p.proname = 'fin_ajustar_saldo')))
 ),
 fn_exec as (
   select f.nspname, f.proname, case when a.grantee = 0 then 'PUBLIC' else pg_get_userbyid(a.grantee) end as papel
   from fn f cross join lateral aclexplode(f.acl) a where a.privilege_type = 'EXECUTE'
 ),
-rep as (   -- permissões REPASSADAS por anon/authenticated (concedente) em objetos de public
+rep as (   /* permissões REPASSADAS por anon/authenticated (concedente) em objetos de public */
   select c.relname::text as objeto, 'tabela' as tipo, a.privilege_type as privilegio, pg_get_userbyid(a.grantor) as concedente,
          case when a.grantee = 0 then 'PUBLIC' else pg_get_userbyid(a.grantee) end as beneficiario,
          c.relname in ('users', 'empresas', 'metas_financeiras') as escopo_47
@@ -52,7 +41,7 @@ rep as (   -- permissões REPASSADAS por anon/authenticated (concedente) em obje
   where n.nspname = 'public' and at.attnum > 0 and pg_get_userbyid(a.grantor) in ('anon', 'authenticated')
   union all
   select p.proname || '()', 'funcao', a.privilege_type, pg_get_userbyid(a.grantor),
-         case when a.grantee = 0 then 'PUBLIC' else pg_get_userbyid(a.grantee) end, p.proname like 'p13\_%' and p.prorettype = 'trigger'::regtype
+         case when a.grantee = 0 then 'PUBLIC' else pg_get_userbyid(a.grantee) end, left(p.proname, 4) = 'p13_' and p.prorettype = 'trigger'::regtype
   from pg_proc p join pg_namespace n on n.oid = p.pronamespace cross join lateral aclexplode(p.proacl) a
   where n.nspname = 'public' and pg_get_userbyid(a.grantor) in ('anon', 'authenticated')
 ),
@@ -63,7 +52,7 @@ tabs as (
   where n.nspname = 'public' and c.relkind in ('r', 'p')
 ),
 checklist as (
--- ── E0: Etapa 0 — a 1ª consulta do SQL 35 (mesmos 12 itens) ──
+/* ── E0: Etapa 0 — a 1ª consulta do SQL 35 (mesmos 12 itens) ── */
 select 'E0' as secao, 'E01 clientes_saas: RLS ligado' as item, (select relrowsecurity from pg_class where oid = to_regclass('public.clientes_saas')) as ok, 'true' as esperado_agora, null::text as detalhe
 union all select 'E0', 'E02 clientes_saas: sem acesso do navegador', not exists (select 1 from information_schema.role_table_grants where table_schema = 'public' and table_name = 'clientes_saas' and grantee in ('anon', 'authenticated')), 'true', null
 union all select 'E0', 'E03 cofre: tabela existe', to_regclass('public.ml_account_tokens') is not null, 'true', null
@@ -77,7 +66,7 @@ union all select 'E0', 'E10 ml_accounts: nenhum token real na tabela (fase final
 union all select 'E0', 'E11 ml_accounts: todo marcador de ACCESS tem access cifrado no cofre', not exists (select 1 from public.ml_accounts a where a.access_token = '[protegido-no-cofre]' and not exists (select 1 from public.ml_account_tokens t where t.ml_account_id = a.id and t.access_token_cifrado is not null)), 'true', null
 union all select 'E0', 'E12 ml_accounts: todo marcador de REFRESH tem refresh cifrado no cofre', not exists (select 1 from public.ml_accounts a where a.refresh_token = '[protegido-no-cofre]' and not exists (select 1 from public.ml_account_tokens t where t.ml_account_id = a.id and t.refresh_token_cifrado is not null)), 'true', null
 
--- ── M: metas_financeiras ──
+/* ── M: metas_financeiras ── */
 union all select 'M', 'M01 metas: RLS ligado', (select rls from tabs where relname = 'metas_financeiras'), 'true', null
 union all select 'M', 'M02 metas: exatamente 1 política', (select count(*) = 1 from pol where tablename = 'metas_financeiras'), 'true', (select string_agg(policyname || ' [' || cmd || ']', ', ') from pol where tablename = 'metas_financeiras')
 union all select 'M', 'M03 metas: nenhuma política para anon/public', not exists (select 1 from pol where tablename = 'metas_financeiras' and (roles && array['anon', 'public']::name[])), 'true', null
@@ -90,12 +79,12 @@ union all select 'M', 'M09 metas: sem gatilho, visão ou publicação realtime',
   and not exists (select 1 from pg_depend d join pg_rewrite r on r.oid = d.objid where d.refobjid = to_regclass('public.metas_financeiras') and r.ev_class <> d.refobjid)
   and not exists (select 1 from pg_publication_tables where schemaname = 'public' and tablename = 'metas_financeiras'), 'true', null
 
--- ── U: users ──
+/* ── U: users ── */
 union all select 'U', 'U01 users: RLS ligado', (select rls from tabs where relname = 'users'), 'true', null
-union all select 'U', 'U02 users: chave pública (anon) NÃO lê a coluna password', not coalesce(has_column_privilege('anon', to_regclass('public.users'), 'password', 'SELECT'), false), 'a conferir', 'se false: olhe U11 e a consulta 4 (políticas de anon)'
+union all select 'U', 'U02 users: chave pública (anon) NÃO lê a coluna password', not coalesce(has_column_privilege('anon', to_regclass('public.users'), 'password', 'SELECT'), false), 'a conferir', 'se false: olhe U11 e o detalhe D4 (políticas)'
 union all select 'U', 'U03 users: nenhuma política deixa anon ler linhas', not exists (select 1 from pol where tablename = 'users' and (roles && array['anon', 'public']::name[]) and cmd in ('SELECT', 'ALL')), 'a conferir', (select string_agg(policyname || ': ' || coalesce(qual, ''), ' | ') from pol where tablename = 'users' and (roles && array['anon', 'public']::name[]))
 union all select 'U', 'U04 users: navegador logado (authenticated) NÃO lê a coluna password', not coalesce(has_column_privilege('authenticated', to_regclass('public.users'), 'password', 'SELECT'), false), 'false (fecha no SQL 47)', null
-union all select 'U', 'U05 users: navegador (anon/authenticated) sem INSERT/UPDATE/DELETE, nem por coluna (o ERP só lê; quem grava é o backend)',
+union all select 'U', 'U05 users: navegador (anon/authenticated) sem INSERT/UPDATE/DELETE, nem por coluna (o ERP só lê, quem grava é o backend)',
   not coalesce(has_any_column_privilege('authenticated', to_regclass('public.users'), 'INSERT,UPDATE'), false) and not coalesce(has_table_privilege('authenticated', to_regclass('public.users'), 'DELETE,TRUNCATE'), false)
   and not coalesce(has_any_column_privilege('anon', to_regclass('public.users'), 'INSERT,UPDATE'), false) and not coalesce(has_table_privilege('anon', to_regclass('public.users'), 'DELETE,TRUNCATE'), false), 'a conferir',
   (select string_agg(distinct r || ':' || pv || '(' || a.attname || ')', ', ') from pg_attribute a, unnest(array['anon','authenticated']) r, unnest(array['INSERT','UPDATE']) pv
@@ -103,7 +92,7 @@ union all select 'U', 'U05 users: navegador (anon/authenticated) sem INSERT/UPDA
 union all select 'U', 'U06 users: navegador NÃO consegue trocar empresa_id/auth_id/role/active/is_vendedor_externo',
   not exists (select 1 from pg_attribute a where a.attrelid = to_regclass('public.users') and a.attname in ('empresa_id', 'auth_id', 'role', 'active', 'is_vendedor_externo') and not a.attisdropped
               and (has_column_privilege('authenticated', a.attrelid, a.attname, 'UPDATE') or has_column_privilege('anon', a.attrelid, a.attname, 'UPDATE'))),
-  'a conferir — se false, ver U12 e consulta 4', (select string_agg(a.attname, ', ') from pg_attribute a where a.attrelid = to_regclass('public.users') and a.attname in ('empresa_id', 'auth_id', 'role', 'active', 'is_vendedor_externo') and not a.attisdropped and has_column_privilege('authenticated', a.attrelid, a.attname, 'UPDATE'))
+  'a conferir — se false, ver U12 e detalhe D4', (select string_agg(a.attname, ', ') from pg_attribute a where a.attrelid = to_regclass('public.users') and a.attname in ('empresa_id', 'auth_id', 'role', 'active', 'is_vendedor_externo') and not a.attisdropped and has_column_privilege('authenticated', a.attrelid, a.attname, 'UPDATE'))
 union all select 'U', 'U07 users: auth_id nunca repetido', not exists (select 1 from public.users where auth_id is not null group by auth_id having count(*) > 1), 'true', null
 union all select 'U', 'U08 users: nenhum usuário ATIVO com login e sem empresa', not exists (select 1 from public.users where active and auth_id is not null and empresa_id is null), 'true', null
 union all select 'U', 'U09 users (informativo): usuários ATIVOS ainda no login antigo (sem auth_id)', (select count(*) = 0 from public.users where active and auth_id is null), 'informativo', (select count(*)::text || ' usuário(s)' from public.users where active and auth_id is null)
@@ -113,7 +102,7 @@ union all select 'U', 'U11 users: anon lê password E existe política de anon (
 union all select 'U', 'U12 users: alguma política de UPDATE/ALL do navegador sem trava de empresa no WITH CHECK',
   not exists (select 1 from pol where tablename = 'users' and cmd in ('UPDATE', 'ALL') and (roles && array['authenticated', 'anon', 'public']::name[]) and coalesce(with_check, qual, '') not ilike '%minha_empresa_id%'), 'a conferir', null
 
--- ── EM: empresas (o ERP altera só 13 colunas de configuração) ──
+/* ── EM: empresas (o ERP altera só 13 colunas de configuração) ── */
 union all select 'EM', 'EM01 empresas: navegador NÃO altera colunas fora das 13 usadas pelo ERP (status, plano, trial, vencimento, módulos…)',
   not exists (select 1 from pg_attribute a where a.attrelid = to_regclass('public.empresas') and a.attnum > 0 and not a.attisdropped
               and a.attname not in (select col from erp_empresas) and has_column_privilege('authenticated', a.attrelid, a.attname, 'UPDATE')),
@@ -122,7 +111,7 @@ union all select 'EM', 'EM02 empresas: navegador logado sem INSERT (nem por colu
 union all select 'EM', 'EM03 empresas: chave pública (anon) sem nenhuma escrita, nem por coluna', not coalesce(has_any_column_privilege('anon', to_regclass('public.empresas'), 'INSERT,UPDATE'), false) and not coalesce(has_table_privilege('anon', to_regclass('public.empresas'), 'DELETE,TRUNCATE'), false), 'a conferir', null
 union all select 'EM', 'EM04 empresas: RLS ligado', (select rls from tabs where relname = 'empresas'), 'true', null
 
--- ── F: funções de segurança ──
+/* ── F: funções de segurança ── */
 union all select 'F', 'F01 tmp10_seg.minha_empresa_id() existe', exists (select 1 from fn where nspname = 'tmp10_seg' and proname = 'minha_empresa_id'), 'true', null
 union all select 'F', 'F02 minha_empresa_id() identifica pela sessão (usa auth.uid())', (select bool_or(def ilike '%auth.uid()%') from fn where nspname = 'tmp10_seg' and proname = 'minha_empresa_id'), 'true', null
 union all select 'F', 'F03 minha_empresa_id() ignora usuário inativo (filtra active)', (select bool_or(def ilike '%active%') from fn where nspname = 'tmp10_seg' and proname = 'minha_empresa_id'), 'a conferir', null
@@ -131,72 +120,72 @@ union all select 'F', 'F05 toda função SECURITY DEFINER de tmp10_seg/P13/fin_a
   not exists (select 1 from fn where prosecdef and not exists (select 1 from unnest(coalesce(proconfig, '{}')) c where c like 'search_path=%')), 'a conferir', (select string_agg(nspname || '.' || proname, ', ') from fn where prosecdef and not exists (select 1 from unnest(coalesce(proconfig, '{}')) c where c like 'search_path=%'))
 union all select 'F', 'F06 fin_ajustar_saldo (única RPC do ERP) confere a empresa da sessão', (select bool_or(def ilike '%minha_empresa_id%' or def ilike '%auth.uid()%') from fn where proname = 'fin_ajustar_saldo'), 'a conferir', (select case when bool_or(prosecdef) then 'SECURITY DEFINER' else 'invoker (sujeita ao RLS)' end from fn where proname = 'fin_ajustar_saldo')
 
--- ── P: funções P13 ──
-union all select 'P', 'P01 funções p13_* são todas de gatilho (não feitas para chamada direta)', (select bool_and(prorettype = 'trigger'::regtype) from fn where proname like 'p13\_%'), 'true', (select string_agg(proname, ', ') from fn where proname like 'p13\_%')
-union all select 'P', 'P02 chave pública (anon/PUBLIC) NÃO executa funções p13_*', not exists (select 1 from fn_exec where proname like 'p13\_%' and papel in ('PUBLIC', 'anon')), 'false (fecha no SQL 47)', (select string_agg(distinct proname || '→' || papel, ', ') from fn_exec where proname like 'p13\_%' and papel in ('PUBLIC', 'anon', 'authenticated'))
-union all select 'P', 'P03 navegador logado NÃO executa funções p13_*', not exists (select 1 from fn_exec where proname like 'p13\_%' and papel = 'authenticated'), 'a conferir (fecha no SQL 47)', null
+/* ── P: funções P13 ── */
+union all select 'P', 'P01 funções p13_* são todas de gatilho (não feitas para chamada direta)', (select bool_and(prorettype = 'trigger'::regtype) from fn where left(proname, 4) = 'p13_'), 'true', (select string_agg(proname, ', ') from fn where left(proname, 4) = 'p13_')
+union all select 'P', 'P02 chave pública (anon/PUBLIC) NÃO executa funções p13_*', not exists (select 1 from fn_exec where left(proname, 4) = 'p13_' and papel in ('PUBLIC', 'anon')), 'false (fecha no SQL 47)', (select string_agg(distinct proname || '→' || papel, ', ') from fn_exec where left(proname, 4) = 'p13_' and papel in ('PUBLIC', 'anon', 'authenticated'))
+union all select 'P', 'P03 navegador logado NÃO executa funções p13_*', not exists (select 1 from fn_exec where left(proname, 4) = 'p13_' and papel = 'authenticated'), 'a conferir (fecha no SQL 47)', null
 
--- ── X: permissões POR COLUNA (o REVOKE de tabela não retira as concedidas por outro papel) ──
+/* ── X: permissões POR COLUNA (o REVOKE de tabela não retira as concedidas por outro papel) ── */
 union all select 'X', 'X01 nenhuma permissão por coluna para anon/authenticated/PUBLIC em users, empresas e metas concedida por papel diferente do dono',
   not exists (select 1 from pg_attribute at join pg_class c on c.oid = at.attrelid cross join lateral aclexplode(at.attacl) a
               where at.attrelid in (to_regclass('public.users'), to_regclass('public.empresas'), to_regclass('public.metas_financeiras')) and at.attnum > 0
-                and (a.grantee = 0 or pg_get_userbyid(a.grantee) in ('anon', 'authenticated')) and a.grantor <> c.relowner), 'a conferir — se false, ver consulta 6',
+                and (a.grantee = 0 or pg_get_userbyid(a.grantee) in ('anon', 'authenticated')) and a.grantor <> c.relowner), 'a conferir — se false, ver detalhe D6',
   (select string_agg(distinct c.relname || '.' || at.attname || ' ' || a.privilege_type || ' por ' || pg_get_userbyid(a.grantor), ', ') from pg_attribute at join pg_class c on c.oid = at.attrelid cross join lateral aclexplode(at.attacl) a
    where at.attrelid in (to_regclass('public.users'), to_regclass('public.empresas'), to_regclass('public.metas_financeiras')) and at.attnum > 0
      and (a.grantee = 0 or pg_get_userbyid(a.grantee) in ('anon', 'authenticated')) and a.grantor <> c.relowner)
 union all select 'X', 'X02a (BLOQUEIA o 47) anon/authenticated NÃO repassaram permissão nos objetos que o 47 altera (users, empresas, metas_financeiras, funções p13_*)',
-  not exists (select 1 from rep where escopo_47), 'true — se false, o 47 aborta (sem CASCADE); ver consulta 7',
-  (select string_agg(objeto || ' ' || privilegio || ' de ' || concedente || ' para ' || beneficiario, '; ') from rep where escopo_47)
+  not exists (select 1 from rep where escopo_47), 'true — se false, o 47 aborta (sem CASCADE), ver detalhe D7',
+  (select string_agg(objeto || ' ' || privilegio || ' de ' || concedente || ' para ' || beneficiario, chr(59) || ' ') from rep where escopo_47)
 union all select 'X', 'X02b (informativo, NÃO bloqueia o 47) repasses de anon/authenticated em OUTROS objetos de public',
-  not exists (select 1 from rep where not escopo_47), 'informativo — ver consulta 7', (select count(*)::text || ' repasse(s)' from rep where not escopo_47)
+  not exists (select 1 from rep where not escopo_47), 'informativo — ver detalhe D7', (select count(*)::text || ' repasse(s)' from rep where not escopo_47)
 
--- ── R: RLS das tabelas de public ──
+/* ── R: RLS das tabelas de public ── */
 union all select 'R', 'R01 toda tabela de public com RLS ligado', not exists (select 1 from tabs where not rls), 'a conferir', (select count(*)::text || ' de ' || (select count(*) from tabs) || ' sem RLS: ' || coalesce(string_agg(relname, ', '), '-') from tabs where not rls)
 union all select 'R', 'R02 nenhuma política com regra aberta (true) para o navegador', not exists (select 1 from pol where (qual = 'true' or with_check = 'true') and (roles && array['anon', 'authenticated', 'public']::name[])), 'a conferir', (select string_agg(tablename || '.' || policyname, ', ') from pol where (qual = 'true' or with_check = 'true') and (roles && array['anon', 'authenticated', 'public']::name[]))
 union all select 'R', 'R03 toda política de tabela COM empresa_id usa minha_empresa_id()', not exists (select 1 from pol p join tabs t on t.relname = p.tablename where t.tem_empresa and p.permissive = 'PERMISSIVE' and (p.roles && array['anon', 'authenticated', 'public']::name[]) and coalesce(p.qual, '') || coalesce(p.with_check, '') not ilike '%minha_empresa_id%'), 'a conferir', (select string_agg(p.tablename || '.' || p.policyname, ', ') from pol p join tabs t on t.relname = p.tablename where t.tem_empresa and p.permissive = 'PERMISSIVE' and (p.roles && array['anon', 'authenticated', 'public']::name[]) and coalesce(p.qual, '') || coalesce(p.with_check, '') not ilike '%minha_empresa_id%')
 union all select 'R', 'R04 nenhuma política para o papel "public" (vale também para a chave anônima)', not exists (select 1 from pol where roles && array['public']::name[]), 'a conferir', (select string_agg(tablename || '.' || policyname, ', ') from pol where roles && array['public']::name[])
 union all select 'R', 'R05 (informativo) tabelas com RLS forçado', true, 'informativo', (select count(*)::text from tabs where forcado)
 
--- ── C: cofre / Etapa 0.10 ──
+/* ── C: cofre / Etapa 0.10 ── */
 union all select 'C', 'C01 tabelas de controle da 0.10 criadas (SQL 38)', to_regclass('public.ml_token_migracoes') is not null and to_regclass('public.ml_token_migracao_eventos') is not null, 'informativo (só depois do SQL 38)', null
 union all select 'C', 'C02 navegador logado ainda LÊ tokens em ml_accounts (pendência conhecida: fecha no modo cofre)', not coalesce(has_column_privilege('authenticated', to_regclass('public.ml_accounts'), 'access_token', 'SELECT'), false), 'false (pendência da migração)', null
 union all select 'C', 'C03 chave pública (anon) sem acesso a ml_accounts (tabela OU coluna)', not coalesce(has_table_privilege('anon', to_regclass('public.ml_accounts'), 'SELECT,INSERT,UPDATE,DELETE'), false) and not coalesce(has_any_column_privilege('anon', to_regclass('public.ml_accounts'), 'SELECT,INSERT,UPDATE'), false), 'true', null
 union all select 'C', 'C04 cofre: navegador sem NENHUM privilégio, nem por coluna', not coalesce(has_any_column_privilege('anon', to_regclass('public.ml_account_tokens'), 'SELECT,INSERT,UPDATE,REFERENCES'), false) and not coalesce(has_any_column_privilege('authenticated', to_regclass('public.ml_account_tokens'), 'SELECT,INSERT,UPDATE,REFERENCES'), false), 'true', null
 union all select 'C', 'C05 clientes_saas: navegador sem NENHUM privilégio, nem por coluna', not coalesce(has_any_column_privilege('anon', to_regclass('public.clientes_saas'), 'SELECT,INSERT,UPDATE,REFERENCES'), false) and not coalesce(has_any_column_privilege('authenticated', to_regclass('public.clientes_saas'), 'SELECT,INSERT,UPDATE,REFERENCES'), false), 'true', null
 
--- ── AG: agendamentos e chamadas automáticas dentro do banco ──
+/* ── AG: agendamentos e chamadas automáticas dentro do banco ── */
 union all select 'AG', 'AG01 (informativo) extensões de agendamento/HTTP instaladas', true, 'informativo', (select coalesce(string_agg(extname || ' ' || extversion, ', '), 'nenhuma') from pg_extension where extname in ('pg_cron', 'pg_net', 'http', 'pg_timetable', 'pgmq'))
 union all select 'AG', 'AG02 nenhum gatilho chama HTTP/webhook (pg_net, http, supabase_functions)', not exists (select 1 from pg_trigger t join pg_proc p on p.oid = t.tgfoid where not t.tgisinternal and (p.prosrc ilike '%net.http%' or p.prosrc ilike '%http_post%' or p.prosrc ilike '%http_get%' or p.proname = 'http_request')), 'a conferir', (select string_agg(t.tgrelid::regclass::text || '.' || t.tgname, ', ') from pg_trigger t join pg_proc p on p.oid = t.tgfoid where not t.tgisinternal and (p.prosrc ilike '%net.http%' or p.prosrc ilike '%http_post%' or p.prosrc ilike '%http_get%' or p.proname = 'http_request'))
-union all select 'AG', 'AG03 (informativo) Database Webhooks do Supabase cadastrados', true, 'informativo', case when to_regclass('supabase_functions.hooks') is null then 'nenhum (tabela não existe)' else 'existe supabase_functions.hooks — ver consulta 5' end
+union all select 'AG', 'AG03 (informativo) Database Webhooks do Supabase cadastrados', true, 'informativo', case when to_regclass('supabase_functions.hooks') is null then 'nenhum (tabela não existe)' else 'existe supabase_functions.hooks — ver detalhe D5' end
 union all select 'AG', 'AG04 nenhum gatilho de evento (event trigger) fora dos do próprio Supabase', not exists (select 1 from pg_event_trigger e where pg_get_userbyid(e.evtowner) <> 'supabase_admin'), 'informativo', (select string_agg(evtname || ' (' || pg_get_userbyid(evtowner) || ')', ', ') from pg_event_trigger)
 ),
--- ── Detalhes (antigas consultas 2 a 7), no mesmo formato de colunas ──
-d2 as (   -- tabelas de public: RLS, políticas e acesso do navegador
+/* ── Detalhes (antigas consultas 2 a 7), no mesmo formato de colunas ── */
+d2 as (   /* tabelas de public: RLS, políticas e acesso do navegador */
   select 'D2 tabela' as secao, t.relname::text as item, null::boolean as ok, ''::text as esperado_agora,
-         'rls=' || t.rls || '; rls_forcado=' || t.forcado || '; tem_empresa_id=' || t.tem_empresa
-         || '; politicas=' || (select count(*) from pol p where p.tablename = t.relname)
-         || ' [' || coalesce((select string_agg(p.policyname || ' ' || p.cmd || ' ' || array_to_string(p.roles, '/'), '; ') from pol p where p.tablename = t.relname), '') || ']'
-         || '; bloqueia_vendedor_externo=' || coalesce((select bool_or(coalesce(p.qual, '') || coalesce(p.with_check, '') ilike '%sou_vendedor_externo%') from pol p where p.tablename = t.relname)::text, 'sem política')
-         || '; anon_le=' || has_any_column_privilege('anon', t.oid, 'SELECT')
-         || '; anon_grava=' || (has_any_column_privilege('anon', t.oid, 'INSERT,UPDATE') or has_table_privilege('anon', t.oid, 'DELETE,TRUNCATE'))
-         || '; logado_grava=' || (has_any_column_privilege('authenticated', t.oid, 'INSERT,UPDATE') or has_table_privilege('authenticated', t.oid, 'DELETE')) as detalhe
+         'rls=' || t.rls || chr(59) || ' rls_forcado=' || t.forcado || chr(59) || ' tem_empresa_id=' || t.tem_empresa
+         || chr(59) || ' politicas=' || (select count(*) from pol p where p.tablename = t.relname)
+         || ' [' || coalesce((select string_agg(p.policyname || ' ' || p.cmd || ' ' || array_to_string(p.roles, '/'), chr(59) || ' ') from pol p where p.tablename = t.relname), '') || ']'
+         || chr(59) || ' bloqueia_vendedor_externo=' || coalesce((select bool_or(coalesce(p.qual, '') || coalesce(p.with_check, '') ilike '%sou_vendedor_externo%') from pol p where p.tablename = t.relname)::text, 'sem política')
+         || chr(59) || ' anon_le=' || has_any_column_privilege('anon', t.oid, 'SELECT')
+         || chr(59) || ' anon_grava=' || (has_any_column_privilege('anon', t.oid, 'INSERT,UPDATE') or has_table_privilege('anon', t.oid, 'DELETE,TRUNCATE'))
+         || chr(59) || ' logado_grava=' || (has_any_column_privilege('authenticated', t.oid, 'INSERT,UPDATE') or has_table_privilege('authenticated', t.oid, 'DELETE')) as detalhe
   from tabs t
 ),
-d3 as (   -- funções de segurança, P13 e a RPC do ERP: SÓ metadados (o código das funções NÃO é exibido)
+d3 as (   /* funções de segurança, P13 e a RPC do ERP: SÓ metadados (o código das funções NÃO é exibido) */
   select 'D3 funcao', f.nspname || '.' || f.proname || '(' || pg_get_function_identity_arguments(f.oid) || ')', null::boolean, '',
          'seguranca=' || case when f.prosecdef then 'SECURITY DEFINER' else 'SECURITY INVOKER' end
-         || '; search_path=' || coalesce((select substr(c, 13) from unnest(f.proconfig) c where c like 'search_path=%' limit 1), '(não fixado)')
-         || '; retorna=' || f.prorettype::regtype
-         || '; quem_executa=' || coalesce((select string_agg(e.papel, ', ' order by e.papel) from fn_exec e where e.nspname = f.nspname and e.proname = f.proname), '-')
+         || chr(59) || ' search_path=' || coalesce((select substr(c, 13) from unnest(f.proconfig) c where c like 'search_path=%' limit 1), '(não fixado)')
+         || chr(59) || ' retorna=' || f.prorettype::regtype
+         || chr(59) || ' quem_executa=' || coalesce((select string_agg(e.papel, ', ' order by e.papel) from fn_exec e where e.nspname = f.nspname and e.proname = f.proname), '-')
   from fn f
 ),
-d4 as (   -- políticas de users, empresas e metas_financeiras (texto completo)
+d4 as (   /* políticas de users, empresas e metas_financeiras (texto completo) */
   select 'D4 politica', p.tablename || '.' || p.policyname, null::boolean, '',
-         'permissiva=' || p.permissive || '; papeis=' || array_to_string(p.roles, '/') || '; comando=' || p.cmd
-         || '; using=' || coalesce(p.qual, '-') || '; with_check=' || coalesce(p.with_check, '-')
+         'permissiva=' || p.permissive || chr(59) || ' papeis=' || array_to_string(p.roles, '/') || chr(59) || ' comando=' || p.cmd
+         || chr(59) || ' using=' || coalesce(p.qual, '-') || chr(59) || ' with_check=' || coalesce(p.with_check, '-')
   from pol p where p.tablename in ('users', 'empresas', 'metas_financeiras')
 ),
-d5 as (   -- agendamentos dentro do banco (o pg_cron não existe; aqui ficam as outras formas)
+d5 as (   /* agendamentos dentro do banco (o pg_cron não existe; aqui ficam as outras formas) */
   select 'D5 agendamento', 'extensão: ' || extname, null::boolean, '', 'versão ' || extversion from pg_extension where extname in ('pg_cron', 'pg_net', 'http', 'pg_timetable', 'pgmq')
   union all select 'D5 agendamento', 'esquema: ' || nspname, null, '', 'existe' from pg_namespace where nspname in ('cron', 'net', 'supabase_functions', 'pgmq')
   union all select 'D5 agendamento', 'gatilho que chama HTTP: ' || t.tgrelid::regclass || '.' || t.tgname, null, '', p.proname
@@ -204,17 +193,17 @@ d5 as (   -- agendamentos dentro do banco (o pg_cron não existe; aqui ficam as 
     where not t.tgisinternal and (p.prosrc ilike '%net.http%' or p.prosrc ilike '%http_post%' or p.prosrc ilike '%http_get%' or p.proname = 'http_request')
   union all select 'D5 agendamento', 'event trigger: ' || evtname, null, '', evtevent || ' / ' || pg_get_userbyid(evtowner) from pg_event_trigger
 ),
-d6 as (   -- permissões POR COLUNA dos papéis do navegador em users, empresas e metas (com o concedente)
+d6 as (   /* permissões POR COLUNA dos papéis do navegador em users, empresas e metas (com o concedente) */
   select 'D6 coluna', c.relname || '.' || at.attname, null::boolean, '',
-         'papel=' || case when a.grantee = 0 then 'PUBLIC' else pg_get_userbyid(a.grantee) end || '; privilegio=' || a.privilege_type
-         || '; pode_repassar=' || a.is_grantable || '; concedente=' || pg_get_userbyid(a.grantor) || '; dono_da_tabela=' || pg_get_userbyid(c.relowner)
+         'papel=' || case when a.grantee = 0 then 'PUBLIC' else pg_get_userbyid(a.grantee) end || chr(59) || ' privilegio=' || a.privilege_type
+         || chr(59) || ' pode_repassar=' || a.is_grantable || chr(59) || ' concedente=' || pg_get_userbyid(a.grantor) || chr(59) || ' dono_da_tabela=' || pg_get_userbyid(c.relowner)
   from pg_attribute at join pg_class c on c.oid = at.attrelid cross join lateral aclexplode(at.attacl) a
   where at.attrelid in (to_regclass('public.users'), to_regclass('public.empresas'), to_regclass('public.metas_financeiras')) and at.attnum > 0
     and (a.grantee = 0 or pg_get_userbyid(a.grantee) in ('anon', 'authenticated'))
 ),
-d7 as (   -- permissões REPASSADAS por anon/authenticated (X02a/X02b). esperado_agora = se o objeto é tratado pelo 47
+d7 as (   /* permissões REPASSADAS por anon/authenticated (X02a/X02b). esperado_agora = se o objeto é tratado pelo 47 */
   select 'D7 repasse', r.objeto, null::boolean, case when r.escopo_47 then 'sim (bloqueia o 47)' else 'não (informativo)' end,
-         'tipo=' || r.tipo || '; privilegio=' || r.privilegio || '; concedente=' || r.concedente || '; beneficiario=' || r.beneficiario
+         'tipo=' || r.tipo || chr(59) || ' privilegio=' || r.privilegio || chr(59) || ' concedente=' || r.concedente || chr(59) || ' beneficiario=' || r.beneficiario
   from rep r
 ),
 tudo as (
@@ -225,4 +214,5 @@ tudo as (
 select secao, item, ok, esperado_agora, detalhe
 from tudo
 order by grupo, case secao when 'E0' then 1 when 'M' then 2 when 'U' then 3 when 'EM' then 4 when 'F' then 5 when 'P' then 6
-                            when 'X' then 7 when 'R' then 8 when 'C' then 9 when 'AG' then 10 else 11 end, item;
+                            when 'X' then 7 when 'R' then 8 when 'C' then 9 when 'AG' then 10 else 11 end, item
+limit 100000;
