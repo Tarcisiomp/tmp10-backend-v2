@@ -395,7 +395,8 @@ test('TESTE 7b/8 — Executor (envio real, NÃO ligado a rota): ativa, grava a r
   // lote de teste controlado com 4 anúncios autorizados (não é o lote da Central)
   const L = { id: crypto.randomUUID(), empresa_id: EA, conta_id: CONTA_A, inicio: '2026-12-16', fim: '2026-12-22', estado: 'executando' }
   registro.db.promocoes_lotes.push(L)
-  for (const n of [1, 2, 8, 11]) registro.db.promocoes_lote_itens.push({ lote_id: L.id, empresa_id: EA, conta_id: CONTA_A, item_id: id(n), preco_original: 100, desconto_pct: 10, preco_promocional: 90, estado: 'pendente', tentativas: 0 })
+  for (const n of [1, 2, 8, 11]) registro.db.promocoes_lote_itens.push({ lote_id: L.id, empresa_id: EA, conta_id: CONTA_A, item_id: id(n), preco_original: 100, desconto_pct: 10, preco_promocional: 90, estado: 'pendente', tentativas: 0,
+    calculo: { preco_promocional: 90, custo_produto: 30, custo_ausente: false, pendencias: [], lucro: 20.3, margem_pct: 22.56, situacao: 'lucro' }, prejuizo_autorizado: false })
   falharPost = { [id(2)]: 'credibilidade', [id(8)]: 'incerto' }
   const conta = registro.db.ml_accounts.find((c) => c.id === CONTA_A)
   const antes = postsML.length
