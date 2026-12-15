@@ -1,5 +1,7 @@
 # TMP10 — Etapa 0.11 — Relatório de alterações (comparado com o GitHub `main` b548a93) — Revisão 2
 
+**Revisão 4.2:** 46 reescrito como um único SELECT (sem SET, sem `--`, sem `;` em textos, sem barra invertida, `limit 100000` no fim), com as mesmas regras e a mesma saída; `esquema-supabase-simulado.sql`: `fin_ajustar_saldo` com os parâmetros do ERP (`p_conta_id`, `p_valor`); testes T14.12 e T15.5–T15.8 reescritos, T15.16–T15.18 e T4.20b/T4.20c novos; novo RELATORIO-R4.2-SQL46.md. 46b, 47 e reverter sem alteração.
+
 **Revisão 4.1:** só a seção D3 do 46: retirada a definição completa das funções; ficam nome, tipo de segurança, `search_path`, tipo de retorno e quem executa. Nenhuma regra de auditoria mudou; X02a, X02b, D7, 46b, 47 e reverter intactos. Testes T15.13–T15.15.
 
 **Revisão 4:** 46 e 46b começam com `set transaction read only;`; o 46 virou um único SELECT (checklist + detalhes D2–D7 na mesma tabela); novo `docs/sql/testes-etapa011/executar-como-supabase.sh` (roda o arquivo inteiro num único comando, como o SQL Editor); testes T15 (12 verificações) e 46/46b testados nesse modo. 47 e reverter sem alteração.
@@ -19,7 +21,7 @@
 | `docs/sql/47-seguranca-correcoes.sql` | SQL de aplicação | Só permissões + 1 política + NOT NULL em metas (condicional). Foto exata antes, travas de aborto, idempotente |
 | `docs/sql/47-seguranca-correcoes-reverter.sql` | SQL de reversão | Devolve exatamente as permissões e a política da foto. Recusa sem foto |
 | `docs/sql/testes-etapa011/esquema-supabase-simulado.sql` | teste | Supabase simulado no pior estado plausível (dados falsos) |
-| `docs/sql/testes-etapa011/rodar-ciclo-etapa011.sh` | teste | 268 verificações (Revisão 4: + T15, READ ONLY no modo Supabase) (Revisão 2: + T13, concessões dependentes e concedente obrigatório): antes/depois, isolamento, ERP, backend, P13, idempotência, reversão exata, travas e, na Revisão 1, permissões por coluna (T10), concedente assumível (T11) e não assumível (T12) |
+| `docs/sql/testes-etapa011/rodar-ciclo-etapa011.sh` | teste | 273 verificações (Revisão 4: + T15, READ ONLY no modo Supabase) (Revisão 2: + T13, concessões dependentes e concedente obrigatório): antes/depois, isolamento, ERP, backend, P13, idempotência, reversão exata, travas e, na Revisão 1, permissões por coluna (T10), concedente assumível (T11) e não assumível (T12) |
 | `docs/sql/testes-etapa011/RESULTADO-ciclo-etapa011.txt` | resultado | Saída real do ciclo |
 | `TMP10-Etapa0.11/*.md, *.txt` | documentos | Entrega, segurança, alterações, pendências, testes |
 | `.env.example` | documentação | **Alterado**: só os nomes `TOKENS_*` da Etapa 0.10, que não subiram na publicação (arquivo com ponto). Sem valores secretos |

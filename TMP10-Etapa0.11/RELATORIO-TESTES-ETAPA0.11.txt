@@ -1,10 +1,10 @@
-TMP10 — ETAPA 0.11 (REVISÃO 4.1) — RELATÓRIO DE TESTES (somente o que foi REALMENTE executado, localmente)
-Gerado em 12/12/2026 18:19. Base: GitHub main b548a93. Node v22.23.5. PostgreSQL 16.15 local.
+TMP10 — ETAPA 0.11 (REVISÃO 4.2) — RELATÓRIO DE TESTES (somente o que foi REALMENTE executado, localmente)
+Gerado em 13/12/2026 10:48. Base: GitHub main b548a93. Node v22.23.5. PostgreSQL 16.15 local.
 Supabase real: NÃO usado. Tokens e senhas dos testes são FALSOS.
 
 1. RESUMO
   Backend (npm test)                                      : 346 de 346 OK
-  NOVO ciclo SQL 46/46b/47/47-reverter (Etapa 0.11)       : 268 OK, 0 falha(s)
+  NOVO ciclo SQL 46/46b/47/47-reverter (Etapa 0.11)       : 273 OK, 0 falha(s)
   Etapa 0 (SQL 30–35, ciclo existente)                    : sem erro (exit 0)
   Conferência do SQL 33 (Etapa 0.9)                       : 43 OK, 0 falhas
   Etapa 0.10 (SQL 37–39)                                  : 54 OK, 0 falha(s)
@@ -56,7 +56,7 @@ Supabase real: NÃO usado. Tokens e senhas dos testes são FALSOS.
   testemunha-servidor.test.js 4
 
 4. CICLO DA ETAPA 0.11 (saída completa)
-  RESULTADO — testes dos SQL 46/46b/47/47-reverter (Etapa 0.11) — PostgreSQL 16.15 LOCAL, banco SIMULADO. Gerado em 12/12/2026 18:25.
+  RESULTADO — testes dos SQL 46/46b/47/47-reverter (Etapa 0.11) — PostgreSQL 16.15 LOCAL, banco SIMULADO. Gerado em 13/12/2026 10:50.
   == base: Supabase simulado (pior estado plausível) + SQL 33 original
   == T1 — auditoria 46 ANTES acha cada problema
     OK    T1 M05 = false (problema detectado)
@@ -140,6 +140,8 @@ Supabase real: NÃO usado. Tokens e senhas dos testes são FALSOS.
     OK    T4.19 navegador NÃO chama a função P13 direto
     OK    T4.20 RPC do ERP (fin_ajustar_saldo) continua: conta da própria empresa
     OK    T4.21 RPC do ERP não mexe na conta de outra empresa
+    OK    T4.20b RPC chamada como o ERP publicado chama (parâmetros nomeados p_conta_id/p_valor)
+    OK    T4.20c o 47 NÃO retira EXECUTE de authenticated em fin_ajustar_saldo (o ERP depende dela)
     OK    T4.22 login antigo (chave pública) ainda funciona enquanto houver usuário antigo
     OK    T4.23 chave pública ainda lê o status da empresa (empresaSemAcesso do login antigo)
     OK    T4.24 chave pública NÃO grava em empresas
@@ -324,17 +326,20 @@ Supabase real: NÃO usado. Tokens e senhas dos testes são FALSOS.
     OK    T14.9 detalhe D7 marca o repasse de users como 'sim (bloqueia o 47)'
     OK    T14.10 e o 47 aborta nesse caso
     OK    T14.11 46 (com X02a/X02b e detalhe D7) também roda dentro de uma transação READ ONLY EXTERNA (aberta pelo teste)
-    OK    T14.12 46 sem comando de escrita (o único SET é o 'set transaction read only')
+    OK    T14.12 46 sem comando de escrita e sem SET/DO/CALL/COPY/LOCK (só SELECT)
     OK    T14.13 saída do 46 sem token nem senha
-  == T15 — Revisão 4: o PRÓPRIO 46/46b impõe SOMENTE LEITURA, no modo de execução do SQL Editor do Supabase
+  == T15 — Revisões 4/4.2: 46 = UM SELECT robusto ao jeito de colar/enviar; 46b impõe SOMENTE LEITURA (modo SQL Editor)
     OK    T15.1 46 como comando único (Supabase): sem erro e sem aviso
     OK    T15.2 o ÚNICO resultado traz o checklist inteiro (E0, M, U, EM, F, P, X, R, C, AG)
     OK    T15.3 e também os detalhes (antigas consultas 2–4) na mesma tabela
     OK    T15.4 E0 completo na tabela única (12 itens)
-    OK    T15.5 o arquivo tem exatamente 2 comandos (SET + SELECT)
-    OK    T15.6 o 1º comando é 'set transaction read only'
-    OK    T15.7 escrita injetada no 46 é RECUSADA pelo próprio arquivo (read-only)
-    OK    T15.8 nada gravado
+    OK    T15.5 o arquivo é UM único comando (um só ';', no fim)
+    OK    T15.6 robusto: sem comentário de linha, sem ';' dentro de texto, sem barra invertida, com LIMIT explícito no fim
+    OK    T15.7 roda numa sessão em que TODA transação é somente leitura (default_transaction_read_only=on)
+    OK    T15.8 executar o 46 não abre identificador de escrita (pg_current_xact_id_if_assigned continua NULL)
+    OK    T15.16 46 colado SEM quebras de linha dá o mesmo resultado
+    OK    T15.17 46 com quebras de linha do Windows (CRLF) dá o mesmo resultado
+    OK    T15.18 46 sem os comentários dá o mesmo resultado
     OK    T15.9 46b como comando único: SET TRANSACTION READ ONLY + fingir sessões funciona
     OK    T15.10 escrita injetada no 46b também é RECUSADA
     OK    T15.11 nada alterado em users
@@ -343,7 +348,7 @@ Supabase real: NÃO usado. Tokens e senhas dos testes são FALSOS.
     OK    T15.15 D3 mostra só nome, segurança, search_path, retorno e permissões
     OK    T15.12 com o 47 aplicado, o 46 (comando único) continua respondendo
   
-  TOTAL: 268 OK, 0 falha(s)
+  TOTAL: 273 OK, 0 falha(s)
 
 5. PEDIDOS DAS REVISÕES → TESTES
   Revisão 1 (permissões por coluna): cenários 1–7 → T10 [1]–[7b]; 8 → T10.8; 9 → T10.9 + cada T10 [n]; 10 → T10.10;
@@ -371,7 +376,19 @@ Supabase real: NÃO usado. Tokens e senhas dos testes são FALSOS.
    D3 lista as funções / não mostra o código / só os 5 campos pedidos ........ T15.13, T15.14, T15.15
    47 e reverter: soma de verificação idêntica à R3; 46b não alterado nesta rodada.
 
+  Revisão 4.2 (erro do SQL 46 no SQL Editor; um único SELECT):
+   causa reproduzida (texto sem quebras de linha + comentários '--')  ........ ver RELATORIO-R4.2-SQL46.md, seção 2
+   um único comando, sem '--', sem ';' em texto, sem barra, LIMIT explícito .. T15.5, T15.6
+   todas as seções e detalhes, sem erro ...................................... T15.1–T15.4, T14.3, T14.9 (+ D5/D6/D7 manual)
+   somente leitura sem SET ................................................... T14.12, T15.7, T15.8
+   colado sem quebras de linha / CRLF / sem comentários = mesmo resultado .... T15.16, T15.17, T15.18
+   fin_ajustar_saldo como o ERP chama, e o 47 não retira EXECUTE dela ........ T4.20b, T4.20c
+
 6. PROBLEMAS ENCONTRADOS (corrigidos)
+  - [Revisão 4.2] erro "syntax error at end of input" / "Success. No rows returned" no SQL Editor: reproduzido localmente
+    quando o texto da R4.1 chega sem quebras de linha (comentários '--' engolem o resto) → 46 sem '--'.
+  - [Revisão 4.2] a função fin_ajustar_saldo simulada usava o parâmetro p_conta; o ERP publicado usa p_conta_id → corrigido.
+  - [Revisão 4.2, ambiente] o PostgreSQL local é encerrado entre as rodadas; reiniciado e todas as baterias refeitas.
   - [Revisão 4.1, ambiente] o PostgreSQL local caiu entre as rodadas (todas as falhas eram "Connection refused");
     reiniciado e o ciclo completo refeito: 268/268.
   - [Revisão 4, apontado pelo ChatGPT] o relatório da R3 dizia que o 46 "roda inteiro em transação READ ONLY", mas

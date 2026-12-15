@@ -1,4 +1,4 @@
-# TMP10 — Etapa 0.11 — Relatório de segurança (diagnóstico final) — Revisão 4
+# TMP10 — Etapa 0.11 — Relatório de segurança (diagnóstico final) — Revisão 4.2
 
 **Base:** GitHub `main` = **b548a93** (12/12/2026 15:57), com a Etapa 0.10 publicada.
 **Evidências usadas:**
@@ -12,6 +12,12 @@
 Classificação: **CRÍTICO** · **ALTO** · **MÉDIO** · **BAIXO**. "Condicional" = a gravidade depende do resultado do 46 em produção.
 
 ---
+
+## Revisão 4.2 (13/12/2026) — SQL 46 como um único SELECT robusto
+
+O `set transaction read only` descrito na Revisão 4 abaixo **foi retirado do 46** a pedido (um único SELECT). A garantia de somente leitura passou a ser: único comando SELECT, sem escrita em `WITH` e sem chamar funções do TMP10 (só funções nativas de leitura do catálogo), provada por T14.12, T15.7 e T15.8. O 46b continua com o `set transaction read only`. Causa do erro no editor, mudanças e testes: **RELATORIO-R4.2-SQL46.md**.
+
+**`fin_ajustar_saldo`:** auditoria só de leitura do ERP publicado: 7 chamadas `sb.rpc('fin_ajustar_saldo', …)` do navegador, todas na tela Fluxo de Caixa (novo lançamento, edição, transferência, pagamento de contas e de fatura). O backend, o Super Admin e o site não a usam. O ERP **não confere o erro** dessas chamadas: se a função falhar, o lançamento é gravado e o saldo não muda. Decisão registrada: não revogar EXECUTE de `authenticated` (nem de `anon` antes de acabar o login antigo). O 47 não toca nessa função (T4.20c).
 
 ## Revisão 4 (12/12/2026) — o próprio SQL 46 impõe SOMENTE LEITURA
 
@@ -191,7 +197,8 @@ Ver `RELATORIO-TESTES-ETAPA0.11.txt`:
 - conferência do SQL 33: 0 falhas;
 - Etapa 0.10: 54/54;
 - Etapa 1: SQL ok e 34/34 com PostgreSQL real;
-- **novo ciclo da 0.11: 268/268** (R4: + T15, READ ONLY imposto pelo próprio 46/46b; R4.1: T15.13–T15.15, D3 sem código) (inclui os cenários de permissão por coluna da Revisão 1 e de concedente/CASCADE da Revisão 2);
+- **novo ciclo da 0.11: 273/273** (R4.2: 46 em SELECT único, robusto a texto sem quebras de linha; T4.20b/c de `fin_ajustar_saldo`)
+- *(histórico)* ciclo anterior: 268/268 (R4: + T15, READ ONLY imposto pelo próprio 46/46b; R4.1: T15.13–T15.15, D3 sem código) (inclui os cenários de permissão por coluna da Revisão 1 e de concedente/CASCADE da Revisão 2);
 - **Node 20 não rodou** (bloqueado pelo modo automático do ambiente).
 
 ## Achado extra fora da lista (empresas)

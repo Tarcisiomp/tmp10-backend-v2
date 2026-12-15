@@ -1,4 +1,4 @@
-# TMP10 — Etapa 0.11 — Fechamento das pendências de segurança (pacote para revisão) — Revisão 4
+# TMP10 — Etapa 0.11 — Fechamento das pendências de segurança (pacote para revisão) — Revisão 4.2
 
 > **Revisão 1:** 46, 47 e 47-reverter corrigidos para permissões **por coluna**, inclusive as concedidas por outro papel.
 > **Revisão 2:**
@@ -10,9 +10,13 @@
 >
 > **Revisão 4 (READ ONLY do 46):** o próprio **46** e o **46b** agora começam com `set transaction read only;`. O 46 virou **um único SELECT**: o checklist e os detalhes (antigas consultas 2 a 7, agora seções D2–D7) saem **numa só tabela**, porque o SQL Editor do Supabase só mostra o último resultado. O 47 e o reverter **não foram alterados**.
 >
+> **Revisão 4.2 (SQL 46 para o SQL Editor):** o 46 virou **um único SELECT** (sem o `set transaction`), sem comentários de linha `--`, sem `;` dentro de textos, sem barra invertida e com `LIMIT` explícito. Funciona mesmo colado **sem quebras de linha**, que é a causa provável do `syntax error at end of input` / `Success. No rows returned`. Mesmas regras e mesmas 84 linhas da R4.1. Detalhes em **RELATORIO-R4.2-SQL46.md**. O 46b (já aprovado), o 47 e o reverter não mudaram.
+>
+> **Restrição registrada:** `fin_ajustar_saldo` é usada pelo ERP no navegador (Fluxo de Caixa). O 47 **não** mexe nela, e o EXECUTE de `authenticated` (e de `anon`, enquanto houver login antigo) **não** deve ser revogado. Ver pendências 14 e 15.
+>
 > **Revisão 4.1:** a seção D3 do 46 não mostra mais o código das funções; só nome, tipo de segurança, `search_path`, tipo de retorno e quem executa.
 >
-> Ciclo de testes: **268/268**. Ver RELATORIO-SEGURANCA.md.
+> Ciclo de testes: **273/273**. Ver RELATORIO-SEGURANCA.md.
 >
 > **Situação:** pacote pronto para nova revisão. **Não aprovado para execução em produção**: falta o diagnóstico real (46/46b) e a sua autorização.
 
@@ -69,7 +73,7 @@ Ver RELATORIO-ALTERACOES.md: 4 SQL, 3 de teste, 5 documentos e o `.env.example`.
 | Bateria | Resultado |
 |---|---|
 | Backend (`npm test`, Node 22) | **346/346** |
-| **Novo:** ciclo 46/46b/47/47-reverter em PostgreSQL 16 local (RLS, isolamento, permissões de tabela **e de coluna**, concedente diferente, ERP, backend, P13, migração/reversão exata, idempotência, travas, READ ONLY imposto pelo próprio 46/46b no modo de execução do Supabase) | **268/268** |
+| **Novo:** ciclo 46/46b/47/47-reverter em PostgreSQL 16 local (RLS, isolamento, permissões de tabela **e de coluna**, concedente diferente, ERP, backend, P13, migração/reversão exata, idempotência, travas, READ ONLY imposto pelo próprio 46/46b no modo de execução do Supabase) | **273/273** |
 | Etapa 0 (SQL 30–35) | ok, sem erro |
 | Conferência do SQL 33 | 0 falhas |
 | Etapa 0.10 (37–39) | 54/54 |
