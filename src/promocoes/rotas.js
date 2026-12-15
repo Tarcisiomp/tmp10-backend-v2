@@ -60,7 +60,7 @@ function criarRotasPromocoes({ sb, env = process.env, http, getToken, urlItensML
     const status = e.status || 500
     if (status >= 500 && status !== 501) log(`[PROMOCOES] erro em ${req.method} ${req.path} (empresa ${req.empresaId || '-'})`)
     if (!res.headersSent) res.status(status).json({ ok: false, error: status >= 500 && status !== 501 && status !== 503 ? 'Não foi possível concluir agora. Tente de novo em instantes.' : e.message,
-      ...(e.pede_confirmacao ? { pede_confirmacao: true } : {}), ...(e.individuais ? { individuais: e.individuais } : {}), ...(e.lote_id ? { lote_id: e.lote_id } : {}) })
+      ...(e.pede_confirmacao ? { pede_confirmacao: true } : {}), ...(e.individuais ? { individuais: e.individuais } : {}), ...(e.lote_id ? { lote_id: e.lote_id } : {}), ...(e.problemas ? { problemas: e.problemas } : {}) })
   }
   const responder = (fn) => async (req, res) => {
     try {
@@ -98,6 +98,8 @@ function criarRotasPromocoes({ sb, env = process.env, http, getToken, urlItensML
     if (!centralLigada) { const e = new Error('A Central de Comandos está desligada.'); e.status = 503; throw e }
     const lote = await servico.lerLote(req.empresaId, req.params.lote)
     if (!lote) { const e = new Error('Lote não encontrado.'); e.status = 404; throw e }
+    // revalidação final NO SERVIDOR (custos e imposto de agora, margem mínima, regra única) antes da Central
+    if (lote.estado === 'pronto') await servico.conferirLoteParaEnvio(req.empresaId, lote.id)
     await permissoes.garantirConfigPadrao(req.empresaId)
     const r = await motor.criar({ usuario: req.usuario, empresaId: req.empresaId, origem: 'navegador', acao: 'promocoes.ativar', parametros: { lote_id: lote.id }, chave: `promocoes-lote-${lote.id}` })
     if (lote.estado === 'pronto') await servico.vincularComando(req.empresaId, lote.id, r.comando)

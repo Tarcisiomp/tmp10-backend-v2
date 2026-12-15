@@ -13,6 +13,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const PROIBIDO = /token|senha|password|secret|segredo|pin|authorization|cookie|api[-_]?key/i
 
 function erro(msg, status = 400) { return Object.assign(new Error(msg), { status }) }
+// regra única de aprovação da Central de Promoções (margem mínima, custo, prejuízo) — usada na prévia de 'promocoes.ativar'
+const { avaliarBloqueio } = require('../promocoes/calculo')
 
 // Validação declarativa: só os campos declarados; tipos e limites conferidos; nada de campo "esperto".
 function validarParametros(acao, campos, entrada) {
@@ -157,11 +159,19 @@ const ACOES = {
     rotulo: 'Ativar promoções (lote da Central de Promoções)', risco: 'marketplace', exigeAprovacao: true, consulta: false, execucaoReal: false,
     campos: { lote_id: { tipo: 'uuid', obrigatorio: true, rotulo: 'lote' } },
     async previa({ sb, empresaId, parametros }) {
-      const { data: l, error } = await sb.from('promocoes_lotes').select('id, conta_id, estado, modalidade, desconto_geral, inicio, fim, totais, itens_hash').eq('id', parametros.lote_id).eq('empresa_id', empresaId).maybeSingle()
+      const { data: l, error } = await sb.from('promocoes_lotes').select('id, conta_id, estado, modalidade, desconto_geral, inicio, fim, totais, itens_hash, margem_minima').eq('id', parametros.lote_id).eq('empresa_id', empresaId).maybeSingle()
       if (error) throw erro('Não foi possível ler o lote agora.', 500)
       if (!l) throw erro('Lote não encontrado nesta empresa.', 404)
       if (l.estado !== 'pronto') throw erro(`Este lote não está pronto para aprovação (situação: ${l.estado}).`, 409)
       const conta = await contaDaEmpresa(sb, empresaId, l.conta_id)
+      // defesa extra: nenhum item incluído pode estar bloqueado pela regra única (margem mínima, custo, prejuízo)
+      for (let pagina = 0; ; pagina++) {
+        const { data: inc, error: e0 } = await sb.from('promocoes_lote_itens').select('item_id, calculo, prejuizo_autorizado').eq('lote_id', l.id).eq('empresa_id', empresaId).eq('estado', 'incluido').order('item_id', { ascending: true }).range(pagina * 1000, pagina * 1000 + 999)
+        if (e0) throw erro('Não foi possível conferir os itens do lote agora.', 500)
+        const ruim = (inc || []).find((i) => !avaliarBloqueio(i.calculo, { margemMinimaPct: l.margem_minima, prejuizoAutorizado: !!i.prejuizo_autorizado }).aprovado)
+        if (ruim) throw erro(`Lote recusado: o anúncio ${ruim.item_id} não passa na validação final (${avaliarBloqueio(ruim.calculo, { margemMinimaPct: l.margem_minima, prejuizoAutorizado: !!ruim.prejuizo_autorizado }).motivo}).`, 409)
+        if (!inc || inc.length < 1000) break
+      }
       const t = l.totais || {}
       const { data: amostra, error: e2 } = await sb.from('promocoes_lote_itens').select('item_id, titulo, preco_original, desconto_pct, preco_promocional, prejuizo_autorizado, calculo')
         .eq('lote_id', l.id).eq('empresa_id', empresaId).eq('estado', 'incluido').order('item_id', { ascending: true }).limit(20)
@@ -171,7 +181,8 @@ const ACOES = {
       return {
         previa: { tipo: 'alteracao',
           resumo: `Desconto próprio em ${t.incluidos || 0} anúncio(s) da conta ${conta.nickname}, de ${l.inicio} a ${l.fim}` +
-            `${t.prejuizo_autorizado ? ` — ${t.prejuizo_autorizado} com PREJUÍZO autorizado` : ''}; fora do lote: ${(t.fora_prejuizo || 0) + (t.fora_dados || 0) + (t.inelegiveis || 0)}`,
+            `${t.prejuizo_autorizado ? ` — ${t.prejuizo_autorizado} com PREJUÍZO autorizado` : ''}; fora do lote: ${(t.fora_prejuizo || 0) + (t.fora_dados || 0) + (t.inelegiveis || 0) + (t.fora_margem || 0) + (t.fora_custo || 0)}` +
+            `${t.fora_margem ? ` (${t.fora_margem} abaixo da margem mínima)` : ''}${t.fora_custo ? ` (${t.fora_custo} sem custo cadastrado)` : ''}`,
           conta: { id: conta.id, apelido: conta.nickname, plataforma: conta.platform }, lote: { id: l.id, itens_hash: l.itens_hash, totais: t, modalidade: l.modalidade },
           antes: { promocao: 'sem desconto próprio' }, depois: { amostra: (amostra || []).map(linha), lucro_previsto_total: t.lucro_previsto } },
         itens: []

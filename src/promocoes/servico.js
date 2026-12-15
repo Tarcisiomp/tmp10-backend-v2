@@ -14,7 +14,7 @@
 // Isolamento: toda consulta filtra empresa_id (da sessão) + conta_id (conferida como da empresa). Token: nunca aqui.
 
 const crypto = require('crypto')
-const { calcularItem, tarifaDaResposta, precoComDesconto, r2 } = require('./calculo')
+const { calcularItem, tarifaDaResposta, precoComDesconto, r2, avaliarBloqueio } = require('./calculo')
 const { classificarPromocoes, elegibilidade } = require('./classificar')
 const { emLotes } = require('./mercadoLivre')
 
@@ -89,11 +89,11 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
     return mapa
   }
 
-  async function tarifa(conta, { preco, categoria, tipoAnuncio }) {
+  async function tarifa(conta, { preco, categoria, tipoAnuncio, fresca = false }) {
     if (!categoria || !tipoAnuncio || !(preco > 0)) return null
     const k = `${categoria}|${tipoAnuncio}|${preco}`
     const c = tarifaCache.get(k)
-    if (c && agora() - c.em < 30 * 60e3) return c.t
+    if (!fresca && c && agora() - c.em < 30 * 60e3) return c.t
     const t = tarifaDaResposta(await ml.tarifas(conta, { preco, categoria, tipoAnuncio }), tipoAnuncio)
     tarifaCache.set(k, { t, em: agora() })
     return t
@@ -290,7 +290,25 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
         if (error) throw falhaBanco(error, 'remover da seleção')
       }
     } else throw erro('Ação de seleção inválida.')
-    return { afetados: alvos.length, selecionados: await totalSelecionados(rasc) }
+    return { afetados: alvos.length, selecionados: await totalSelecionados(rasc), validacao: await validacaoDaSelecao(empresaId, conta, rasc) }
+  }
+
+  // Já NA SELEÇÃO: quantos anúncios selecionados estão sem custo cadastrado (bloqueados de qualquer jeito).
+  // A seleção não é apagada — a pessoa pode cadastrar o custo e tentar de novo. A margem depende do desconto e da
+  // comissão no preço novo, então é conferida no cálculo da tela e, de novo, no lote e antes da Central.
+  async function validacaoDaSelecao(empresaId, conta, rasc) {
+    let semCusto = 0, total = 0
+    for (let pagina = 0; ; pagina++) {
+      const { data, error } = await sb.from('promocoes_selecao').select('item_id').eq('rascunho_id', rasc.id).eq('empresa_id', empresaId).order('item_id', { ascending: true }).range(pagina * 1000, pagina * 1000 + 999)
+      if (error) throw falhaBanco(error, 'conferir a seleção')
+      const ids = (data || []).map((x) => x.item_id)
+      if (ids.length) {
+        const prods = await produtosPorItem(empresaId, conta, ids)
+        for (const id of ids) { total++; const p = prods.get(id); if (!p || !(num(p.custo_produto) > 0)) semCusto++ }
+      }
+      if (!data || data.length < 1000) break
+    }
+    return { selecionados: total, bloqueados_sem_custo: semCusto, aviso: semCusto ? `${semCusto} anúncio(s) selecionado(s) sem custo cadastrado: ficarão bloqueados (Bloqueado: custo do produto não cadastrado.)` : null }
   }
 
   // ── 4) DESCONTOS ────────────────────────────────────────────────────────────────────────────────────
@@ -357,7 +375,9 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
   }
 
   // Cálculo de lucro para os anúncios pedidos (a página da tela), com o desconto que vale para cada um.
-  async function calcular(empresaId, usuario, contaId, itemIds, { revalidar = false, contaCarregada = null, rascunhoCarregado = null } = {}) {
+  // revalidar=true (ATIVAR): confere no ML, AGORA, preço, status, tipo de anúncio, frete e promoções de cada anúncio.
+  // vivos: Map item_id → anúncio lido do ML nesta revalidação (se um anúncio não veio, ele fica fora: não foi conferido).
+  async function calcular(empresaId, usuario, contaId, itemIds, { revalidar = false, contaCarregada = null, rascunhoCarregado = null, vivos = null } = {}) {
     const conta = contaCarregada || await contaML(empresaId, contaId)
     const ids = [...new Set((itemIds || []).map(String))].slice(0, 200)
     if (!ids.length) return []
@@ -375,25 +395,49 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
       const individual = s ? num(s.desconto_individual) : null
       const desconto = individual !== null ? individual : geral
       let anuncio = a, cls = null
+      if (revalidar && vivos) { // ATIVAR: dados ATUAIS do anúncio no ML (preço, status, tipo, frete) em vez do espelho
+        const v = vivos.get(a.item_id)
+        if (!v) return { item_id: a.item_id, titulo: a.titulo, sku: a.sku, selecionado: !!s, calculo: null, erro: 'anúncio não conferido no Mercado Livre agora (não encontrado ou falha de consulta)' }
+        anuncio = { ...a, preco: num(v.price), status_ml: v.status || null, tipo_anuncio: v.listing_type_id || a.tipo_anuncio, categoria_id: v.category_id || a.categoria_id,
+          frete_gratis: !!(v.shipping && v.shipping.free_shipping), frete_loja: null }
+      }
       if (revalidar) { // ATIVAR: confere de novo no ML as promoções e a elegibilidade
         cls = classificarPromocoes(await ml.promocoesDoItem(conta, a.item_id))
-        const el = elegibilidade(a, cls)
-        anuncio = { ...a, situacao_promo: cls.situacao, rotulo_promo: cls.rotulo, ativas: cls.ativas, candidatas: cls.candidatas, elegivel: el.elegivel, motivo_inelegivel: el.motivo }
+        const el = elegibilidade(anuncio, cls)
+        anuncio = { ...anuncio, situacao_promo: cls.situacao, rotulo_promo: cls.rotulo, ativas: cls.ativas, candidatas: cls.candidatas, elegivel: el.elegivel, motivo_inelegivel: el.motivo }
       }
       const saida = { item_id: a.item_id, titulo: a.titulo, sku: a.sku, origem_desconto: individual !== null ? 'individual' : (geral !== null ? 'geral' : null),
         selecionado: !!s, prejuizo_autorizado: !!(s && s.prejuizo_autorizado), situacao_promo: anuncio.situacao_promo, rotulo_promo: anuncio.rotulo_promo,
         elegivel: anuncio.elegivel, motivo_inelegivel: anuncio.motivo_inelegivel, avisos: [] }
       if (desconto === null) return { ...saida, calculo: null, avisos: ['defina o desconto geral ou o desconto deste anúncio'] }
-      const preco = precoComDesconto(num(a.preco), desconto)
+      const preco = precoComDesconto(num(anuncio.preco), desconto)
       let t = null, f = null
-      try { t = await tarifa(conta, { preco, categoria: a.categoria_id, tipoAnuncio: a.tipo_anuncio }) } catch (e) { saida.avisos.push('comissão não obtida agora no Mercado Livre') }
-      f = a.frete_loja === null || a.frete_loja === undefined ? (a.frete_gratis ? null : { valor: 0 }) : { valor: num(a.frete_loja) }
-      if (a.frete_gratis) saida.avisos.push('frete grátis: custo do frete estimado no preço atual do anúncio')
-      const calculo = calcularItem({ precoOriginal: num(a.preco), descontoPct: desconto, produto: produtos.get(a.item_id) || null, impostoPct: imposto, tarifa: t, frete: f, margemMinimaPct: num(rasc.margem_minima) })
+      try { t = await tarifa(conta, { preco, categoria: anuncio.categoria_id, tipoAnuncio: anuncio.tipo_anuncio }) } catch (e) { saida.avisos.push('comissão não obtida agora no Mercado Livre') }
+      if (revalidar && vivos) { try { f = await freteDaLoja(conta, anuncio) } catch (e) { f = null } }
+      else f = anuncio.frete_loja === null || anuncio.frete_loja === undefined ? (anuncio.frete_gratis ? null : { valor: 0 }) : { valor: num(anuncio.frete_loja) }
+      if (anuncio.frete_gratis) saida.avisos.push('frete grátis: custo do frete estimado no preço atual do anúncio')
+      const margemMinima = num(rasc.margem_minima)
+      const calculo = calcularItem({ precoOriginal: num(anuncio.preco), descontoPct: desconto, produto: produtos.get(a.item_id) || null, impostoPct: imposto, tarifa: t, frete: f, margemMinimaPct: margemMinima })
       if (anuncio.situacao_promo && anuncio.situacao_promo !== 'sem_promocao') saida.avisos.push(`já tem promoção ativa: ${anuncio.rotulo_promo}`)
-      return { ...saida, calculo }
+      // a MESMA regra do lote, aqui já na tela (o servidor decide; o navegador só mostra)
+      const av = avaliarBloqueio(calculo, { margemMinimaPct: margemMinima, prejuizoAutorizado: saida.prejuizo_autorizado })
+      // mesma ordem do lote: inelegível ou em campanha do marketplace fica fora antes da conta financeira
+      if (anuncio.elegivel === false) return { ...saida, calculo, aprovado: false, bloqueio: 'inelegivel', motivo_bloqueio: `Bloqueado: ${anuncio.motivo_inelegivel || 'inelegível'}.` }
+      if (anuncio.situacao_promo && anuncio.situacao_promo !== 'sem_promocao' && anuncio.situacao_promo !== 'desconto_proprio') return { ...saida, calculo, aprovado: false, bloqueio: 'inelegivel', motivo_bloqueio: `Bloqueado: já está em ${anuncio.rotulo_promo}.` }
+      return { ...saida, calculo, aprovado: av.aprovado, bloqueio: av.bloqueio, motivo_bloqueio: av.motivo,
+        ...(revalidar && vivos ? { conferencia: retratoML(anuncio, cls) } : {}) }
     }, { concorrencia, pausaMs: revalidar ? pausaMs : 0, esperar })
     return res.map((r, k) => (r.ok ? r.valor : { item_id: anuncios[k].item_id, calculo: null, erro: 'Não foi possível calcular agora.' }))
+  }
+
+  // Retrato do que o Mercado Livre disse sobre o anúncio no momento da preparação. Fica DENTRO do cálculo do item do
+  // lote (campo json já existente) e é comparado com o ML de novo imediatamente antes de ir para a Central.
+  function assinaturaPromos(cls) {
+    return (cls ? cls.ativas : []).map((a) => `${a.tipo_ml}:${a.id || ''}:${a.preco === null ? '' : a.preco}`).sort().join('|')
+  }
+  function retratoML(anuncio, cls) {
+    return { preco_ml: num(anuncio.preco), status_ml: anuncio.status_ml || null, categoria_id: anuncio.categoria_id || null, tipo_anuncio: anuncio.tipo_anuncio || null,
+      frete_gratis: !!anuncio.frete_gratis, situacao_promo: cls ? cls.situacao : null, rotulo_promo: cls ? cls.rotulo : null, promocoes: assinaturaPromos(cls), conferido_em: agoraIso() }
   }
 
   // ── 5) LOTE: congela, revalida e prepara para a Central ─────────────────────────────────────────────
@@ -419,28 +463,43 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
   }
 
   async function montarLote(empresaId, usuario, conta, rasc, lote) {
-    const totais = { selecionados: 0, incluidos: 0, fora_prejuizo: 0, fora_dados: 0, inelegiveis: 0, prejuizo_autorizado: 0, lucro_previsto: 0 }
+    const totais = { selecionados: 0, incluidos: 0, fora_margem: 0, fora_custo: 0, fora_prejuizo: 0, fora_dados: 0, inelegiveis: 0, prejuizo_autorizado: 0, lucro_previsto: 0 }
     for (let pagina = 0; ; pagina++) {
       const { data: sel, error } = await sb.from('promocoes_selecao').select('item_id').eq('rascunho_id', rasc.id).eq('empresa_id', empresaId).order('item_id', { ascending: true }).range(pagina * 100, pagina * 100 + 99)
       if (error) throw falhaBanco(error, 'ler a seleção')
       if (!sel || !sel.length) break
-      const calcs = await calcular(empresaId, usuario, conta.id, sel.map((s) => s.item_id), { revalidar: true, contaCarregada: conta, rascunhoCarregado: rasc })
+      const ids = sel.map((s) => s.item_id)
+      const vivos = new Map()
+      for (let i = 0; i < ids.length; i += 20) { // preço/status ATUAIS no ML (em blocos de 20, o limite da consulta)
+        try { for (const it of await ml.detalhes(conta, ids.slice(i, i + 20))) vivos.set(String(it.id), it) } catch (e) { log(`[PROMOCOES] lote ${lote.id}: falha ao conferir anúncios no ML (${e.message})`) }
+      }
+      const calcs = await calcular(empresaId, usuario, conta.id, ids, { revalidar: true, contaCarregada: conta, rascunhoCarregado: rasc, vivos })
       const linhas = calcs.map((c) => {
         totais.selecionados++
         const k = c.calculo
-        let estado = 'incluido', motivo = null
+        let estado = 'incluido', motivo = null, bloqueio = null
         if (!k || c.erro) { estado = 'fora_dados'; motivo = c.erro || (c.avisos || []).join('; ') || 'sem cálculo' }
         else if (c.elegivel === false) { estado = 'inelegivel'; motivo = c.motivo_inelegivel || 'inelegível' }
         else if (c.situacao_promo && c.situacao_promo !== 'sem_promocao' && c.situacao_promo !== 'desconto_proprio') { estado = 'inelegivel'; motivo = `conflito: já está em ${c.rotulo_promo}` }
-        else if (k.situacao === 'indisponivel') { estado = 'fora_dados'; motivo = k.pendencias.join('; ') }
-        else if (k.situacao === 'prejuizo' && !c.prejuizo_autorizado) { estado = 'fora_prejuizo'; motivo = `prejuízo de R$ ${k.lucro.toFixed(2)} sem autorização` }
+        else {
+          // REGRA ÚNICA (calculo.avaliarBloqueio): custo ausente, dados, margem mínima, prejuízo sem autorização
+          const av = avaliarBloqueio(k, { margemMinimaPct: num(rasc.margem_minima), prejuizoAutorizado: !!c.prejuizo_autorizado })
+          if (!av.aprovado) {
+            bloqueio = av.bloqueio; motivo = av.motivo
+            // estados do SQL 50: custo/dados → 'fora_dados'; margem mínima e prejuízo → 'fora_prejuizo' (fora por resultado
+            // financeiro). O motivo e os totais separam cada caso.
+            estado = av.bloqueio === 'sem_custo' || av.bloqueio === 'dados' ? 'fora_dados' : 'fora_prejuizo'
+          }
+        }
         if (estado === 'incluido') { totais.incluidos++; totais.lucro_previsto = r2(totais.lucro_previsto + k.lucro); if (k.situacao === 'prejuizo') totais.prejuizo_autorizado++ }
+        else if (bloqueio === 'margem_minima') totais.fora_margem++
+        else if (bloqueio === 'sem_custo') totais.fora_custo++
         else if (estado === 'fora_prejuizo') totais.fora_prejuizo++
         else if (estado === 'fora_dados') totais.fora_dados++
         else totais.inelegiveis++
         return { lote_id: lote.id, empresa_id: empresaId, conta_id: conta.id, item_id: c.item_id, sku: c.sku || null, titulo: c.titulo || null,
           preco_original: k ? k.preco_original : null, desconto_pct: k ? k.desconto_pct : null, preco_promocional: k ? k.preco_promocional : null,
-          calculo: k, origem_desconto: c.origem_desconto || null, prejuizo_autorizado: !!c.prejuizo_autorizado, estado, motivo, tentativas: 0, atualizado_em: agoraIso() }
+          calculo: k ? { ...k, conferencia: c.conferencia || null } : null, origem_desconto: c.origem_desconto || null, prejuizo_autorizado: !!c.prejuizo_autorizado, estado, motivo, tentativas: 0, atualizado_em: agoraIso() }
       })
       const { error: e2 } = await sb.from('promocoes_lote_itens').insert(linhas)
       if (e2) throw falhaBanco(e2, 'gravar os itens do lote')
@@ -532,6 +591,92 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
       prazo_adesao: p.deadline_date || null, beneficios: p.benefits || null, candidatos_na_conta: cont.get(p.id) || 0 }))
   }
 
+  // REVALIDAÇÃO FINAL, no servidor, imediatamente antes de criar o pedido na Central de Comandos.
+  // Não confia nos valores guardados: para cada item incluído consulta AGORA no Mercado Livre
+  //   preço, status, categoria/tipo de anúncio, frete grátis e custo do frete, comissão no preço promocional e as
+  //   promoções/campanhas ativas — e compara com o retrato da preparação;
+  // recalcula lucro e margem (mesma fórmula) com esses dados e com os custos e o imposto de AGORA; confere a margem
+  // mínima do rascunho. Resultado:
+  //   • algum anúncio deixou de atender às regras → lote CANCELADO (seleção mantida) com o motivo;
+  //   • algum dado mudou mas ainda atende → lote também CANCELADO: o lote é congelado e quem aprova com o PIN tem que
+  //     ver os números reais — a pessoa prepara de novo e aprova os valores atuais;
+  //   • não foi possível consultar o ML → nada é enviado e o lote NÃO é cancelado (tente de novo).
+  async function conferirLoteParaEnvio(empresaId, loteId) {
+    const lote = await lerLote(empresaId, loteId)
+    if (!lote) throw erro('Lote não encontrado.', 404)
+    if (lote.estado !== 'pronto') return { ok: true, conferidos: 0 }
+    const conta = await contaML(empresaId, lote.conta_id)
+    const minima = num(lote.margem_minima)
+    const problemas = []
+    const { data: rasc } = await sb.from('promocoes_rascunhos').select('margem_minima').eq('id', lote.rascunho_id).eq('empresa_id', empresaId).maybeSingle()
+    if (rasc && num(rasc.margem_minima) !== minima) problemas.push(`a margem mínima mudou de ${minima === null ? 'nenhuma' : minima + '%'} para ${num(rasc.margem_minima) === null ? 'nenhuma' : num(rasc.margem_minima) + '%'} depois da preparação`)
+    const imposto = await impostoDaEmpresa(empresaId)
+    const semConsulta = erro('Não foi possível conferir os anúncios no Mercado Livre agora. Nada foi enviado à Central e o lote continua pronto: tente de novo em instantes.', 503)
+    let conferidos = 0
+    for (let pagina = 0; ; pagina++) {
+      const { data: itens, error } = await sb.from('promocoes_lote_itens').select('item_id, calculo, prejuizo_autorizado, preco_original, desconto_pct, preco_promocional').eq('lote_id', lote.id).eq('empresa_id', empresaId).eq('estado', 'incluido').order('item_id', { ascending: true }).range(pagina * 200, pagina * 200 + 199)
+      if (error) throw falhaBanco(error, 'reler o lote')
+      if (!itens || !itens.length) break
+      const prods = await produtosPorItem(empresaId, conta, itens.map((i) => i.item_id))
+      const vivos = new Map()
+      for (let k = 0; k < itens.length; k += 20) {
+        let lidos
+        try { lidos = await ml.detalhes(conta, itens.slice(k, k + 20).map((i) => i.item_id)) } catch (e) { log(`[PROMOCOES] conferência final do lote ${lote.id}: falha ao ler o ML (${e.message})`); throw semConsulta }
+        for (const it of lidos) vivos.set(String(it.id), it)
+      }
+      const res = await emLotes(itens, async (i) => conferirItemNoML(conta, i, vivos.get(i.item_id), prods.get(i.item_id) || null, imposto, minima), { concorrencia, pausaMs, esperar })
+      for (const r of res) {
+        if (!r.ok) { log(`[PROMOCOES] conferência final do lote ${lote.id}: ${r.erro && r.erro.message}`); throw semConsulta }
+        conferidos++
+        if (r.valor) problemas.push(r.valor)
+      }
+      if (itens.length < 200) break
+    }
+    if (problemas.length) {
+      const msg = `Lote desatualizado: ${problemas.length} problema(s). O lote foi cancelado (a seleção foi mantida); prepare de novo para ver os motivos atualizados.`
+      await sb.from('promocoes_lotes').update({ estado: 'cancelado', erro: (msg + ' ' + problemas.slice(0, 20).join(' | ')).slice(0, 2000), atualizado_em: agoraIso() }).eq('id', lote.id).eq('empresa_id', empresaId).eq('estado', 'pronto')
+      throw erro(msg, 409, { problemas: problemas.slice(0, 50), lote_id: lote.id })
+    }
+    return { ok: true, conferidos }
+  }
+
+  // Confere UM item do lote no ML agora. Devolve null (tudo igual e aprovado) ou o texto do problema.
+  // Erro de consulta ao ML é lançado (vira "não foi possível conferir", sem cancelar o lote).
+  async function conferirItemNoML(conta, item, vivo, produto, imposto, minima) {
+    const salvo = item.calculo || {}
+    const antes = salvo.conferencia || null
+    if (!vivo) return `${item.item_id}: deixou de atender — anúncio não encontrado no Mercado Livre`
+    const anuncio = { item_id: item.item_id, preco: num(vivo.price), status_ml: vivo.status || null, categoria_id: vivo.category_id || null, tipo_anuncio: vivo.listing_type_id || null,
+      frete_gratis: !!(vivo.shipping && vivo.shipping.free_shipping) }
+    const cls = classificarPromocoes(await ml.promocoesDoItem(conta, item.item_id))
+    const el = elegibilidade(anuncio, cls)
+    // valores de AGORA no preço promocional CONGELADO do lote (é ele que vai para a Central e para o ML)
+    const t = await tarifa(conta, { preco: num(item.preco_promocional), categoria: anuncio.categoria_id, tipoAnuncio: anuncio.tipo_anuncio, fresca: true })
+    const f = await freteDaLoja(conta, anuncio)
+    const novo = calcularItem({ precoOriginal: num(item.preco_original), descontoPct: num(item.desconto_pct), produto, impostoPct: imposto, tarifa: t, frete: f, margemMinimaPct: minima })
+    // 1) deixou de atender às regras?
+    if (cls.situacao !== 'sem_promocao' && cls.situacao !== 'desconto_proprio') return `${item.item_id}: deixou de atender — entrou em ${cls.rotulo} depois da preparação`
+    if (el.elegivel === false) return `${item.item_id}: deixou de atender — ${el.motivo || 'inelegível'}`
+    if (!(anuncio.preco > num(item.preco_promocional))) return `${item.item_id}: deixou de atender — o preço atual no ML (R$ ${anuncio.preco}) não é maior que o preço promocional do lote (R$ ${item.preco_promocional})`
+    const av = avaliarBloqueio(novo, { margemMinimaPct: minima, prejuizoAutorizado: !!item.prejuizo_autorizado })
+    if (!av.aprovado) return `${item.item_id}: deixou de atender — ${av.motivo}`
+    // 2) ainda atende, mas algo mudou desde a preparação? (quem aprova tem que ver os números reais)
+    const mudou = []
+    if (!antes) mudou.push('lote preparado sem o retrato do Mercado Livre')
+    else {
+      if (num(antes.preco_ml) !== anuncio.preco) mudou.push(`preço no ML R$ ${antes.preco_ml} → R$ ${anuncio.preco}`)
+      if (antes.status_ml !== anuncio.status_ml) mudou.push(`status ${antes.status_ml} → ${anuncio.status_ml}`)
+      if (antes.frete_gratis !== anuncio.frete_gratis) mudou.push(`frete grátis ${antes.frete_gratis ? 'sim' : 'não'} → ${anuncio.frete_gratis ? 'sim' : 'não'}`)
+      if (antes.categoria_id !== anuncio.categoria_id || antes.tipo_anuncio !== anuncio.tipo_anuncio) mudou.push('categoria ou tipo de anúncio mudou')
+      if (antes.promocoes !== assinaturaPromos(cls)) mudou.push(`promoções no ML mudaram (agora: ${cls.rotulo})`)
+    }
+    if (salvo.frete !== undefined && salvo.frete !== null && novo.frete !== salvo.frete) mudou.push(`frete pago pela loja R$ ${salvo.frete} → R$ ${novo.frete}`)
+    if ((salvo.comissao !== novo.comissao) || (salvo.taxas !== novo.taxas)) mudou.push(`comissão/taxas R$ ${salvo.comissao}+${salvo.taxas} → R$ ${novo.comissao}+${novo.taxas}`)
+    if (salvo.lucro === undefined || salvo.lucro === null || Math.abs(novo.lucro - salvo.lucro) > 0.005) mudou.push(`lucro previsto R$ ${salvo.lucro} → R$ ${novo.lucro} (margem ${salvo.margem_pct}% → ${novo.margem_pct}%)`)
+    if (mudou.length) return `${item.item_id}: dados mudaram desde a preparação (ainda atende às regras): ${mudou.join('; ')}`
+    return null
+  }
+
   // marca o lote como enviado para aprovação (chamado depois que a Central criou o pedido)
   async function vincularComando(empresaId, loteId, comando) {
     const novo = comando.estado === 'aguardando_aprovacao' ? 'aguardando_aprovacao' : (comando.estado === 'recusado' ? 'recusado' : comando.estado)
@@ -554,7 +699,7 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
   }
 
   return { contas, contaML, iniciarSincronizacao, situacaoSincronizacao, pesquisar, selecionar, gravarRascunho, ajustarItem, calcular,
-    prepararLote, situacaoLote, itensDoLote, historico, campanhas, vincularComando, lerLote, cancelarLote, hashDoLote, FILTROS }
+    prepararLote, situacaoLote, itensDoLote, historico, campanhas, vincularComando, lerLote, cancelarLote, hashDoLote, conferirLoteParaEnvio, FILTROS }
 }
 
 module.exports = { criarServicoPromocoes, textoBusca, validarDesconto, FILTROS, DIAS_MAX_DESCONTO_PROPRIO }

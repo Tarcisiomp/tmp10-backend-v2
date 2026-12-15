@@ -17,6 +17,7 @@
 // Faltou qualquer dado necessário → situação 'indisponivel' e lucro/margem NULOS (nunca um número "definitivo" chutado).
 
 const r2 = (v) => Math.round(v * 100) / 100
+const MSG_SEM_CUSTO = 'Bloqueado: custo do produto não cadastrado.'
 const num = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v))
 
 function precoComDesconto(precoOriginal, descontoPct) {
@@ -40,9 +41,12 @@ function calcularItem({ precoOriginal, descontoPct, produto, impostoPct, tarifa,
   const precoPromo = po !== null && dp !== null && dp >= 0 && dp < 100 ? precoComDesconto(po, dp) : null
   const valorDesconto = precoPromo !== null ? r2(po - precoPromo) : null
 
-  const custo = produto ? num(produto.custo_produto) : null
-  if (!produto) pendencias.push('anúncio sem produto vinculado no TMP10 — custo desconhecido')
-  else if (!custo) pendencias.push('custo do produto não cadastrado')
+  // Custo confiável = número MAIOR que zero. Zero, vazio, negativo ou anúncio sem produto vinculado = custo ausente:
+  // nunca é estimado nem tratado como "custo zero".
+  const custoLido = produto ? num(produto.custo_produto) : null
+  const custo = custoLido !== null && custoLido > 0 ? custoLido : null
+  if (!produto) pendencias.push(MSG_SEM_CUSTO + ' Anúncio sem produto vinculado no TMP10.')
+  else if (custo === null) pendencias.push(MSG_SEM_CUSTO)
   const embalagem = produto ? r2((num(produto.custo_embalagem) || 0) + (num(produto.custo_saquinho) || 0)) : 0
   const freteProduto = produto ? r2(num(produto.custo_frete) || 0) : 0
   const outros = produto ? r2(num(produto.custo_outros) || 0) : 0
@@ -66,18 +70,70 @@ function calcularItem({ precoOriginal, descontoPct, produto, impostoPct, tarifa,
   const base = {
     preco_original: po, desconto_pct: dp, valor_desconto: valorDesconto, preco_promocional: precoPromo,
     aporte_marketplace: aporte, custo_produto: custo, comissao, taxas, frete: freteLoja, frete_produto: freteProduto,
-    embalagem, impostos, outros, liquido_receber: null, lucro: null, margem_pct: null, situacao: 'indisponivel', pendencias
+    embalagem, impostos, outros, liquido_receber: null, lucro: null, margem_pct: null, situacao: 'indisponivel', pendencias,
+    custo_ausente: custo === null
   }
   if (pendencias.length) return base
+  return fecharResultado(base, margemMinimaPct)
+}
 
-  // valor que o marketplace repassa (preço + aporte do ML − comissão − taxas − frete pago pela loja)
-  base.liquido_receber = r2(precoPromo + aporte - comissao - taxas - freteLoja)
-  base.lucro = r2(base.liquido_receber - impostos - custo - embalagem - freteProduto - outros)
-  base.margem_pct = precoPromo > 0 ? r2(base.lucro / precoPromo * 100) : null
+// A FÓRMULA do lucro, num lugar só (usada pelo cálculo da tela, pelo lote e pela revalidação antes da Central):
+// valor que o marketplace repassa = preço promocional + aporte do ML − comissão − taxas − frete pago pela loja;
+// lucro = repasse − impostos − custo − embalagem − frete do produto − outros; margem = lucro ÷ preço promocional.
+function fecharResultado(base, margemMinimaPct) {
+  base.liquido_receber = r2(base.preco_promocional + base.aporte_marketplace - base.comissao - base.taxas - base.frete)
+  base.lucro = r2(base.liquido_receber - base.impostos - base.custo_produto - base.embalagem - base.frete_produto - base.outros)
+  base.margem_pct = base.preco_promocional > 0 ? r2(base.lucro / base.preco_promocional * 100) : null
   const min = num(margemMinimaPct)
   base.situacao = base.lucro < 0 ? 'prejuizo' : (min !== null && base.margem_pct < min ? 'abaixo_minimo' : 'lucro')
   return base
 }
+
+// Recalcula um cálculo JÁ FEITO (do lote) com os custos e o imposto de AGORA — mesmos componentes do Mercado Livre
+// (preço, comissão, taxas, frete, aporte) e a mesma fórmula. Usado na revalidação antes de enviar à Central.
+function recalcularComCustosAtuais(salvo, { produto, impostoPct, margemMinimaPct = null }) {
+  if (!salvo || salvo.preco_promocional === null || salvo.comissao === null || salvo.taxas === null || salvo.frete === null) return null
+  const custoLido = produto ? num(produto.custo_produto) : null
+  const custo = custoLido !== null && custoLido > 0 ? custoLido : null
+  const imp = num(impostoPct)
+  const pendencias = []
+  if (!produto) pendencias.push(MSG_SEM_CUSTO + ' Anúncio sem produto vinculado no TMP10.')
+  else if (custo === null) pendencias.push(MSG_SEM_CUSTO)
+  if (imp === null) pendencias.push('imposto não configurado (Financeiro → Configurações) — lucro não pode ser calculado com segurança')
+  const base = { ...salvo, custo_produto: custo, custo_ausente: custo === null, pendencias,
+    embalagem: produto ? r2((num(produto.custo_embalagem) || 0) + (num(produto.custo_saquinho) || 0)) : 0,
+    frete_produto: produto ? r2(num(produto.custo_frete) || 0) : 0, outros: produto ? r2(num(produto.custo_outros) || 0) : 0,
+    impostos: imp !== null ? r2(salvo.preco_promocional * imp / 100) : null, liquido_receber: null, lucro: null, margem_pct: null, situacao: 'indisponivel' }
+  if (pendencias.length) return base
+  return fecharResultado(base, margemMinimaPct)
+}
+
+// REGRA ÚNICA de aprovação de um anúncio para o lote — usada no cálculo da tela, na preparação do lote, na
+// revalidação antes da Central, na prévia da Central e no executor. Ordem:
+//   1) custo ausente → bloqueado ("Bloqueado: custo do produto não cadastrado.")
+//   2) outro dado faltando → bloqueado
+//   3) margem abaixo da mínima configurada → bloqueado (a autorização de prejuízo NÃO libera a margem mínima)
+//   4) prejuízo sem autorização registrada → bloqueado
+//   Margem IGUAL à mínima é aprovada (regra: margem ≥ mínima). A comparação usa a margem com 2 casas, a mesma da tela.
+function avaliarBloqueio(calculo, { margemMinimaPct = null, prejuizoAutorizado = false } = {}) {
+  if (!calculo) return { aprovado: false, bloqueio: 'dados', motivo: 'Bloqueado: cálculo indisponível.' }
+  if (calculo.custo_ausente || calculo.custo_produto === null || !(Number(calculo.custo_produto) > 0)) {
+    const semVinculo = (calculo.pendencias || []).some((p) => /sem produto vinculado/.test(p))
+    return { aprovado: false, bloqueio: 'sem_custo', motivo: MSG_SEM_CUSTO + (semVinculo ? ' Anúncio sem produto vinculado no TMP10.' : '') }
+  }
+  if ((calculo.pendencias || []).length || calculo.lucro === null || calculo.margem_pct === null) {
+    return { aprovado: false, bloqueio: 'dados', motivo: 'Bloqueado: ' + ((calculo.pendencias || []).join('; ') || 'cálculo indisponível') + '.' }
+  }
+  const min = num(margemMinimaPct)
+  if (min !== null && calculo.margem_pct < min) {
+    return { aprovado: false, bloqueio: 'margem_minima', motivo: `Bloqueado: margem de ${fmtPct(calculo.margem_pct)} abaixo da mínima de ${fmtPct(min)}.` }
+  }
+  if (calculo.lucro < 0 && !prejuizoAutorizado) {
+    return { aprovado: false, bloqueio: 'prejuizo', motivo: `Bloqueado: prejuízo de R$ ${calculo.lucro.toFixed(2).replace('.', ',')} sem autorização.` }
+  }
+  return { aprovado: true, bloqueio: null, motivo: null }
+}
+function fmtPct(v) { return String(Number(v).toFixed(2)).replace(/\.?0+$/, '').replace('.', ',') + '%' }
 
 // Tarifa a partir da resposta de GET /sites/MLB/listing_prices (lista ou objeto) para o tipo de anúncio.
 function tarifaDaResposta(resposta, listingTypeId) {
@@ -90,4 +146,4 @@ function tarifaDaResposta(resposta, listingTypeId) {
   return { percentual, fixa: num(d.fixed_fee) || 0, adicional: num(d.financing_add_on_fee) || 0 }
 }
 
-module.exports = { calcularItem, tarifaDaResposta, precoComDesconto, r2 }
+module.exports = { calcularItem, tarifaDaResposta, precoComDesconto, r2, avaliarBloqueio, recalcularComCustosAtuais, MSG_SEM_CUSTO }

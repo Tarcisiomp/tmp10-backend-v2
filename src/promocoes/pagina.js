@@ -21,6 +21,7 @@ table{border-collapse:collapse;width:100%;font-size:12.5px}th{position:sticky;to
 td,th{border-bottom:1px solid var(--b);padding:5px 6px}td{text-align:right;white-space:nowrap}td.t,th.t{text-align:left;white-space:normal;min-width:200px}
 tr.lucro td.res{color:var(--ok);font-weight:700}tr.prejuizo{background:#fef2f2}tr.prejuizo td.res{color:var(--er);font-weight:700}
 tr.abaixo_minimo{background:#fefce8}tr.abaixo_minimo td.res{color:var(--av);font-weight:700}tr.indisponivel td.res{color:#94a3b8}
+tr.bloq td{background:#fff7ed;color:#9a3412;text-align:left;white-space:normal}.tag.ok{background:#dcfce7;color:#166534}.tag.bl{background:#fee2e2;color:#991b1b}
 tr.alerta td{background:#fee2e2;color:#7f1d1d;text-align:left;white-space:normal}
 .tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:999px;background:#eef2ff;color:#3730a3}.tag.sem{background:#f1f5f9;color:#475569}
 .tag.cof{background:#dcfce7;color:#166534}.tag.camp{background:#fef3c7;color:#92400e}
@@ -64,6 +65,7 @@ margem atual % <input id="fMmin" type="number" placeholder="mín"><input id="fMm
 <button class="sec" id="sPag">Selecionar a página</button><button class="sec" id="sFiltro">Selecionar todos do filtro (<span id="nFiltro">0</span>)</button>
 <button class="sec" id="sSem">Selecionar todos sem promoção</button><button class="sec" id="sEleg">Selecionar só elegíveis</button>
 <button class="sec" id="rFiltro">Tirar os do filtro</button><button class="sec" id="sLimpar">Limpar seleção</button></div>
+<div id="resumoPag" class="linha muted"></div>
 <div class="tabela"><table><thead><tr><th class="t"><input type="checkbox" id="chkPag" title="página"></th><th class="t">Produto</th><th class="t">SKU</th><th class="t">Promoção atual</th>
 <th>Preço</th><th>Desconto %</th><th>Preço promo</th><th>Lucro R$</th><th>Margem %</th><th>R$ desc.</th><th>Custo</th><th>Comissão</th><th>Taxas</th><th>Frete</th><th>Embalagem</th><th>Impostos</th><th>Outros</th>
 <th>Líquido a receber</th></tr></thead><tbody id="lista"><tr><td class="t" colspan="18">—</td></tr></tbody></table></div>
@@ -134,7 +136,8 @@ function desenhar(calcs){var tb=$('lista');tb.textContent='';if(!linhas.length){
   linhas.forEach(function(a){var c=calcs[a.item_id],k=c&&c.calculo,tr=el('tr',null,k?k.situacao:'indisponivel');
     var tdc=el('td',null,'t'),chk=el('input');chk.type='checkbox';chk.checked=a.selecionado;chk.onchange=function(){selecionar(chk.checked?'adicionar':'remover',{ids:[a.item_id]})};tdc.appendChild(chk);tr.appendChild(tdc);
     var tdp=el('td',null,'t');tdp.appendChild(el('div',a.titulo));tdp.appendChild(el('div',a.item_id+(a.elegivel===false?' · inelegível: '+(a.motivo_inelegivel||''):'')+(a.qtd_candidatas?' · '+a.qtd_candidatas+' campanha(s) disponível(is)':''),'muted'));tr.appendChild(tdp);
-    tr.appendChild(el('td',a.sku||'—','t'));var tdt=el('td',null,'t');tdt.appendChild(tagPromo(a));tr.appendChild(tdt);
+    tr.appendChild(el('td',a.sku||'—','t'));var tdt=el('td',null,'t');tdt.appendChild(tagPromo(a));
+    if(c&&c.calculo!==undefined&&c.aprovado!==undefined){tdt.appendChild(el('div'));tdt.appendChild(el('span',c.aprovado?'APROVADO':'BLOQUEADO','tag '+(c.aprovado?'ok':'bl')))}tr.appendChild(tdt);
     tr.appendChild(el('td',brl(a.preco)));
     var tdd=el('td'),inp=el('input');inp.type='number';inp.step='0.01';inp.min='0.01';inp.max='99.99';inp.style.width='72px';
     inp.value=a.desconto_individual!==null&&a.desconto_individual!==undefined?a.desconto_individual:(k?k.desconto_pct:'');inp.title=a.desconto_individual!==null?'desconto individual':'desconto geral';
@@ -142,21 +145,26 @@ function desenhar(calcs){var tb=$('lista');tb.textContent='';if(!linhas.length){
     inp.onchange=function(){ajustar(a.item_id,{desconto:inp.value===''?null:Number(inp.value)})};tdd.appendChild(inp);tr.appendChild(tdd);
     tr.appendChild(el('td',brl(k&&k.preco_promocional)));tr.appendChild(el('td',brl(k&&k.lucro),'res'));tr.appendChild(el('td',k?pct(k.margem_pct):'—','res'));
     [k&&k.valor_desconto,k&&k.custo_produto,k&&k.comissao,k&&k.taxas,k?(k.frete===null?null:k.frete+(k.frete_produto||0)):null,k&&k.embalagem,k&&k.impostos,k&&k.outros,k&&k.liquido_receber].forEach(function(v){tr.appendChild(el('td',brl(v)))});tb.appendChild(tr);
-    if(k&&k.situacao==='indisponivel'){var ti=el('tr');var d0=el('td','Cálculo indisponível: '+k.pendencias.join('; '),'t');d0.colSpan=18;d0.style.color='#64748b';ti.appendChild(d0);tb.appendChild(ti)}
+    if(k&&k.situacao==='indisponivel'){var ti=el('tr',null,'bloq');var d0=el('td',c.motivo_bloqueio||('Cálculo indisponível: '+k.pendencias.join('; ')),'t');d0.colSpan=18;ti.appendChild(d0);tb.appendChild(ti)}
+    if(c&&c.bloqueio==='inelegivel'){var tn=el('tr',null,'bloq');var dn=el('td',c.motivo_bloqueio,'t');dn.colSpan=18;tn.appendChild(dn);tb.appendChild(tn)}
+    if(c&&c.bloqueio==='margem_minima'&&k&&k.situacao!=='prejuizo'){var tm=el('tr',null,'bloq');var dm=el('td',c.motivo_bloqueio+' Reduza o desconto no campo da linha ou ajuste a margem mínima.','t');dm.colSpan=18;tm.appendChild(dm);tb.appendChild(tm)}
     if(k&&k.situacao==='prejuizo'){var ta=el('tr',null,'alerta');var d=el('td');d.colSpan=18;d.appendChild(el('b','ATENÇÃO — ESTE PRODUTO TERÁ PREJUÍZO'));
-      d.appendChild(el('span',' · Desconto atual: '+pct(k.desconto_pct)+' · Resultado previsto: '+pct(k.margem_pct)+' de margem líquida (R$ '+brl(k.lucro)+'). Altere o desconto no campo da linha acima'+(a.selecionado?' ou ':'.')));
-      if(a.selecionado){if(c.prejuizo_autorizado){d.appendChild(el('b',' Prejuízo autorizado. '));var x=el('button','Retirar autorização','sec');x.onclick=function(){ajustar(a.item_id,{autorizar_prejuizo:false})};d.appendChild(x)}
+      d.appendChild(el('span',' · Desconto atual: '+pct(k.desconto_pct)+' · Resultado previsto: '+pct(k.margem_pct)+' de margem líquida (R$ '+brl(k.lucro)+'). Altere o desconto no campo da linha acima'+(a.selecionado&&c.bloqueio!=='margem_minima'?' ou ':'.')));
+      if(c.bloqueio==='margem_minima'){d.appendChild(el('b',' '+c.motivo_bloqueio+' A margem mínima configurada bloqueia este anúncio mesmo com autorização de prejuízo.'))}
+      else if(a.selecionado){if(c.prejuizo_autorizado){d.appendChild(el('b',' Prejuízo autorizado. '));var x=el('button','Retirar autorização','sec');x.onclick=function(){ajustar(a.item_id,{autorizar_prejuizo:false})};d.appendChild(x)}
         else{var bt=el('button','Manter com prejuízo','perigo');bt.onclick=function(){modal('Manter '+a.item_id+' com desconto de '+pct(k.desconto_pct)+' e prejuízo previsto de R$ '+brl(k.lucro)+'?\\nPara confirmar, digite: ASSUMO O PREJUIZO',[['Confirmar',function(v){ajustar(a.item_id,{autorizar_prejuizo:true,confirmacao:v})},'perigo'],['Cancelar',null,'sec']],'ASSUMO O PREJUIZO')};d.appendChild(bt)}}
       ta.appendChild(d);tb.appendChild(ta)}
     if(c&&c.avisos&&c.avisos.length&&k&&k.situacao!=='indisponivel'){var tw=el('tr');var dw=el('td',c.avisos.join(' · '),'t');dw.colSpan=18;dw.className='t muted';tw.appendChild(dw);tb.appendChild(tw)}
-  });$('chkPag').checked=linhas.length&&linhas.every(function(a){return a.selecionado})}
+  });$('chkPag').checked=linhas.length&&linhas.every(function(a){return a.selecionado});
+  var ap=0,bm=0,bc=0,bp=0,bd=0,bi=0,tot=0;linhas.forEach(function(a){var c=calcs[a.item_id];if(!c||c.aprovado===undefined)return;tot++;if(c.aprovado)ap++;else if(c.bloqueio==='margem_minima')bm++;else if(c.bloqueio==='sem_custo')bc++;else if(c.bloqueio==='prejuizo')bp++;else if(c.bloqueio==='inelegivel')bi++;else bd++});
+  $('resumoPag').textContent=tot?('Nesta página: '+ap+' aprovado(s) · '+(tot-ap)+' bloqueado(s) — margem abaixo da mínima: '+bm+' · sem custo cadastrado: '+bc+' · prejuízo sem autorização: '+bp+' · inelegível/em campanha: '+bi+' · outros dados: '+bd):''}
 function ajustar(item,b){api('PUT',u('/anuncios/'+encodeURIComponent(item)),b).then(function(j){if(!j.ok)return msg(j.error);
   var a=linhas.filter(function(x){return x.item_id===item})[0];if(a&&'desconto' in b)a.desconto_individual=b.desconto;if(a)a.selecionado=true;
   var m={};var calc=j.item;api('POST',u('/calcular'),{item_ids:linhas.map(function(x){return x.item_id})}).then(function(c){if(c.ok)c.itens.forEach(function(i){m[i.item_id]=i});if(calc)m[item]=calc;desenhar(m)})})}
 
 // seleção
 function selecionar(acao,extra){var b={acao:acao};if(extra.ids)b.ids=extra.ids;if(extra.filtro)b.filtro=extra.filtro;
-  api('POST',u('/selecao'),b).then(function(j){if(!j.ok)return msg(j.error);$('nSel').textContent=j.selecionados;if(extra.filtro||acao==='limpar')msg((acao==='remover'?'Retirados: ':(acao==='limpar'?'Seleção limpa':'Selecionados: '))+(j.afetados!==undefined?j.afetados:''),true);carregar()})}
+  api('POST',u('/selecao'),b).then(function(j){if(!j.ok)return msg(j.error);$('nSel').textContent=j.selecionados;if(j.validacao&&j.validacao.aviso)msg(j.validacao.aviso);if(extra.filtro||acao==='limpar')msg((acao==='remover'?'Retirados: ':(acao==='limpar'?'Seleção limpa':'Selecionados: '))+(j.afetados!==undefined?j.afetados:''),true);carregar()})}
 $('chkPag').onchange=function(){selecionar($('chkPag').checked?'adicionar':'remover',{ids:linhas.map(function(a){return a.item_id})})};
 $('sPag').onclick=function(){selecionar('adicionar',{ids:linhas.map(function(a){return a.item_id})})};
 $('sFiltro').onclick=function(){selecionar('adicionar',{filtro:filtros()})};
@@ -173,13 +181,13 @@ function acompanhar(id){loteAtual=id;$('painel').classList.remove('oculto');clea
     $('barra').style.width=(l.estado==='preparando'?Math.round((t.selecionados||0)/Math.max(1,t.selecionados||1)*50):j.percentual)+'%';
     var txt={preparando:'Preparando: revalidando no Mercado Livre ('+(t.selecionados||0)+' conferidos)…',pronto:'Lote pronto: enviando para aprovação…',sem_itens:'Nenhum anúncio ficou apto: veja os motivos.',
       aguardando_aprovacao:'Aguardando aprovação na Central de Comandos: outra pessoa autorizada aprova com o PIN em /central.',simulado:'Aprovado e SIMULADO: nada foi enviado ao Mercado Livre (execução real ainda não liberada).',
-      recusado:'Recusado na Central de Comandos.',cancelado:'Cancelado.',falhou:'A preparação falhou: '+(l.erro||'')}[l.estado]||l.estado;
+      recusado:'Recusado na Central de Comandos.',cancelado:'Cancelado.'+(l.erro?' '+l.erro:''),falhou:'A preparação falhou: '+(l.erro||'')}[l.estado]||l.estado;
     $('pTxt').textContent=txt;var g=$('grade');g.textContent='';
     [['Selecionados',t.selecionados],['Incluídos no lote',c.incluido+c.simulado+c.pendente+c.enviando+c.ativado+c.rejeitado+c.erro],['Ativados no ML',c.ativado],['Rejeitados pelo ML',c.rejeitado],['Inelegíveis',c.inelegivel],
-     ['Fora: prejuízo',c.fora_prejuizo],['Fora: dados',c.fora_dados],['Com erro',c.erro],['Pendentes',c.pendente+c.enviando],['Simulados',c.simulado],['Prejuízo autorizado',t.prejuizo_autorizado||0],['Lucro previsto R$',brl(t.lucro_previsto)],['Conclusão',j.percentual+'%']]
+     ['Bloqueados: margem mínima',t.fora_margem||0],['Bloqueados: sem custo',t.fora_custo||0],['Bloqueados: prejuízo',t.fora_prejuizo||0],['Fora: outros dados',t.fora_dados||0],['Com erro',c.erro],['Pendentes',c.pendente+c.enviando],['Simulados',c.simulado],['Prejuízo autorizado',t.prejuizo_autorizado||0],['Lucro previsto R$',brl(t.lucro_previsto)],['Conclusão',j.percentual+'%']]
       .forEach(function(x){var d=el('div');d.appendChild(el('span',x[0],'muted'));d.appendChild(el('b',x[1]===undefined?0:x[1]));g.appendChild(d)});
     var ac=$('pAcoes');ac.textContent='';
-    if(l.estado==='pronto'){api('POST','/api/promocoes/lotes/'+id+'/enviar').then(function(r){if(!r.ok)msg(r.error);acompanhar(id)});return}
+    if(l.estado==='pronto'){api('POST','/api/promocoes/lotes/'+id+'/enviar').then(function(r){if(!r.ok){msg(r.error);if(r.problemas)$('pTxt').textContent=r.error+' '+r.problemas.slice(0,10).join(' | ')}acompanhar(id)});return}
     if(l.estado==='aguardando_aprovacao'){var a=el('a','Abrir a Central de Comandos');a.href='/central';a.target='_blank';ac.appendChild(a)}
     if(['sem_itens','pronto','falhou'].indexOf(l.estado)>=0){var cx=el('button','Cancelar lote','sec');cx.onclick=function(){api('POST','/api/promocoes/lotes/'+id+'/cancelar').then(function(){acompanhar(id)})};ac.appendChild(cx)}
     if(['preparando','aguardando_aprovacao','executando'].indexOf(l.estado)>=0)timerLote=setTimeout(function(){acompanhar(id)},4000);else historico()})}
@@ -191,7 +199,7 @@ $('bCamp').onclick=function(){api('GET',u('/campanhas')).then(function(j){var d=
 $('bHist').onclick=historico;
 function historico(){if(!conta)return;api('GET',u('/historico')).then(function(j){var d=$('hist');d.textContent='';if(!j.ok)return d.textContent=j.error;if(!j.lotes.length)return d.textContent='Nenhuma promoção preparada ainda.';
   var t=el('table'),h=el('tr');['Criado em','Situação','Desconto geral','Período','Incluídos','Fora','Prejuízo autorizado','Lucro previsto','Aprovação',''].forEach(function(x){h.appendChild(el('th',x,'t'))});t.appendChild(h);
-  j.lotes.forEach(function(l){var tt=l.totais||{},r=el('tr');[new Date(l.criado_em).toLocaleString('pt-BR'),l.estado,l.desconto_geral===null?'—':pct(l.desconto_geral),l.inicio+' → '+l.fim,tt.incluidos||0,(tt.fora_prejuizo||0)+(tt.fora_dados||0)+(tt.inelegiveis||0),tt.prejuizo_autorizado||0,brl(tt.lucro_previsto),
+  j.lotes.forEach(function(l){var tt=l.totais||{},r=el('tr');[new Date(l.criado_em).toLocaleString('pt-BR'),l.estado,l.desconto_geral===null?'—':pct(l.desconto_geral),l.inicio+' → '+l.fim,tt.incluidos||0,(tt.fora_prejuizo||0)+(tt.fora_dados||0)+(tt.inelegiveis||0)+(tt.fora_margem||0)+(tt.fora_custo||0),tt.prejuizo_autorizado||0,brl(tt.lucro_previsto),
     l.comando?(l.comando.estado+(l.comando.aprovado_em?' em '+new Date(l.comando.aprovado_em).toLocaleString('pt-BR'):'')):'—'].forEach(function(x){r.appendChild(el('td',x,'t'))});
     var td=el('td',null,'t'),b=el('button','Ver','sec');b.onclick=function(){acompanhar(l.id)};td.appendChild(b);r.appendChild(td);t.appendChild(r)});d.appendChild(t)})}
 })();
