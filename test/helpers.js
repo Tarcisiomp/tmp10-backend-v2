@@ -34,6 +34,30 @@ function aplicarFiltros(linhas, filtros) {
   }))
 }
 
+// ── Só para as tabelas promocoes_* (Central de Promoções) ──
+const comoTexto = (v) => (v === null || v === undefined ? '' : String(v).toLowerCase())
+const ilike = (valor, padrao) => comoTexto(valor).includes(comoTexto(padrao).replace(/%/g, ''))
+function filtrarPromocoes(linhas, filtros) {
+  return linhas.filter((r) => filtros.every(([m, col, val, extra]) => {
+    if (m === 'ilike') return ilike(r[col], val)
+    if (m === 'not' && val === 'is' && extra === null) return r[col] !== null && r[col] !== undefined
+    if (m === 'or') return String(col).split(',').some((cond) => { const [c, op, ...resto] = cond.split('.'); const v = resto.join('.'); return op === 'ilike' ? ilike(r[c], v) : op === 'eq' ? String(r[c]) === v : false })
+    if (['order', 'range', 'limit', 'select'].includes(m)) return true
+    // como no PostgreSQL: comparação com NULL não passa no filtro
+    if (['gt', 'gte', 'lt', 'lte'].includes(m) && (r[col] === null || r[col] === undefined)) return false
+    return aplicarFiltros([r], [[m, col, val]]).length === 1
+  }))
+}
+function paginarPromocoes(alvo, filtros) {
+  let linhas = alvo.map((r) => ({ ...r }))
+  const total = linhas.length
+  const head = filtros.some(([m, , op]) => m === 'select' && op && op.head)
+  for (const [m, col, op] of filtros) if (m === 'order') { const asc = !op || op.ascending !== false; linhas.sort((a, b) => (a[col] > b[col] ? 1 : a[col] < b[col] ? -1 : 0) * (asc ? 1 : -1)) }
+  const rg = filtros.find(([m]) => m === 'range'); if (rg) linhas = linhas.slice(rg[1], rg[2] + 1)
+  const lm = filtros.find(([m]) => m === 'limit'); if (lm) linhas = linhas.slice(0, lm[1])
+  return { data: head ? null : linhas, error: null, count: total }
+}
+
 function criarQuery(tabela) {
   const q = { tabela, filtros: [], acao: 'select', payload: null, erroForcado: null }
   const cadeia = ['select', 'eq', 'neq', 'in', 'order', 'limit', 'gte', 'lte', 'not', 'gt', 'lt', 'is', 'range', 'ilike', 'or', 'filter', 'match']
@@ -75,7 +99,9 @@ function criarQuery(tabela) {
         }
         return { data: q.payload, error: null }
       }
-      const alvo = aplicarFiltros(linhas, q.filtros)
+      // Tabelas da Central de Promoções: filtros de texto (ilike), "not is null", ordem e paginação de verdade.
+      // (Só nelas — as outras tabelas continuam exatamente como antes.)
+      const alvo = tabela.startsWith('promocoes_') ? filtrarPromocoes(linhas, q.filtros) : aplicarFiltros(linhas, q.filtros)
       if (q.acao === 'update') {
         for (const r of alvo) {
           const mudouToken = tabela === 'ml_accounts' && (('access_token' in q.payload && q.payload.access_token !== r.access_token) || ('refresh_token' in q.payload && q.payload.refresh_token !== r.refresh_token))
@@ -86,6 +112,7 @@ function criarQuery(tabela) {
         return { data: alvo, error: null }
       }
       if (q.acao === 'delete') { registro.db[tabela] = linhas.filter((r) => !alvo.includes(r)); return { data: alvo, error: null } }
+      if (tabela.startsWith('promocoes_')) return paginarPromocoes(alvo, q.filtros)
       return { data: alvo.map((r) => ({ ...r })), error: null, count: alvo.length }
     }
     const linhas = typeof registro.dados[tabela] === 'function' ? registro.dados[tabela](q) : (registro.dados[tabela] || [])
