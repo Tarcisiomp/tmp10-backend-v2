@@ -1,0 +1,35 @@
+== 1. Pré-teste (somente leitura) antes do 50
+  OK    pré-teste: todos os itens P ok
+  OK    pré-teste: informa 0 tabelas promocoes
+  OK    pré-teste não gravou nada
+== 2. Aplicar o 50
+  OK    50 aplicado
+  OK    6 tabelas criadas
+  OK    RLS ligado nas 6
+  OK    anon sem nenhum acesso
+  OK    authenticated sem nenhum acesso
+== 3. Regras do banco (como o backend, service_role)
+  OK    conta de OUTRA empresa é recusada
+  OK    anúncio da própria conta é aceito
+  OK    desconto inválido (100%) recusado
+  OK    período acima de 14 dias recusado
+  OK    autorização de prejuízo sem autor recusada
+  OK    segundo lote ativo na mesma conta recusado (sem duplicidade)
+  OK    item com prejuízo SEM autorização não entra como incluido
+  OK    item com prejuízo AUTORIZADO entra
+  OK    item de outra conta no lote recusado
+  OK    lote congelado: item novo recusado
+  OK    lote congelado: preço não muda
+  OK    lote congelado: estado do item pode mudar (simulado/ativado)
+== 4. Rodar o 50 de novo: aborta e não muda nada
+  OK    segunda execução aborta
+  OK    nada mudou
+== 5. Reverter volta ao estado de antes; aplicar de novo funciona
+  OK    reverter aplicado
+  OK    estado idêntico ao de antes do 50
+  OK    tabelas existentes intactas (empresas, contas)
+  OK    50 aplicado de novo
+== 6. Sem o SQL 41 (comandos), o 50 aborta
+  OK    aborta sem a Central de Comandos
+  OK    nenhuma tabela criada
+RESULTADO: 28 ok, 0 falha(s)

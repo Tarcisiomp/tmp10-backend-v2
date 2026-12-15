@@ -1,0 +1,19 @@
+ok 1 - cálculo: conta exata — preço 100, 10% → lucro R$ 20,30 e margem 22,56% (todos os custos, sem duplicar)
+ok 2 - cálculo: aporte do Mercado Livre entra como receita (não é descontado do lucro da loja)
+ok 3 - cálculo: dado faltando → indisponível, sem lucro "definitivo" (imposto, custo, comissão, frete)
+ok 4 - cálculo: cores — prejuízo, abaixo da margem mínima e lucro; tarifa lida da resposta oficial
+ok 5 - classificação: distingue sem promoção, desconto próprio, campanha, benefício do ML, compartilhado, convite e encerrada
+ok 6 - página /promocoes sem dados; rotas exigem sessão; vendedor externo não entra; Shopee aparece como não suportada
+ok 7 - TESTE 1 — Pesquisa: sincroniza pela API, pesquisa, separa sem promoção / promovidos / campanhas / elegíveis
+ok 8 - TESTE 2 — Seleção em massa: mais de 100, todas as páginas, sem perder ao navegar, contagem correta
+ok 9 - TESTE 3 — Desconto geral: 50 produtos a 10%, todos recebem o geral
+ok 10 - TESTE 4 — Desconto individual: um a 20%, outro a 5%, os demais continuam em 10%; trocar o geral pede confirmação
+ok 11 - TESTE 5 — Cálculo financeiro no servidor: custo, comissão, taxas, frete, embalagem, impostos, lucro e margem
+ok 12 - TESTE 6 — Prejuízo: alerta na linha, corrige no próprio campo, autorização consciente registrada
+ok 13 - TESTE 7 — ATIVAR: revalida, separa, envia para a Central; aprovação por OUTRA pessoa com PIN; SIMULADO (nada vai ao ML)
+ok 14 - TESTE 7b/8 — Executor (envio real, NÃO ligado a rota): ativa, grava a resposta, falha isolada, retomada sem duplicar
+ok 15 - TESTE 9 — Isolamento: cada conta só nos próprios anúncios; tokens nunca saem; empresa B não vê nada de A
+ok 16 - desligada: sem PROMOCOES_HABILITADO as rotas respondem 503 sem tocar em nada
+# tests 16
+# pass 16
+# fail 0
