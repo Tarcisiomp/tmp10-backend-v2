@@ -150,6 +150,35 @@ const ACOES = {
     }
   },
 
+  // Central de Promoções: ativar o LOTE preparado em /promocoes (src/promocoes). O lote já foi revalidado no Mercado
+  // Livre pelo backend; a prévia mostra o que será enviado e leva a impressão digital (hash) dos itens, então quem
+  // aprova com o PIN aprova exatamente aquele lote. Etapa 1.0: SIMULAÇÃO (nada é enviado ao Mercado Livre).
+  'promocoes.ativar': {
+    rotulo: 'Ativar promoções (lote da Central de Promoções)', risco: 'marketplace', exigeAprovacao: true, consulta: false, execucaoReal: false,
+    campos: { lote_id: { tipo: 'uuid', obrigatorio: true, rotulo: 'lote' } },
+    async previa({ sb, empresaId, parametros }) {
+      const { data: l, error } = await sb.from('promocoes_lotes').select('id, conta_id, estado, modalidade, desconto_geral, inicio, fim, totais, itens_hash').eq('id', parametros.lote_id).eq('empresa_id', empresaId).maybeSingle()
+      if (error) throw erro('Não foi possível ler o lote agora.', 500)
+      if (!l) throw erro('Lote não encontrado nesta empresa.', 404)
+      if (l.estado !== 'pronto') throw erro(`Este lote não está pronto para aprovação (situação: ${l.estado}).`, 409)
+      const conta = await contaDaEmpresa(sb, empresaId, l.conta_id)
+      const t = l.totais || {}
+      const { data: amostra, error: e2 } = await sb.from('promocoes_lote_itens').select('item_id, titulo, preco_original, desconto_pct, preco_promocional, prejuizo_autorizado, calculo')
+        .eq('lote_id', l.id).eq('empresa_id', empresaId).eq('estado', 'incluido').order('item_id', { ascending: true }).limit(20)
+      if (e2) throw erro('Não foi possível ler os itens do lote agora.', 500)
+      const linha = (i) => ({ anuncio: i.item_id, titulo: i.titulo, preco: i.preco_original, desconto_pct: i.desconto_pct, preco_promocional: i.preco_promocional,
+        lucro: i.calculo ? i.calculo.lucro : null, margem_pct: i.calculo ? i.calculo.margem_pct : null, prejuizo_autorizado: !!i.prejuizo_autorizado })
+      return {
+        previa: { tipo: 'alteracao',
+          resumo: `Desconto próprio em ${t.incluidos || 0} anúncio(s) da conta ${conta.nickname}, de ${l.inicio} a ${l.fim}` +
+            `${t.prejuizo_autorizado ? ` — ${t.prejuizo_autorizado} com PREJUÍZO autorizado` : ''}; fora do lote: ${(t.fora_prejuizo || 0) + (t.fora_dados || 0) + (t.inelegiveis || 0)}`,
+          conta: { id: conta.id, apelido: conta.nickname, plataforma: conta.platform }, lote: { id: l.id, itens_hash: l.itens_hash, totais: t, modalidade: l.modalidade },
+          antes: { promocao: 'sem desconto próprio' }, depois: { amostra: (amostra || []).map(linha), lucro_previsto_total: t.lucro_previsto } },
+        itens: []
+      }
+    }
+  },
+
   // ── PAGAMENTO: sempre recusado (nunca executado nem simulado) ─────────────────────────────────────
   'financeiro.pagar': {
     rotulo: 'Pagar conta', risco: 'financeiro', exigeAprovacao: true, consulta: false, execucaoReal: false, bloqueada: true,

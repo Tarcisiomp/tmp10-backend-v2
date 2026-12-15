@@ -1,0 +1,201 @@
+// CENTRAL DE PROMOÇÕES — página /promocoes (mesmo padrão da /central: sem dados no HTML, tudo pelas rotas com sessão).
+// Sessão só na memória da aba. Todo texto vindo do servidor entra com textContent (nada de innerHTML com dados).
+
+function paginaPromocoes({ habilitada }) {
+  return `<!DOCTYPE html>
+<html lang="pt-BR" translate="no"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>TMP10 · Central de Promoções</title>
+<style>
+:root{--f:#0f172a;--m:#64748b;--b:#e2e8f0;--a:#1d4ed8;--y:#facc15;--ok:#15803d;--er:#b91c1c;--av:#a16207}
+*{box-sizing:border-box}body{margin:0;font:14px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:var(--f);background:#f8fafc}
+header{background:var(--f);color:#fff;padding:12px 18px;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+header b{font-size:17px}header b span{color:var(--y)}main{max-width:1500px;margin:0 auto;padding:14px}
+section{background:#fff;border:1px solid var(--b);border-radius:10px;padding:12px 14px;margin:0 0 12px}
+h2{font-size:15px;margin:0 0 8px}.muted{color:var(--m);font-size:12.5px}
+input,select,button{font:inherit;padding:7px 9px;border:1px solid var(--b);border-radius:8px;background:#fff}
+input[type=number]{width:90px}button{background:var(--a);color:#fff;border:0;cursor:pointer}button.sec{background:#fff;color:var(--f);border:1px solid var(--b)}
+button.perigo{background:var(--er)}button.grande{background:#16a34a;font-weight:700;padding:11px 18px;font-size:15px}button:disabled{opacity:.5;cursor:default}
+.linha{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:5px 0}
+.tabela{overflow:auto;max-height:70vh;border:1px solid var(--b);border-radius:8px}
+table{border-collapse:collapse;width:100%;font-size:12.5px}th{position:sticky;top:0;background:#f1f5f9;z-index:1;text-align:right;white-space:nowrap}
+td,th{border-bottom:1px solid var(--b);padding:5px 6px}td{text-align:right;white-space:nowrap}td.t,th.t{text-align:left;white-space:normal;min-width:200px}
+tr.lucro td.res{color:var(--ok);font-weight:700}tr.prejuizo{background:#fef2f2}tr.prejuizo td.res{color:var(--er);font-weight:700}
+tr.abaixo_minimo{background:#fefce8}tr.abaixo_minimo td.res{color:var(--av);font-weight:700}tr.indisponivel td.res{color:#94a3b8}
+tr.alerta td{background:#fee2e2;color:#7f1d1d;text-align:left;white-space:normal}
+.tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:999px;background:#eef2ff;color:#3730a3}.tag.sem{background:#f1f5f9;color:#475569}
+.tag.cof{background:#dcfce7;color:#166534}.tag.camp{background:#fef3c7;color:#92400e}
+.cont{font-weight:700;font-size:15px}.aviso{background:#fef3c7;color:#78350f;padding:9px;border-radius:8px}
+#msg{position:sticky;top:0;z-index:5}#msg div{padding:9px 12px;border-radius:8px;margin-bottom:8px}.e{background:#fee2e2;color:#7f1d1d}.s{background:#dcfce7;color:#14532d}
+.oculto{display:none}.barra{height:10px;background:#e2e8f0;border-radius:6px;overflow:hidden}.barra div{height:10px;background:#16a34a;width:0}
+#modal{position:fixed;inset:0;background:rgba(15,23,42,.55);display:flex;align-items:center;justify-content:center;z-index:9}
+#modal.oculto{display:none}#modal .caixa{background:#fff;border-radius:10px;padding:16px;max-width:460px;width:92%}
+.grade{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}
+.grade div{border:1px solid var(--b);border-radius:8px;padding:6px 8px}.grade b{display:block;font-size:16px}
+@media(max-width:700px){main{padding:8px}td.t{min-width:150px}}
+</style></head><body>
+<header><b>TMP10 · <span>Central de Promoções</span></b><span id="quem" class="muted" style="color:#cbd5e1"></span></header>
+<main>
+<div id="msg"></div>
+${habilitada ? '' : '<section><div class="aviso">A Central de Promoções está <b>desligada</b> neste servidor.</div></section>'}
+<section><div class="aviso"><b>Nesta etapa</b> o botão ATIVAR PROMOÇÕES prepara e revalida o lote e o envia para aprovação na <b>Central de Comandos</b> (PIN de outra pessoa + Testemunha). A Central ainda só <b>SIMULA</b>: nada é enviado ao Mercado Livre até a execução real ser autorizada.</div></section>
+
+<section id="secLogin"><h2>Entrar</h2><p class="muted">Mesmo login do TMP10. A sessão fica só nesta aba.</p>
+<div class="linha"><input id="lu" placeholder="e-mail ou usuário" autocomplete="username"><input id="ls" type="password" placeholder="senha" autocomplete="current-password"><button id="bEntrar">Entrar</button></div></section>
+
+<div id="area" class="oculto">
+<section><div class="linha"><b>Conta</b><select id="conta"></select><button class="sec" id="bSinc">Atualizar anúncios do Mercado Livre</button><span id="sinc" class="muted"></span></div>
+<div id="contaAviso" class="aviso oculto"></div></section>
+
+<section><h2>Desconto</h2>
+<div class="linha">Desconto geral <input id="dGeral" type="number" step="0.01" min="0.01" max="99.99" placeholder="%"> %
+ · início <input id="dIni" type="date"> · término <input id="dFim" type="date"> <span class="muted">(desconto próprio: até 14 dias)</span>
+ · margem mínima <input id="dMin" type="number" step="0.1" placeholder="%"> % <button id="bGeral">Aplicar</button></div>
+<div class="muted">O desconto individual (na lista) tem prioridade sobre o geral. Trocar o geral nunca apaga ajustes individuais sem perguntar.</div></section>
+
+<section><h2>Pesquisa</h2>
+<div class="linha"><input id="q" placeholder="nome, SKU, código do anúncio, categoria ou marca" style="flex:1;min-width:220px">
+<select id="filtro"><option value="todos">Todos os anúncios</option><option value="sem_promocao">Sem promoção</option><option value="em_promocao">Já em promoção</option>
+<option value="com_campanhas">Com campanhas disponíveis</option><option value="elegiveis">Elegíveis</option><option value="inelegiveis">Inelegíveis</option><option value="encerradas">Promoção encerrada/inativa</option></select>
+<button id="bPesq">Pesquisar</button><button class="sec" id="bMais">Mais filtros</button></div>
+<div id="maisFiltros" class="linha oculto"><input id="fCat" placeholder="categoria (ID)" size="12"><input id="fMarca" placeholder="marca" size="12"><input id="fSku" placeholder="SKU" size="10">
+preço <input id="fPmin" type="number" placeholder="mín"><input id="fPmax" type="number" placeholder="máx"> estoque <input id="fEmin" type="number" placeholder="mín"><input id="fEmax" type="number" placeholder="máx">
+margem atual % <input id="fMmin" type="number" placeholder="mín"><input id="fMmax" type="number" placeholder="máx"></div>
+<div class="linha"><span class="cont"><span id="nSel">0</span> selecionado(s)</span> ·
+<button class="sec" id="sPag">Selecionar a página</button><button class="sec" id="sFiltro">Selecionar todos do filtro (<span id="nFiltro">0</span>)</button>
+<button class="sec" id="sSem">Selecionar todos sem promoção</button><button class="sec" id="sEleg">Selecionar só elegíveis</button>
+<button class="sec" id="rFiltro">Tirar os do filtro</button><button class="sec" id="sLimpar">Limpar seleção</button></div>
+<div class="tabela"><table><thead><tr><th class="t"><input type="checkbox" id="chkPag" title="página"></th><th class="t">Produto</th><th class="t">SKU</th><th class="t">Promoção atual</th>
+<th>Preço</th><th>Desconto %</th><th>Preço promo</th><th>Lucro R$</th><th>Margem %</th><th>R$ desc.</th><th>Custo</th><th>Comissão</th><th>Taxas</th><th>Frete</th><th>Embalagem</th><th>Impostos</th><th>Outros</th>
+<th>Líquido a receber</th></tr></thead><tbody id="lista"><tr><td class="t" colspan="18">—</td></tr></tbody></table></div>
+<div class="linha"><button class="sec" id="pAnt">‹ Anterior</button><span id="pInfo" class="muted"></span><button class="sec" id="pProx">Próxima ›</button></div></section>
+
+<section><div class="linha"><button class="grande" id="bAtivar">ATIVAR PROMOÇÕES</button><span class="muted">revalida cada anúncio no Mercado Livre, separa quem ficou fora e envia para aprovação na Central de Comandos</span></div>
+<div id="painel" class="oculto"><div class="barra"><div id="barra"></div></div><div id="pTxt" class="muted" style="margin:6px 0"></div><div class="grade" id="grade"></div><div class="linha" id="pAcoes"></div></div></section>
+
+<section><h2>Campanhas do Mercado Livre para esta conta</h2><div class="linha"><button class="sec" id="bCamp">Consultar campanhas</button><span class="muted">só leitura nesta etapa — a adesão a campanhas ainda não foi implementada</span></div><div id="camp" class="muted"></div></section>
+<section><h2>Histórico</h2><div class="linha"><button class="sec" id="bHist">Atualizar histórico</button></div><div id="hist" class="muted">—</div></section>
+</div>
+</main>
+<div id="modal" class="oculto"><div class="caixa"><div id="mTxt"></div><div class="linha" id="mAcoes" style="justify-content:flex-end;margin-top:12px"></div></div></div>
+<script>
+(function(){
+var token=null, conta=null, pagina=1, porPagina=50, totalFiltro=0, linhas=[], loteAtual=null, timerLote=null, timerSinc=null;
+function $(i){return document.getElementById(i)}
+function el(t,txt,cls){var e=document.createElement(t);if(txt!==undefined&&txt!==null)e.textContent=String(txt);if(cls)e.className=cls;return e}
+function msg(t,ok){var m=$('msg');m.textContent='';var d=el('div',t,ok?'s':'e');m.appendChild(d);setTimeout(function(){if(m.firstChild===d)m.textContent=''},9000)}
+function api(metodo,caminho,corpo){var h={'content-type':'application/json'};if(token)h.authorization='Bearer '+token;
+  return fetch(caminho,{method:metodo,headers:h,body:corpo?JSON.stringify(corpo):undefined}).then(function(r){return r.json().catch(function(){return {ok:false,error:'Resposta inválida'}}).then(function(j){j._status=r.status;return j})})}
+function brl(v){return v===null||v===undefined?'—':Number(v).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})}
+function pct(v){return v===null||v===undefined?'—':Number(v).toLocaleString('pt-BR',{maximumFractionDigits:2})+'%'}
+function modal(texto,botoes,campo){var t=$('mTxt');t.textContent='';String(texto).split('\\n').forEach(function(l){t.appendChild(el('p',l))});var inp=null;
+  if(campo){inp=el('input');inp.placeholder=campo;inp.style.width='100%';t.appendChild(inp)}
+  var a=$('mAcoes');a.textContent='';botoes.forEach(function(b){var x=el('button',b[0],b[2]||'');x.onclick=function(){$('modal').classList.add('oculto');if(b[1])b[1](inp?inp.value:null)};a.appendChild(x)});$('modal').classList.remove('oculto');if(inp)inp.focus()}
+function u(p){return '/api/promocoes/contas/'+encodeURIComponent(conta)+p}
+function filtros(){var f={q:$('q').value,filtro:$('filtro').value,categoria:$('fCat').value,marca:$('fMarca').value,sku:$('fSku').value,preco_min:$('fPmin').value,preco_max:$('fPmax').value,estoque_min:$('fEmin').value,estoque_max:$('fEmax').value,margem_min:$('fMmin').value,margem_max:$('fMmax').value};
+  Object.keys(f).forEach(function(k){if(f[k]===''||f[k]===null)delete f[k]});return f}
+function qs(o){return Object.keys(o).map(function(k){return encodeURIComponent(k)+'='+encodeURIComponent(o[k])}).join('&')}
+
+$('bEntrar').onclick=function(){var us=$('lu').value.trim(),s=$('ls').value;if(!us||!s)return msg('Preencha login e senha.');
+  api('POST',us.indexOf('@')>=0?'/api/comandos/entrar':'/api/conta/entrar-usuario',{usuario:us,senha:s}).then(function(j){$('ls').value='';
+    if(!j.ok||!j.sessao)return msg(j.error||'Não foi possível entrar.');token=j.sessao.access_token;
+    return api('GET','/api/conta/me').then(function(m){if(m.ok)$('quem').textContent=(m.usuario&&m.usuario.name||'')+' · '+(m.empresa&&m.empresa.nome_empresa||'');
+      return api('GET','/api/promocoes/contas')}).then(function(c){if(!c||!c.ok)return msg(c&&c.error||'Sem acesso.');
+      $('secLogin').classList.add('oculto');$('area').classList.remove('oculto');var s=$('conta');s.textContent='';
+      c.contas.forEach(function(x){var o=el('option',x.apelido+' — '+(x.plataforma==='shopee'?'Shopee':'Mercado Livre')+(x.suportada?'':' (não suportada ainda)'));o.value=x.id;o.dataset.aviso=x.aviso||'';o.dataset.ok=x.suportada?'1':'';s.appendChild(o)});
+      trocarConta()})})};
+$('conta').onchange=trocarConta;
+function trocarConta(){var o=$('conta').selectedOptions[0];if(!o)return;conta=o.value;$('contaAviso').textContent=o.dataset.aviso;$('contaAviso').classList.toggle('oculto',!o.dataset.aviso);
+  if(!o.dataset.ok){$('lista').textContent='';return}pagina=1;verSinc();carregar();historico()}
+
+// sincronização
+$('bSinc').onclick=function(){api('POST',u('/sincronizar')).then(function(j){if(!j.ok)return msg(j.error);msg(j.ja_em_andamento?'A atualização já está em andamento.':'Atualização iniciada.',true);verSinc()})};
+function verSinc(){clearTimeout(timerSinc);api('GET',u('/sincronizacao')).then(function(j){var s=j.sincronizacao;if(!j.ok||!s){$('sinc').textContent='Ainda não atualizado: clique em "Atualizar anúncios".';return}
+  $('sinc').textContent=s.estado==='em_andamento'?('Atualizando: '+s.processados+' de '+s.total+' anúncios…'):(s.estado==='concluida'?('Atualizado em '+new Date(s.concluido_em).toLocaleString('pt-BR')+' · '+s.total+' anúncios'+(s.erros?' · '+s.erros+' com erro':'')):('Falhou: '+(s.mensagem||'')));
+  if(s.estado==='em_andamento')timerSinc=setTimeout(function(){verSinc();carregar()},4000)})}
+
+// rascunho (desconto geral)
+$('bGeral').onclick=function(){gravarGeral(undefined)};
+function gravarGeral(substituir){var b={desconto_geral:$('dGeral').value===''?null:Number($('dGeral').value),inicio:$('dIni').value,fim:$('dFim').value,margem_minima:$('dMin').value===''?null:Number($('dMin').value)};
+  if(substituir!==undefined)b.substituir_individuais=substituir;
+  api('PUT',u('/rascunho'),b).then(function(j){if(j.pede_confirmacao)return modal(j.error,[['Substituir os ajustes individuais',function(){gravarGeral(true)},'perigo'],['Manter os individuais',function(){gravarGeral(false)}],['Cancelar',null,'sec']]);
+    if(!j.ok)return msg(j.error);msg('Desconto geral gravado.',true);carregar()})}
+
+// pesquisa
+$('bPesq').onclick=function(){pagina=1;carregar()};$('q').onkeydown=function(e){if(e.key==='Enter'){pagina=1;carregar()}};
+$('bMais').onclick=function(){$('maisFiltros').classList.toggle('oculto')};
+$('pAnt').onclick=function(){if(pagina>1){pagina--;carregar()}};$('pProx').onclick=function(){if(pagina*porPagina<totalFiltro){pagina++;carregar()}};
+function carregar(){if(!conta)return;var f=filtros();f.pagina=pagina;f.por_pagina=porPagina;
+  api('GET',u('/anuncios?'+qs(f))).then(function(j){if(!j.ok)return msg(j.error);linhas=j.anuncios;totalFiltro=j.total;$('nFiltro').textContent=j.total;$('nSel').textContent=j.selecionados;
+    var r=j.rascunho||{};if(document.activeElement!==$('dGeral'))$('dGeral').value=r.desconto_geral===null||r.desconto_geral===undefined?'':r.desconto_geral;$('dIni').value=r.inicio||'';$('dFim').value=r.fim||'';$('dMin').value=r.margem_minima===null||r.margem_minima===undefined?'':r.margem_minima;
+    $('pInfo').textContent='Página '+j.pagina+' de '+Math.max(1,Math.ceil(j.total/porPagina))+' · '+j.total+' anúncio(s) no filtro';desenhar({});
+    if(linhas.length)api('POST',u('/calcular'),{item_ids:linhas.map(function(a){return a.item_id})}).then(function(c){if(!c.ok)return msg(c.error);var m={};c.itens.forEach(function(i){m[i.item_id]=i});desenhar(m)})})}
+function tagPromo(a){var cls=a.situacao_promo==='sem_promocao'?'sem':(a.situacao_promo==='compartilhado'||a.situacao_promo==='financiada_marketplace'?'cof':'camp');var s=el('span',a.rotulo_promo||'não consultado','tag '+cls);return s}
+function desenhar(calcs){var tb=$('lista');tb.textContent='';if(!linhas.length){var tr=el('tr');var td=el('td','Nenhum anúncio. Atualize os anúncios ou mude o filtro.','t');td.colSpan=18;tr.appendChild(td);tb.appendChild(tr);return}
+  linhas.forEach(function(a){var c=calcs[a.item_id],k=c&&c.calculo,tr=el('tr',null,k?k.situacao:'indisponivel');
+    var tdc=el('td',null,'t'),chk=el('input');chk.type='checkbox';chk.checked=a.selecionado;chk.onchange=function(){selecionar(chk.checked?'adicionar':'remover',{ids:[a.item_id]})};tdc.appendChild(chk);tr.appendChild(tdc);
+    var tdp=el('td',null,'t');tdp.appendChild(el('div',a.titulo));tdp.appendChild(el('div',a.item_id+(a.elegivel===false?' · inelegível: '+(a.motivo_inelegivel||''):'')+(a.qtd_candidatas?' · '+a.qtd_candidatas+' campanha(s) disponível(is)':''),'muted'));tr.appendChild(tdp);
+    tr.appendChild(el('td',a.sku||'—','t'));var tdt=el('td',null,'t');tdt.appendChild(tagPromo(a));tr.appendChild(tdt);
+    tr.appendChild(el('td',brl(a.preco)));
+    var tdd=el('td'),inp=el('input');inp.type='number';inp.step='0.01';inp.min='0.01';inp.max='99.99';inp.style.width='72px';
+    inp.value=a.desconto_individual!==null&&a.desconto_individual!==undefined?a.desconto_individual:(k?k.desconto_pct:'');inp.title=a.desconto_individual!==null?'desconto individual':'desconto geral';
+    if(a.desconto_individual!==null&&a.desconto_individual!==undefined)inp.style.borderColor='#1d4ed8';inp.disabled=!a.selecionado;if(!a.selecionado)inp.title='selecione o anúncio para ajustar';
+    inp.onchange=function(){ajustar(a.item_id,{desconto:inp.value===''?null:Number(inp.value)})};tdd.appendChild(inp);tr.appendChild(tdd);
+    tr.appendChild(el('td',brl(k&&k.preco_promocional)));tr.appendChild(el('td',brl(k&&k.lucro),'res'));tr.appendChild(el('td',k?pct(k.margem_pct):'—','res'));
+    [k&&k.valor_desconto,k&&k.custo_produto,k&&k.comissao,k&&k.taxas,k?(k.frete===null?null:k.frete+(k.frete_produto||0)):null,k&&k.embalagem,k&&k.impostos,k&&k.outros,k&&k.liquido_receber].forEach(function(v){tr.appendChild(el('td',brl(v)))});tb.appendChild(tr);
+    if(k&&k.situacao==='indisponivel'){var ti=el('tr');var d0=el('td','Cálculo indisponível: '+k.pendencias.join('; '),'t');d0.colSpan=18;d0.style.color='#64748b';ti.appendChild(d0);tb.appendChild(ti)}
+    if(k&&k.situacao==='prejuizo'){var ta=el('tr',null,'alerta');var d=el('td');d.colSpan=18;d.appendChild(el('b','ATENÇÃO — ESTE PRODUTO TERÁ PREJUÍZO'));
+      d.appendChild(el('span',' · Desconto atual: '+pct(k.desconto_pct)+' · Resultado previsto: '+pct(k.margem_pct)+' de margem líquida (R$ '+brl(k.lucro)+'). Altere o desconto no campo da linha acima'+(a.selecionado?' ou ':'.')));
+      if(a.selecionado){if(c.prejuizo_autorizado){d.appendChild(el('b',' Prejuízo autorizado. '));var x=el('button','Retirar autorização','sec');x.onclick=function(){ajustar(a.item_id,{autorizar_prejuizo:false})};d.appendChild(x)}
+        else{var bt=el('button','Manter com prejuízo','perigo');bt.onclick=function(){modal('Manter '+a.item_id+' com desconto de '+pct(k.desconto_pct)+' e prejuízo previsto de R$ '+brl(k.lucro)+'?\\nPara confirmar, digite: ASSUMO O PREJUIZO',[['Confirmar',function(v){ajustar(a.item_id,{autorizar_prejuizo:true,confirmacao:v})},'perigo'],['Cancelar',null,'sec']],'ASSUMO O PREJUIZO')};d.appendChild(bt)}}
+      ta.appendChild(d);tb.appendChild(ta)}
+    if(c&&c.avisos&&c.avisos.length&&k&&k.situacao!=='indisponivel'){var tw=el('tr');var dw=el('td',c.avisos.join(' · '),'t');dw.colSpan=18;dw.className='t muted';tw.appendChild(dw);tb.appendChild(tw)}
+  });$('chkPag').checked=linhas.length&&linhas.every(function(a){return a.selecionado})}
+function ajustar(item,b){api('PUT',u('/anuncios/'+encodeURIComponent(item)),b).then(function(j){if(!j.ok)return msg(j.error);
+  var a=linhas.filter(function(x){return x.item_id===item})[0];if(a&&'desconto' in b)a.desconto_individual=b.desconto;if(a)a.selecionado=true;
+  var m={};var calc=j.item;api('POST',u('/calcular'),{item_ids:linhas.map(function(x){return x.item_id})}).then(function(c){if(c.ok)c.itens.forEach(function(i){m[i.item_id]=i});if(calc)m[item]=calc;desenhar(m)})})}
+
+// seleção
+function selecionar(acao,extra){var b={acao:acao};if(extra.ids)b.ids=extra.ids;if(extra.filtro)b.filtro=extra.filtro;
+  api('POST',u('/selecao'),b).then(function(j){if(!j.ok)return msg(j.error);$('nSel').textContent=j.selecionados;if(extra.filtro||acao==='limpar')msg((acao==='remover'?'Retirados: ':(acao==='limpar'?'Seleção limpa':'Selecionados: '))+(j.afetados!==undefined?j.afetados:''),true);carregar()})}
+$('chkPag').onchange=function(){selecionar($('chkPag').checked?'adicionar':'remover',{ids:linhas.map(function(a){return a.item_id})})};
+$('sPag').onclick=function(){selecionar('adicionar',{ids:linhas.map(function(a){return a.item_id})})};
+$('sFiltro').onclick=function(){selecionar('adicionar',{filtro:filtros()})};
+$('sSem').onclick=function(){var f=filtros();f.filtro='sem_promocao';selecionar('adicionar',{filtro:f})};
+$('sEleg').onclick=function(){var f=filtros();f.filtro='elegiveis';selecionar('adicionar',{filtro:f})};
+$('rFiltro').onclick=function(){selecionar('remover',{filtro:filtros()})};
+$('sLimpar').onclick=function(){modal('Limpar toda a seleção desta conta (inclusive descontos individuais)?',[['Limpar',function(){selecionar('limpar',{})},'perigo'],['Cancelar',null,'sec']])};
+
+// ATIVAR
+$('bAtivar').onclick=function(){modal('Ativar promoções nos anúncios selecionados?\\nO TMP10 vai revalidar cada anúncio no Mercado Livre, deixar de fora quem tem prejuízo sem autorização ou dados insuficientes, e mandar o lote para aprovação na Central de Comandos.',
+  [['Preparar e enviar para aprovação',function(){api('POST',u('/lotes')).then(function(j){if(!j.ok){if(j.lote_id){acompanhar(j.lote_id)}return msg(j.error)}acompanhar(j.lote.id)})},''],['Cancelar',null,'sec']])};
+function acompanhar(id){loteAtual=id;$('painel').classList.remove('oculto');clearTimeout(timerLote);
+  api('GET','/api/promocoes/lotes/'+id).then(function(j){if(!j.ok)return msg(j.error);var l=j.lote,t=l.totais||{},c=j.contagem;
+    $('barra').style.width=(l.estado==='preparando'?Math.round((t.selecionados||0)/Math.max(1,t.selecionados||1)*50):j.percentual)+'%';
+    var txt={preparando:'Preparando: revalidando no Mercado Livre ('+(t.selecionados||0)+' conferidos)…',pronto:'Lote pronto: enviando para aprovação…',sem_itens:'Nenhum anúncio ficou apto: veja os motivos.',
+      aguardando_aprovacao:'Aguardando aprovação na Central de Comandos: outra pessoa autorizada aprova com o PIN em /central.',simulado:'Aprovado e SIMULADO: nada foi enviado ao Mercado Livre (execução real ainda não liberada).',
+      recusado:'Recusado na Central de Comandos.',cancelado:'Cancelado.',falhou:'A preparação falhou: '+(l.erro||'')}[l.estado]||l.estado;
+    $('pTxt').textContent=txt;var g=$('grade');g.textContent='';
+    [['Selecionados',t.selecionados],['Incluídos no lote',c.incluido+c.simulado+c.pendente+c.enviando+c.ativado+c.rejeitado+c.erro],['Ativados no ML',c.ativado],['Rejeitados pelo ML',c.rejeitado],['Inelegíveis',c.inelegivel],
+     ['Fora: prejuízo',c.fora_prejuizo],['Fora: dados',c.fora_dados],['Com erro',c.erro],['Pendentes',c.pendente+c.enviando],['Simulados',c.simulado],['Prejuízo autorizado',t.prejuizo_autorizado||0],['Lucro previsto R$',brl(t.lucro_previsto)],['Conclusão',j.percentual+'%']]
+      .forEach(function(x){var d=el('div');d.appendChild(el('span',x[0],'muted'));d.appendChild(el('b',x[1]===undefined?0:x[1]));g.appendChild(d)});
+    var ac=$('pAcoes');ac.textContent='';
+    if(l.estado==='pronto'){api('POST','/api/promocoes/lotes/'+id+'/enviar').then(function(r){if(!r.ok)msg(r.error);acompanhar(id)});return}
+    if(l.estado==='aguardando_aprovacao'){var a=el('a','Abrir a Central de Comandos');a.href='/central';a.target='_blank';ac.appendChild(a)}
+    if(['sem_itens','pronto','falhou'].indexOf(l.estado)>=0){var cx=el('button','Cancelar lote','sec');cx.onclick=function(){api('POST','/api/promocoes/lotes/'+id+'/cancelar').then(function(){acompanhar(id)})};ac.appendChild(cx)}
+    if(['preparando','aguardando_aprovacao','executando'].indexOf(l.estado)>=0)timerLote=setTimeout(function(){acompanhar(id)},4000);else historico()})}
+
+$('bCamp').onclick=function(){api('GET',u('/campanhas')).then(function(j){var d=$('camp');d.textContent='';if(!j.ok)return d.textContent=j.error;if(!j.campanhas.length)return d.textContent='Nenhuma campanha disponível para esta conta agora.';
+  var t=el('table'),h=el('tr');['Campanha','Tipo','Situação','Período','Prazo de adesão','Participação ML / loja','Anúncios convidados'].forEach(function(x){h.appendChild(el('th',x,'t'))});t.appendChild(h);
+  j.campanhas.forEach(function(c){var r=el('tr');var b=c.beneficios||{};[c.nome||c.id,c.tipo,c.status,(c.inicio||'').slice(0,10)+' → '+(c.fim||'').slice(0,10),(c.prazo_adesao||'').slice(0,10),
+    (b.meli_percent!==undefined?b.meli_percent+'% / '+b.seller_percent+'%':'—'),c.candidatos_na_conta].forEach(function(x){r.appendChild(el('td',x,'t'))});t.appendChild(r)});d.appendChild(t)})};
+$('bHist').onclick=historico;
+function historico(){if(!conta)return;api('GET',u('/historico')).then(function(j){var d=$('hist');d.textContent='';if(!j.ok)return d.textContent=j.error;if(!j.lotes.length)return d.textContent='Nenhuma promoção preparada ainda.';
+  var t=el('table'),h=el('tr');['Criado em','Situação','Desconto geral','Período','Incluídos','Fora','Prejuízo autorizado','Lucro previsto','Aprovação',''].forEach(function(x){h.appendChild(el('th',x,'t'))});t.appendChild(h);
+  j.lotes.forEach(function(l){var tt=l.totais||{},r=el('tr');[new Date(l.criado_em).toLocaleString('pt-BR'),l.estado,l.desconto_geral===null?'—':pct(l.desconto_geral),l.inicio+' → '+l.fim,tt.incluidos||0,(tt.fora_prejuizo||0)+(tt.fora_dados||0)+(tt.inelegiveis||0),tt.prejuizo_autorizado||0,brl(tt.lucro_previsto),
+    l.comando?(l.comando.estado+(l.comando.aprovado_em?' em '+new Date(l.comando.aprovado_em).toLocaleString('pt-BR'):'')):'—'].forEach(function(x){r.appendChild(el('td',x,'t'))});
+    var td=el('td',null,'t'),b=el('button','Ver','sec');b.onclick=function(){acompanhar(l.id)};td.appendChild(b);r.appendChild(td);t.appendChild(r)});d.appendChild(t)})}
+})();
+</script></body></html>`
+}
+
+module.exports = { paginaPromocoes }
