@@ -17,7 +17,7 @@
 // Isolamento: toda consulta filtra empresa_id (da sessão) + conta_id (conferida como da empresa). Token: nunca aqui.
 
 const crypto = require('crypto')
-const { calcularItem, tarifaDaResposta, precoComDesconto, r2, avaliarBloqueio, limitesPrejuizo, prejuizoTotal, avaliarLimiteLote } = require('./calculo')
+const { calcularItem, tarifaDaResposta, precoComDesconto, r2, avaliarBloqueio, limitesPrejuizo, prejuizoTotal, avaliarLimiteLote, DESCONTO_MIN_ML, DESCONTO_MAX_ML } = require('./calculo')
 const { classificarPromocoes, elegibilidade } = require('./classificar')
 const { emLotes } = require('./mercadoLivre')
 const { criarExecutor } = require('./execucao')
@@ -42,6 +42,7 @@ function validarDesconto(v, { permitirNulo = false } = {}) {
   if (v === null || v === undefined || v === '') { if (permitirNulo) return null; throw erro('Informe o desconto.') }
   const n = Number(v)
   if (!Number.isFinite(n) || n <= 0 || n >= 100) throw erro('Desconto deve ser maior que 0% e menor que 100%.')
+  if (n < DESCONTO_MIN_ML || n >= DESCONTO_MAX_ML) throw erro(`O Mercado Livre só aceita desconto de no mínimo ${DESCONTO_MIN_ML}% e menor que ${DESCONTO_MAX_ML}%.`)
   if (Math.abs(Math.round(n * 100) - n * 100) > 1e-6) throw erro('Desconto: no máximo 2 casas decimais.')
   return n
 }
@@ -717,6 +718,7 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
     const imposto = await impostoDaEmpresa(empresaId)
     const semConsulta = erro('Não foi possível conferir os anúncios no Mercado Livre agora. Nada foi enviado à Central e o lote continua pronto: tente de novo em instantes.', 503)
     let conferidos = 0
+    const excluir = []
     for (let pagina = 0; ; pagina++) {
       const { data: itens, error } = await sb.from('promocoes_lote_itens').select('item_id, calculo, prejuizo_autorizado, preco_original, desconto_pct, preco_promocional').eq('lote_id', lote.id).eq('empresa_id', empresaId).eq('estado', 'incluido').order('item_id', { ascending: true }).range(pagina * 200, pagina * 200 + 199)
       if (error) throw falhaBanco(error, 'reler o lote')
@@ -729,11 +731,16 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
         for (const it of lidos) vivos.set(String(it.id), it)
       }
       const res = await emLotes(itens, async (i) => conferirItemNoML(conta, i, vivos.get(i.item_id), prods.get(i.item_id) || null, imposto, minima), { concorrencia, pausaMs, esperar })
-      for (const r of res) {
-        if (!r.ok) { log(`[PROMOCOES] conferência final do lote ${lote.id}: ${r.erro && r.erro.message}`); throw semConsulta }
+      res.forEach((r, idx) => {
+        if (!r.ok) {
+          // erro do ML SÓ DESTE anúncio (ex.: 409, 400, 404) → o anúncio sai do lote e os outros seguem.
+          // falha geral (sem resposta, 5xx, 429, conta sem autorização) → nada é enviado e o lote continua pronto.
+          if (erroSoDoAnuncio(r.erro)) { excluir.push({ item_id: itens[idx].item_id, lucro: itens[idx].calculo && Number.isFinite(Number(itens[idx].calculo.lucro)) ? Number(itens[idx].calculo.lucro) : 0, motivo: `fora do lote: o Mercado Livre respondeu ${r.erro.status}${r.erro.message ? ' (' + String(r.erro.message).slice(0, 150) + ')' : ''} na conferência deste anúncio` }); return }
+          log(`[PROMOCOES] conferência final do lote ${lote.id}: ${r.erro && r.erro.message}`); throw semConsulta
+        }
         conferidos++
         if (r.valor) problemas.push(r.valor)
-      }
+      })
       if (itens.length < 200) break
     }
     if (problemas.length) {
@@ -741,7 +748,24 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
       await sb.from('promocoes_lotes').update({ estado: 'cancelado', erro: (msg + ' ' + problemas.slice(0, 20).join(' | ')).slice(0, 2000), atualizado_em: agoraIso() }).eq('id', lote.id).eq('empresa_id', empresaId).eq('estado', 'pronto')
       throw erro(msg, 409, { problemas: problemas.slice(0, 50), lote_id: lote.id })
     }
-    return { ok: true, conferidos }
+    if (excluir.length) {
+      if (!conferidos) { log(`[PROMOCOES] conferência final do lote ${lote.id}: o ML recusou a consulta de todos os anúncios`); throw semConsulta }
+      // tira SÓ os anúncios com erro do ML (nada é acrescentado); a impressão digital do lote é refeita com o que sobrou
+      for (const x of excluir) {
+        const { error } = await sb.from('promocoes_lote_itens').update({ estado: 'fora_dados', motivo: x.motivo.slice(0, 500), atualizado_em: agoraIso() }).eq('lote_id', lote.id).eq('empresa_id', empresaId).eq('item_id', x.item_id).eq('estado', 'incluido')
+        if (error) throw falhaBanco(error, 'tirar do lote o anúncio com erro no ML')
+        log(`[PROMOCOES] lote ${lote.id}: ${x.item_id} ${x.motivo}`)
+      }
+      const novoHash = await hashDoLote(empresaId, lote.id)
+      const totais = { ...(lote.totais || {}), incluidos: conferidos, lucro_previsto: r2(num((lote.totais || {}).lucro_previsto) - excluir.reduce((t, x) => t + x.lucro, 0)), fora_erro_ml: excluir.length, excluidos_na_conferencia: excluir.map((x) => x.item_id) }
+      const { error } = await sb.from('promocoes_lotes').update({ itens_hash: novoHash, totais, atualizado_em: agoraIso() }).eq('id', lote.id).eq('empresa_id', empresaId).eq('estado', 'pronto')
+      if (error) throw falhaBanco(error, 'atualizar o lote')
+    }
+    return { ok: true, conferidos, excluidos: excluir }
+  }
+  function erroSoDoAnuncio(e) {
+    const st = e && e.status
+    return !!e && !e.semToken && Number.isInteger(st) && st >= 400 && st < 500 && st !== 401 && st !== 403 && st !== 429
   }
 
   // Confere UM item do lote no ML agora. Devolve null (tudo igual e aprovado) ou o texto do problema.
@@ -823,8 +847,16 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
     if (alerta.quantidade > 0 && aceito !== true) {
       throw erro(`Atenção: ${alerta.quantidade} anúncio(s) deste lote terão PREJUÍZO (total R$ ${alerta.total.toFixed(2).replace('.', ',')}). Confira os valores e confirme o prejuízo para continuar.`, 409, { pede_confirmacao_prejuizo: true, prejuizo: alerta, lote_id: lote.id })
     }
-    await conferirLoteParaEnvio(empresaId, lote.id) // ao vivo no ML (cancela o lote se algo mudou)
-    return { lote, prejuizo: alerta }
+    const conf = await conferirLoteParaEnvio(empresaId, lote.id) // ao vivo no ML (cancela o lote se algo mudou)
+    if (conf && conf.excluidos && conf.excluidos.length) {
+      // anúncios com erro do ML saíram do lote: segue com o que sobrou (impressão digital nova, prejuízo reconferido)
+      const atual = await lerLote(empresaId, lote.id)
+      const alerta2 = await alertaPrejuizo(empresaId, lote.id)
+      const lim2 = avaliarLimiteLote(alerta2.total)
+      if (!lim2.aprovado) throw erro(lim2.motivo, 409, { bloqueado: true, prejuizo: alerta2, lote_id: lote.id })
+      return { lote: atual, prejuizo: alerta2, excluidos: conf.excluidos }
+    }
+    return { lote, prejuizo: alerta, excluidos: [] }
   }
 
   // ── PAUSA do envio de um lote (sem SQL novo: marca dentro de totais) ────────────────────────────────────────

@@ -22,6 +22,17 @@ const { avaliarBloqueio } = require('./calculo')
 
 const MAX_TENTATIVAS = 3
 
+// Erros do Mercado Livre em português claro (o texto original do ML fica junto, para auditoria).
+function traduzirErroML(e) {
+  const original = String((e && e.message) || '').slice(0, 220)
+  const tudo = `${(e && e.codigoML) || ''} ${original} ${JSON.stringify((e && e.respostaML) || {})}`.toLowerCase()
+  if (/credibility/.test(tudo)) return `O Mercado Livre pede um desconto MAIOR neste anúncio (regra de credibilidade de preço: o preço com desconto precisa ficar abaixo do que já foi praticado). Aumente o desconto deste anúncio, se não der prejuízo. [ML: ${original}]`
+  if (/minimum_discount|more than 5 percent|min.*discount/.test(tudo)) return `O Mercado Livre exige desconto de no mínimo 5% neste anúncio. [ML: ${original}]`
+  if (/maximum_discount|max_discount|80 percent|80%/.test(tudo)) return `O Mercado Livre não aceita desconto de 80% ou mais. [ML: ${original}]`
+  if (e && e.status === 409) return `O Mercado Livre recusou este anúncio agora (conflito 409 — costuma ser anúncio em outra promoção ou em alteração). Tente de novo mais tarde. [ML: ${original}]`
+  return original
+}
+
 function criarExecutor({ sb, ml, log = console.log, concorrencia = 3, pausaMs = 300 }) {
   const agoraIso = () => new Date().toISOString()
 
@@ -60,7 +71,7 @@ function criarExecutor({ sb, ml, log = console.log, concorrencia = 3, pausaMs = 
         return 'repetir'
       }
       const estado = e.status >= 400 && e.status < 500 && e.status !== 429 ? 'rejeitado' : 'erro'
-      await marcar(lote, item, { estado, tentativas: tentativa, erro: String(e.message || '').slice(0, 300), resposta: e.respostaML ? { codigo: e.codigoML, mensagem: String(e.message || '').slice(0, 300) } : null })
+      await marcar(lote, item, { estado, tentativas: tentativa, erro: traduzirErroML(e).slice(0, 500), resposta: e.respostaML ? { codigo: e.codigoML, mensagem: String(e.message || '').slice(0, 300) } : null })
       return estado
     }
   }
@@ -80,4 +91,4 @@ function criarExecutor({ sb, ml, log = console.log, concorrencia = 3, pausaMs = 
   return { executar, processarItem }
 }
 
-module.exports = { criarExecutor, MAX_TENTATIVAS }
+module.exports = { criarExecutor, MAX_TENTATIVAS, traduzirErroML }

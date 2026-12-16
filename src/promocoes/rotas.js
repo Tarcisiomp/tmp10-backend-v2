@@ -138,14 +138,15 @@ function criarRotasPromocoes({ sb, env = process.env, http, getToken, urlItensML
       const { data: c } = await sb.from('comandos').select('id, estado, erro').eq('id', lote0.comando_id).eq('empresa_id', req.empresaId).maybeSingle()
       return { comando: c || null, repetido: true, _status: 200 }
     }
-    const { lote, prejuizo } = await servico.validarConfirmacao(req.empresaId, req.params.lote, { itens_hash: corpo.itens_hash, aceito_prejuizo: corpo.aceito_prejuizo })
+    const { lote, prejuizo, excluidos = [] } = await servico.validarConfirmacao(req.empresaId, req.params.lote, { itens_hash: corpo.itens_hash, aceito_prejuizo: corpo.aceito_prejuizo })
     await permissoes.garantirConfigPadrao(req.empresaId)
     await permissaoDeAtivar(req.usuario, req.empresaId)
     const r = await motor.criar({ usuario: req.usuario, empresaId: req.empresaId, origem: 'navegador', acao: 'promocoes.ativar',
       parametros: { lote_id: lote.id, itens_hash: lote.itens_hash, aceito_prejuizo: prejuizo.quantidade > 0 ? 'sim' : 'nao' }, chave: `promocoes-lote-${lote.id}` })
     await servico.vincularComando(req.empresaId, lote.id, r.comando)
     log(`[PROMOCOES][auditoria] lote ${lote.id} CONFIRMADO por ${req.usuario.id}: ${lote.totais && lote.totais.incluidos} anúncio(s)` + (prejuizo.quantidade ? `, ${prejuizo.quantidade} com prejuízo confirmado (R$ ${prejuizo.total})` : '') + ` → pedido ${r.comando.id} (${r.comando.estado})`)
-    return { comando: r.comando, _status: r.status }
+    if (excluidos.length) log(`[PROMOCOES][auditoria] lote ${lote.id}: ${excluidos.length} anúncio(s) tirado(s) por erro do ML na conferência: ${excluidos.map((x) => x.item_id).join(', ')}`)
+    return { comando: r.comando, excluidos, _status: r.status }
   }))
   // a rota antiga (que levava à aprovação por PIN) não envia mais nada
   router.post('/api/promocoes/lotes/:lote/enviar', ...base, (req, res) => res.status(410).json({ ok: false, error: 'Use "Confirmar" na Central de Promoções: o envio agora exige a sua confirmação explícita (sem PIN).' }))

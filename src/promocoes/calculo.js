@@ -20,8 +20,18 @@ const r2 = (v) => Math.round(v * 100) / 100
 const MSG_SEM_CUSTO = 'Bloqueado: custo do produto não cadastrado.'
 const num = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v))
 
+// Faixa de desconto próprio (PRICE_DISCOUNT) aceita pelo Mercado Livre: no mínimo 5% e menos de 80%.
+const DESCONTO_MIN_ML = 5
+const DESCONTO_MAX_ML = 80 // exclusivo
+const MSG_FAIXA_DESCONTO = `desconto fora da faixa aceita pelo Mercado Livre (mínimo ${DESCONTO_MIN_ML}% e menor que ${DESCONTO_MAX_ML}%)`
+function descontoNaFaixaML(pct) { const n = num(pct); return n !== null && n >= DESCONTO_MIN_ML && n < DESCONTO_MAX_ML }
+
+// Preço promocional ARREDONDADO PARA BAIXO (centavos inteiros): o desconto real nunca fica menor que o digitado.
+// Ex.: R$ 158,10 com 5% = 150,195 → R$ 150,19 (desconto real 5,003%). Antes subia para 150,20 (4,997%) e o ML recusava.
 function precoComDesconto(precoOriginal, descontoPct) {
-  return r2(precoOriginal * (1 - descontoPct / 100))
+  const poC = Math.round(Number(precoOriginal) * 100)
+  const dBp = Math.round(Number(descontoPct) * 100)
+  return Math.floor(poC * (10000 - dBp) / 10000) / 100
 }
 
 // entrada:
@@ -38,6 +48,7 @@ function calcularItem({ precoOriginal, descontoPct, produto, impostoPct, tarifa,
   const dp = num(descontoPct)
   if (po === null || po <= 0) pendencias.push('preço original do anúncio não informado')
   if (dp === null || dp < 0 || dp >= 100) pendencias.push('desconto inválido')
+  else if (dp > 0 && !descontoNaFaixaML(dp)) pendencias.push(MSG_FAIXA_DESCONTO) // 0% = margem no preço de hoje (sem promoção)
   const precoPromo = po !== null && dp !== null && dp >= 0 && dp < 100 ? precoComDesconto(po, dp) : null
   const valorDesconto = precoPromo !== null ? r2(po - precoPromo) : null
 
@@ -120,10 +131,11 @@ function recalcularComCustosAtuais(salvo, { produto, impostoPct, margemMinimaPct
 // LIMITES MÁXIMOS DE PREJUÍZO (definidos só no servidor; a tela não muda):
 //   PROMOCOES_PREJUIZO_MAX_ITEM_PCT — prejuízo máximo por anúncio, em % do preço promocional (padrão 10)
 //   PROMOCOES_PREJUIZO_MAX_LOTE     — prejuízo máximo somado do lote, em R$ (padrão 200)
-// Use 0 para não aceitar prejuízo nenhum.
+// REGRA DA LOJA (v7): NENHUM prejuízo. O padrão agora é 0 nos dois limites — anúncio com lucro negativo é BLOQUEADO
+// e nenhuma confirmação libera. Só uma variável no servidor (valor > 0) voltaria a permitir prejuízo.
 function limitesPrejuizo(env = process.env) {
   const n = (v, padrao) => (v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : padrao)
-  return { maxItemPct: n(env.PROMOCOES_PREJUIZO_MAX_ITEM_PCT, 10), maxLote: n(env.PROMOCOES_PREJUIZO_MAX_LOTE, 200) }
+  return { maxItemPct: n(env.PROMOCOES_PREJUIZO_MAX_ITEM_PCT, 0), maxLote: n(env.PROMOCOES_PREJUIZO_MAX_LOTE, 0) }
 }
 // prejuízo somado (positivo, em R$) de uma lista de cálculos
 function prejuizoTotal(calculos) { return r2((calculos || []).reduce((t, k) => t + (k && k.lucro < 0 ? -k.lucro : 0), 0)) }
@@ -146,7 +158,8 @@ function avaliarBloqueio(calculo, { margemMinimaPct = null, prejuizoAutorizado =
   if (min !== null && calculo.margem_pct < min) {
     return { aprovado: false, bloqueio: 'margem_minima', motivo: `Bloqueado: margem de ${fmtPct(calculo.margem_pct)} abaixo da mínima de ${fmtPct(min)}.` }
   }
-  if (calculo.lucro < 0 && -calculo.margem_pct > limites.maxItemPct + 1e-9) {
+  if (calculo.lucro < 0 && (limites.maxItemPct <= 0 || -calculo.margem_pct > limites.maxItemPct + 1e-9)) {
+    if (limites.maxItemPct <= 0) return { aprovado: false, bloqueio: 'prejuizo_limite', motivo: `Bloqueado: daria prejuízo de R$ ${brlTxt(-calculo.lucro)} (${fmtPct(-calculo.margem_pct)} do preço). Regra da loja: nenhum anúncio com prejuízo. Reduza o desconto.` }
     return { aprovado: false, bloqueio: 'prejuizo_limite', motivo: `Bloqueado: prejuízo de R$ ${brlTxt(-calculo.lucro)} (${fmtPct(-calculo.margem_pct)} do preço) acima do limite máximo de ${fmtPct(limites.maxItemPct)} por anúncio.` }
   }
   if (calculo.lucro < 0 && !prejuizoAutorizado) {
@@ -167,4 +180,4 @@ function tarifaDaResposta(resposta, listingTypeId) {
   return { percentual, fixa: num(d.fixed_fee) || 0, adicional: num(d.financing_add_on_fee) || 0 }
 }
 
-module.exports = { calcularItem, tarifaDaResposta, precoComDesconto, r2, avaliarBloqueio, recalcularComCustosAtuais, MSG_SEM_CUSTO, limitesPrejuizo, prejuizoTotal, avaliarLimiteLote }
+module.exports = { DESCONTO_MIN_ML, DESCONTO_MAX_ML, descontoNaFaixaML, MSG_FAIXA_DESCONTO, calcularItem, tarifaDaResposta, precoComDesconto, r2, avaliarBloqueio, recalcularComCustosAtuais, MSG_SEM_CUSTO, limitesPrejuizo, prejuizoTotal, avaliarLimiteLote }

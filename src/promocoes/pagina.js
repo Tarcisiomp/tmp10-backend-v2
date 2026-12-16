@@ -54,7 +54,7 @@ ${habilitada ? '' : '<section><div class="aviso">A Central de Promoções está 
 <div id="contaAviso" class="aviso oculto"></div></section>
 
 <section><h2>Desconto</h2>
-<div class="linha">Desconto geral <input id="dGeral" type="number" step="0.01" min="0.01" max="99.99" placeholder="%"> %
+<div class="linha">Desconto geral <input id="dGeral" type="number" step="0.01" min="5" max="79.99" placeholder="%"> % <span class="muted">(Mercado Livre: de 5% a 79,99%)</span>
  · início <input id="dIni" type="date"> · término <input id="dFim" type="date"> <span class="muted">(desconto próprio: até 14 dias)</span>
  · margem mínima <input id="dMin" type="number" step="0.1" placeholder="%"> % <button id="bGeral">Aplicar</button></div>
 <div class="muted">O desconto individual (na lista) tem prioridade sobre o geral. Trocar o geral nunca apaga ajustes individuais sem perguntar.</div></section>
@@ -166,7 +166,7 @@ function desenhar(calcs){var tb=$('lista');tb.textContent='';if(!linhas.length){
     tr.appendChild(el('td',a.sku||'—','t'));var tdt=el('td',null,'t');tdt.appendChild(tagPromo(a));
     if(c&&c.calculo!==undefined&&c.aprovado!==undefined){tdt.appendChild(el('div'));tdt.appendChild(el('span',c.aprovado?'APROVADO':(c.bloqueio==='prejuizo'?'PREJUÍZO — confirma no envio':'BLOQUEADO'),'tag '+(c.aprovado?'ok':(c.bloqueio==='prejuizo'?'av':'bl'))))}tr.appendChild(tdt);
     tr.appendChild(el('td',brl(a.preco)));
-    var tdd=el('td'),inp=el('input');inp.type='number';inp.step='0.01';inp.min='0.01';inp.max='99.99';inp.style.width='72px';
+    var tdd=el('td'),inp=el('input');inp.type='number';inp.step='0.01';inp.min='5';inp.max='79.99';inp.style.width='72px';
     inp.value=a.desconto_individual!==null&&a.desconto_individual!==undefined?a.desconto_individual:(k?k.desconto_pct:'');inp.title=a.desconto_individual!==null?'desconto individual':'desconto geral';
     if(a.desconto_individual!==null&&a.desconto_individual!==undefined)inp.style.borderColor='#1d4ed8';inp.disabled=!a.selecionado;if(!a.selecionado)inp.title='selecione o anúncio para ajustar';
     inp.onchange=function(){ajustar(a.item_id,{desconto:inp.value===''?null:Number(inp.value)})};tdd.appendChild(inp);tr.appendChild(tdd);
@@ -244,7 +244,7 @@ function painelConfirmacao(l,t,ac){
   function botoes(){var bt=el('button',modoAtual==='real'?'CONFIRMAR E ENVIAR AO MERCADO LIVRE':'Confirmar (SIMULAÇÃO — nada é enviado)',temPrej?'perigo':'grande');
     if(temPrej){bt.disabled=true;ciente.onchange=function(){bt.disabled=!ciente.checked}}
     bt.onclick=function(){bt.disabled=true;api('POST','/api/promocoes/lotes/'+l.id+'/confirmar',{confirmar:true,itens_hash:l.itens_hash,aceito_prejuizo:!!(ciente&&ciente.checked)}).then(function(r){
-      if(!r.ok){msg(r.error);if(r.problemas)$('pTxt').textContent=r.error+' '+r.problemas.slice(0,10).join(' | ');bt.disabled=false}else msg(r.comando&&r.comando.estado==='executando'?'Confirmado: enviando ao Mercado Livre.':'Confirmado.',true);acompanhar(l.id)})};
+      if(!r.ok){msg(r.error);if(r.problemas)$('pTxt').textContent=r.error+' '+r.problemas.slice(0,10).join(' | ');bt.disabled=false}else msg((r.comando&&r.comando.estado==='executando'?'Confirmado: enviando ao Mercado Livre.':'Confirmado.')+(r.excluidos&&r.excluidos.length?' '+r.excluidos.length+' anúncio(s) ficaram fora porque o Mercado Livre deu erro ao conferir: '+r.excluidos.map(function(x){return x.item_id}).join(', ')+'.':''),true);acompanhar(l.id)})};
     caixa.appendChild(bt)}
   if(!temPrej)return botoes();
   api('GET','/api/promocoes/lotes/'+l.id+'/itens?prejuizo=1').then(function(j){var pz=el('div',null,'caixaPrej');
