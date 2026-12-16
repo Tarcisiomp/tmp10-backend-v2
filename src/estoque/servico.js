@@ -514,7 +514,7 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
     if (await rpc('estoque_anuncio_tem_full', { p_empresa: item.empresa_id, p_anuncio: item.anuncio_id, p_dias: 90 })) {
       return concluir('bloqueado', { alvo, erro: item.destino === 'shopee' ? 'anúncio com vendas FBS (Full da Shopee) — estoque fica com a Shopee' : 'anúncio com vendas Full — estoque fica com o Mercado Livre' })
     }
-    if (item.destino === 'shopee' && shopee.ehSandbox() && !permitirSandbox) return concluir('bloqueado', { alvo, erro: 'SHOPEE_HOST aponta para o ambiente de TESTE (sandbox) — envio bloqueado' })
+    if (item.destino === 'shopee' && shopee.ehSandbox(destino.conta) && !permitirSandbox) return concluir('bloqueado', { alvo, erro: 'SHOPEE_HOST aponta para o ambiente de TESTE (sandbox) — envio bloqueado' })
     // 3b) 08/12/2026 — QUANTIDADE SUSPEITA: 999 ou mais só é enviada se o número foi DEFINIDO por uma pessoa (ajuste manual,
     // contagem ou estoque inicial, com usuário). Saldo antigo/importado (ex.: 9.999 de preenchimento) nunca vai sozinho.
     if (!ehKit && alvo >= LIMITE_SUSPEITO && !(await saldoDefinidoPorPessoa(item.empresa_id, item.sku))) {

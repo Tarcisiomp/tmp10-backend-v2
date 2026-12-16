@@ -286,21 +286,27 @@ function criarMercadoLivre({ axios, getToken, refreshToken, timeout = 8000, agor
   return { lerAnuncios, lerVariacoes, enviar, enviarVariacoes, buscarPedidos, lerPedido, lerEnvio, lerEstoqueFull, lerEstoqueUserProduct }
 }
 
-function criarShopee({ axios, host, partnerId, assinar, getToken, refreshToken, timeout = 10000 }) {
-  const ehSandbox = () => /test-stable/i.test(String(host || ''))
+// appDaConta (opcional): (conta) → { host, partnerId, assinar } do APLICATIVO que autorizou aquela loja (src/shopee/apps.js).
+// Sem ele (testes antigos), vale o app único (host/partnerId/assinar) — exatamente como antes.
+function criarShopee({ axios, host, partnerId, assinar, getToken, refreshToken, timeout = 10000, appDaConta = null }) {
+  const appDe = (conta) => (appDaConta && conta ? appDaConta(conta) : { host, partnerId, assinar })
+  // sandbox: da loja informada; sem loja, o app principal (como antes)
+  const ehSandbox = (conta) => { let h = host; try { if (conta && appDaConta) h = appDaConta(conta).host } catch (e) { h = host } return /test-stable/i.test(String(h || '')) }
   const shopIdDe = (conta) => Number(conta.ml_user_id)
 
   async function chamar(conta, metodo, path, { params = {}, corpo = null } = {}, contexto) {
     const tentar = async (token) => {
+      let app
+      try { app = appDe(conta) } catch (e) { throw new ErroPlataforma(`${contexto}: ${e.message}`, { tipo: 'permanente', categoria: 'autenticacao' }) }
       const shopId = shopIdDe(conta)
       const timestamp = Math.floor(Date.now() / 1000)
-      const sign = assinar(path, timestamp, token, shopId)
-      const base = { partner_id: Number(partnerId), timestamp, sign, shop_id: shopId, access_token: token }
+      const sign = app.assinar(path, timestamp, token, shopId)
+      const base = { partner_id: Number(app.partnerId), timestamp, sign, shop_id: shopId, access_token: token }
       let r
       try {
         r = metodo === 'get'
-          ? await axios.get(`${host}${path}`, { params: { ...base, ...params }, timeout })
-          : await axios.post(`${host}${path}`, { partner_id: Number(partnerId), shop_id: shopId, timestamp, access_token: token, ...corpo }, { params: base, timeout })
+          ? await axios.get(`${app.host}${path}`, { params: { ...base, ...params }, timeout })
+          : await axios.post(`${app.host}${path}`, { partner_id: Number(app.partnerId), shop_id: shopId, timestamp, access_token: token, ...corpo }, { params: base, timeout })
       } catch (e) { throw classificarErroHttp(e, contexto) }
       const data = r && r.data
       if (data && data.error) {
