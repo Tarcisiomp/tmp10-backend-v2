@@ -1,6 +1,9 @@
 // CENTRAL DE PROMOÇÕES — EXECUÇÃO REAL (envio do lote aprovado ao Mercado Livre, simulado no teste) e entrada direta pelo ERP.
 'use strict'
 const { test, after } = require('node:test')
+// Estes testes cobrem o MECANISMO de prejuízo confirmado com limites configurados (o padrão da v7 é 0 = nenhum prejuízo).
+process.env.PROMOCOES_PREJUIZO_MAX_ITEM_PCT = process.env.PROMOCOES_PREJUIZO_MAX_ITEM_PCT || '10'
+process.env.PROMOCOES_PREJUIZO_MAX_LOTE = process.env.PROMOCOES_PREJUIZO_MAX_LOTE || '200'
 const assert = require('node:assert/strict')
 const crypto = require('crypto')
 const { registro, envTeste, chamar } = require('./helpers')
@@ -45,6 +48,7 @@ function promocoesML(i) {
 }
 const chamadasML = [], postsML = []
 let falharPost = {}, aplicadoNoML = new Set()
+const conflitoNaConsulta = new Set(), quedaNaConsulta = new Set()
 registro.axiosGet = async (url, op) => {
   const auth = op && op.headers && op.headers.Authorization
   chamadasML.push({ url, auth })
@@ -68,6 +72,8 @@ registro.axiosGet = async (url, op) => {
   const mPromo = u.pathname.match(/^\/seller-promotions\/items\/(MLB\d+)$/)
   if (mPromo) {
     if (mPromo[1] === 'MLB9000001') return { data: [] }
+    if (conflitoNaConsulta.has(mPromo[1])) throw Object.assign(new Error('409'), { response: { status: 409, data: { message: 'conflict' } } })
+    if (quedaNaConsulta.has(mPromo[1])) throw Object.assign(new Error('503'), { response: { status: 503, data: { message: 'unavailable' } } })
     const i = iDe(mPromo[1])
     const lista = promocoesML(i)
     if (aplicadoNoML.has(mPromo[1])) lista.push({ id: 'PD-novo', type: 'PRICE_DISCOUNT', status: 'started', price: aplicadoNoML.preco[mPromo[1]], original_price: preco(i) })
@@ -247,7 +253,7 @@ test('R5 — BLOQUEIO pelo limite: acima do limite POR ANÚNCIO fica fora sempre
     const L = registro.db.promocoes_lotes.find((l) => l.id === p2.lote)
     await assert.rejects(ACOES['promocoes.ativar'].previa({ sb: createClient(), empresaId: EA, parametros: { lote_id: L.id, itens_hash: L.itens_hash, aceito_prejuizo: 'sim' } }), /passa do limite máximo de R\$ 5,00/)
     await api(U.admA, 'POST', `/api/promocoes/lotes/${p2.lote}/cancelar`)
-  } finally { delete process.env.PROMOCOES_PREJUIZO_MAX_LOTE; custo(8, 30); custo(12, 30) }
+  } finally { process.env.PROMOCOES_PREJUIZO_MAX_LOTE = '200'; custo(8, 30); custo(12, 30) }
 })
 
 test('R6 — NADA é enviado sem confirmação explícita: lote pronto parado, corpo sem "confirmar", impressão digital errada', async () => {
@@ -336,6 +342,45 @@ test('R10 — retomada depois de queda do servidor: não reenvia o que já está
   const fim = await fimDoPedido(c.id); assert.equal(fim.estado, 'concluido')
   const enviados = postsML.slice(antes).map((p) => p.item)
   assert.ok(!enviados.includes(itens[0].item_id)); assert.equal(enviados.length, 2)
+})
+
+test('V7-A — anúncio com 409 do ML na conferência SAI do lote; os outros seguem e são enviados (antes travava o lote inteiro)', async () => {
+  falharPost = {}; aplicadoNoML.clear(); aplicadoNoML.preco = {}
+  const antes = postsML.length
+  const { lote } = await preparar([1, 6, 11])
+  conflitoNaConsulta.add(id(6))
+  try {
+    const r = await confirmar(lote)
+    assert.equal(r.status, 202, r.texto); assert.deepEqual(r.j.excluidos.map((x) => x.item_id), [id(6)])
+    const fim = await fimDoPedido(r.j.comando.id); assert.equal(fim.estado, 'concluido')
+    const enviados = postsML.slice(antes).map((p) => p.item).sort()
+    assert.deepEqual(enviados, [id(1), id(11)].sort(), 'o anúncio com 409 não foi enviado; os outros sim')
+    const x = registro.db.promocoes_lote_itens.find((i) => i.lote_id === lote && i.item_id === id(6))
+    assert.equal(x.estado, 'fora_dados'); assert.match(x.motivo, /respondeu 409/)
+  } finally { conflitoNaConsulta.clear() }
+})
+
+test('V7-B — falha GERAL do ML (5xx) na conferência continua sem enviar nada e sem cancelar o lote', async () => {
+  falharPost = {}; aplicadoNoML.clear(); aplicadoNoML.preco = {}
+  const antes = postsML.length
+  const { lote } = await preparar([1, 6, 11])
+  quedaNaConsulta.add(id(6))
+  try {
+    const r = await confirmar(lote)
+    assert.equal(r.status, 503, r.texto); assert.equal(postsML.length, antes, 'nada enviado')
+    assert.equal(registro.db.promocoes_lotes.find((l) => l.id === lote).estado, 'pronto')
+    assert.equal(registro.db.promocoes_lote_itens.filter((i) => i.lote_id === lote && i.estado === 'incluido').length, 3, 'ninguém saiu do lote')
+  } finally { quedaNaConsulta.clear(); await api(U.admA, 'POST', `/api/promocoes/lotes/${lote}/cancelar`) }
+})
+
+test('V7-C — recusa do ML por credibilidade vira mensagem clara no anúncio', async () => {
+  falharPost = { [id(1)]: 'credibilidade' }; aplicadoNoML.clear(); aplicadoNoML.preco = {}
+  const { lote } = await preparar([1, 11])
+  const r = await confirmar(lote); assert.equal(r.status, 202, r.texto)
+  await fimDoPedido(r.j.comando.id)
+  const x = registro.db.promocoes_lote_itens.find((i) => i.lote_id === lote && i.item_id === id(1))
+  assert.equal(x.estado, 'rejeitado'); assert.match(x.erro, /pede um desconto MAIOR/); assert.match(x.erro, /\[ML: /)
+  falharPost = {}
 })
 
 test('R11 — página: entrada direta pelo ERP; sem "digite ASSUMO O PREJUIZO"; envio só pelo botão Confirmar', async () => {

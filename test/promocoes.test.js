@@ -2,6 +2,9 @@
 // Mercado Livre SIMULADO (respostas no formato da documentação oficial). Nada acessa produção nem a internet.
 // As regras do BANCO (SQL 50) são testadas em PostgreSQL real: docs/sql/testes-promocoes/rodar-ciclo-sql50.sh.
 const { test, after } = require('node:test')
+// Estes testes cobrem o MECANISMO de prejuízo confirmado com limites configurados (o padrão da v7 é 0 = nenhum prejuízo).
+process.env.PROMOCOES_PREJUIZO_MAX_ITEM_PCT = process.env.PROMOCOES_PREJUIZO_MAX_ITEM_PCT || '10'
+process.env.PROMOCOES_PREJUIZO_MAX_LOTE = process.env.PROMOCOES_PREJUIZO_MAX_LOTE || '200'
 const assert = require('node:assert/strict')
 const crypto = require('crypto')
 const { registro, envTeste, chamar } = require('./helpers')
@@ -314,8 +317,10 @@ test('TESTE 6 — Prejuízo: alerta na linha, corrige no próprio campo, autoriz
   // anúncio 9 custa R$85: a 10% dá prejuízo
   let r = await api(U.admA, 'POST', P(CONTA_A) + '/calcular', { item_ids: [id(9)] })
   assert.equal(r.j.itens[0].calculo.situacao, 'prejuizo'); assert.ok(r.j.itens[0].calculo.margem_pct < 0)
-  const corrigido = await api(U.admA, 'PUT', P(CONTA_A) + '/anuncios/' + id(9), { desconto: 1 })
-  assert.equal(corrigido.j.item.calculo.desconto_pct, 1)
+  const umPorCento = await api(U.admA, 'PUT', P(CONTA_A) + '/anuncios/' + id(9), { desconto: 1 })
+  assert.equal(umPorCento.status, 400, 'v7: 1% é recusado (ML exige no mínimo 5%)'); assert.match(umPorCento.j.error, /mínimo 5%/)
+  const corrigido = await api(U.admA, 'PUT', P(CONTA_A) + '/anuncios/' + id(9), { desconto: 5 })
+  assert.equal(corrigido.j.item.calculo.desconto_pct, 5)
   assert.notEqual(corrigido.j.item.calculo.lucro, r.j.itens[0].calculo.lucro, 'recalculou na hora')
   // volta a 10% e tenta manter com prejuízo SEM a confirmação específica
   await api(U.admA, 'PUT', P(CONTA_A) + '/anuncios/' + id(9), { desconto: 10 })

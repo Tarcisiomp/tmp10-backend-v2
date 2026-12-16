@@ -3,6 +3,9 @@
 // Números escolhidos para dar margens exatas: preço R$ 100, desconto 10% → R$ 90; comissão 10% (R$ 9), sem taxa fixa,
 // sem frete, imposto 0% → repasse R$ 81. Custo 67,50 → lucro 13,50 = 15%; custo 75,06 → 5,94 = 6,6%; custo 72 → 9 = 10%.
 const { test, after } = require('node:test')
+// Estes testes cobrem o MECANISMO de prejuízo confirmado com limites configurados (o padrão da v7 é 0 = nenhum prejuízo).
+process.env.PROMOCOES_PREJUIZO_MAX_ITEM_PCT = process.env.PROMOCOES_PREJUIZO_MAX_ITEM_PCT || '10'
+process.env.PROMOCOES_PREJUIZO_MAX_LOTE = process.env.PROMOCOES_PREJUIZO_MAX_LOTE || '200'
 const assert = require('node:assert/strict')
 const crypto = require('crypto')
 const { registro, envTeste, chamar } = require('./helpers')
