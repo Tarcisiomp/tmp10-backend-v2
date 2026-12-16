@@ -3078,18 +3078,21 @@ app.use(criarRotasMigracaoTokens({ migracao: criarMigracaoTokens({ sb, cofre, in
 // ── ETAPA 1 — Central de Comandos (src/comandos/) — DESLIGADA por padrão (COMANDOS_HABILITADO=1 só depois dos SQL 41 e 44)
 // Só as empresas de COMANDOS_EMPRESAS_PILOTO. Consultas leem o TMP10; alterações só em SIMULAÇÃO (nada vai ao marketplace).
 const { criarRotasComandos } = require('./src/comandos/rotas')
-app.use(criarRotasComandos({ sb, env: process.env, servicos: { inteligencia: inteligencia.servico }, envioPush, cron, rotinas,
+// serviços compartilhados pelas DUAS Centrais (a de Promoções registra aqui o executor do lote, usado na aprovação)
+const servicosCentral = { inteligencia: inteligencia.servico }
+app.use(criarRotasComandos({ sb, env: process.env, servicos: servicosCentral, envioPush, cron, rotinas,
   criarClienteLogin: () => createClient(CONFIG.SUPABASE_URL, SUPABASE_PUBLIC_KEY || CONFIG.SUPABASE_SERVICE_KEY, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }, realtime: { transport: ws } }) }).router)
 // ── ETAPA 1 — testemunha externa da auditoria (DESLIGADA por padrão; TESTEMUNHA_HABILITADA=1 só depois dos SQL 41 e 44)
 require('./src/comandos/integracaoTestemunha').instalarTestemunha({ app, cron, rotinas, sb, axios, exigirAdmin, envioPush,
   env: process.env, instancia: process.env.RAILWAY_REPLICA_ID || undefined })
 
 // ── CENTRAL DE PROMOÇÕES (src/promocoes/) — DESLIGADA por padrão (PROMOCOES_HABILITADO=1 só depois do SQL 50)
-// Mesmas empresas da Central de Comandos; ATIVAR passa pela Central (PIN + Testemunha) e, nesta etapa, só SIMULA.
-// Lê o Mercado Livre pelo getToken/cofre já existentes; nenhuma rota envia promoção ao Mercado Livre.
+// Mesmas empresas da Central de Comandos; ATIVAR passa pela Central (PIN de OUTRA pessoa + Testemunha).
+// Envio REAL ao Mercado Livre só com PROMOCOES_EXECUCAO_REAL=1 E a ação 'promocoes.ativar' em modo "ativo" na Central;
+// fora disso, a aprovação termina em SIMULAÇÃO (nada é enviado).
 const { criarRotasPromocoes } = require('./src/promocoes/rotas')
 app.use(criarRotasPromocoes({ sb, env: process.env, http: axios, getToken, urlItensML, entradasItensML,
-  servicos: { inteligencia: inteligencia.servico }, envioPush }))
+  servicos: servicosCentral, envioPush }))
 
 // Exportado só para os testes automáticos (test/). Não muda o funcionamento do servidor.
 module.exports = app
