@@ -5,7 +5,8 @@
 //
 // ETAPA 1.0 (regra do Tarcisio):
 //   • consultas (risco leitura): a prévia É a resposta — leitura do banco do TMP10 pelos serviços que já existem;
-//   • alterações: só PRÉVIA + SIMULAÇÃO. `execucaoReal: false` em TODAS → o motor nunca envia nada ao marketplace;
+//   • alterações: só PRÉVIA + SIMULAÇÃO. `execucaoReal: false` em todas, EXCETO 'promocoes.ativar' (Central de Promoções),
+//     que executa de verdade SÓ quando o servidor liga PROMOCOES_EXECUCAO_REAL=1 E a empresa põe a ação em modo "ativo";
 //   • financeiro/pagamento: SEMPRE recusado.
 // A permissão de cada ação tem o MESMO nome da ação (ex.: estoque.ajustar). Aprovar: '<domínio>.aprovar'.
 
@@ -154,9 +155,14 @@ const ACOES = {
 
   // Central de Promoções: ativar o LOTE preparado em /promocoes (src/promocoes). O lote já foi revalidado no Mercado
   // Livre pelo backend; a prévia mostra o que será enviado e leva a impressão digital (hash) dos itens, então quem
-  // aprova com o PIN aprova exatamente aquele lote. Etapa 1.0: SIMULAÇÃO (nada é enviado ao Mercado Livre).
+  // aprova com o PIN aprova exatamente aquele lote. Execução REAL (desconto próprio PRICE_DISCOUNT no Mercado Livre) só
+  // com o servidor em PROMOCOES_EXECUCAO_REAL=1 e a ação em modo "ativo"; senão a aprovação termina em SIMULAÇÃO.
   'promocoes.ativar': {
-    rotulo: 'Ativar promoções (lote da Central de Promoções)', risco: 'marketplace', exigeAprovacao: true, consulta: false, execucaoReal: false,
+    rotulo: 'Ativar promoções (lote da Central de Promoções)', risco: 'marketplace', exigeAprovacao: true, consulta: false, execucaoReal: true,
+    // o servidor permite execução real? (variável PROMOCOES_EXECUCAO_REAL=1 — o executor é registrado pela Central de Promoções)
+    podeExecutarReal: ({ servicos }) => !!(servicos && servicos.promocoes && servicos.promocoes.execucaoRealLigada()),
+    // envia o lote aprovado ao Mercado Livre (executor com retomada sem duplicar) e devolve o resumo do resultado
+    async executar({ empresaId, comando, servicos }) { return servicos.promocoes.executarLoteDoComando(empresaId, comando) },
     campos: { lote_id: { tipo: 'uuid', obrigatorio: true, rotulo: 'lote' } },
     async previa({ sb, empresaId, parametros }) {
       const { data: l, error } = await sb.from('promocoes_lotes').select('id, conta_id, estado, modalidade, desconto_geral, inicio, fim, totais, itens_hash, margem_minima').eq('id', parametros.lote_id).eq('empresa_id', empresaId).maybeSingle()
@@ -202,7 +208,7 @@ const ACOES = {
 function dominio(acao) { return String(acao).split('.')[0] }
 function obter(acao) { return Object.prototype.hasOwnProperty.call(ACOES, acao) ? ACOES[acao] : null }
 function listar() {
-  return Object.entries(ACOES).map(([acao, a]) => ({ acao, rotulo: a.rotulo, risco: a.risco, exige_aprovacao: a.exigeAprovacao, consulta: a.consulta, bloqueada: !!a.bloqueada,
+  return Object.entries(ACOES).map(([acao, a]) => ({ acao, rotulo: a.rotulo, risco: a.risco, exige_aprovacao: a.exigeAprovacao, consulta: a.consulta, bloqueada: !!a.bloqueada, execucao_real: a.execucaoReal === true,
     campos: Object.fromEntries(Object.entries(a.campos).map(([k, c]) => [k, { tipo: c.tipo, obrigatorio: !!c.obrigatorio, ...(c.opcoes ? { opcoes: c.opcoes } : {}), ...(c.min !== undefined ? { min: c.min, max: c.max } : {}) }])) }))
 }
 // Permissões que existem: cada ação + '<domínio>.aprovar' para os domínios que exigem aprovação

@@ -94,7 +94,9 @@ function criarPermissoes({ sb, agora = () => Date.now(), log = console.log }) {
   async function definirModo(empresaId, porUsuario, acao, novoModo) {
     const a = catalogo.obter(acao)
     if (!a || a.bloqueada) throw erro('Ação desconhecida ou bloqueada.')
-    if (!MODOS_ETAPA_1_0.includes(novoModo)) throw erro('Nesta etapa só é possível "desligado" ou "simulacao". Execução real (piloto/ativo) não está liberada.')
+    // "ativo" (execução real) só para ação que tem execução real (hoje: promocoes.ativar); as demais continuam desligado/simulação
+    const permitidos = a.execucaoReal === true ? [...MODOS_ETAPA_1_0, 'ativo'] : MODOS_ETAPA_1_0
+    if (!permitidos.includes(novoModo)) throw erro(a.execucaoReal === true ? 'Modos possíveis: "desligado", "simulacao" ou "ativo" (execução real).' : 'Nesta etapa só é possível "desligado" ou "simulacao". Execução real (piloto/ativo) não está liberada.')
     const linha = { empresa_id: empresaId, acao, modo: novoModo, alvos_piloto: [], limites: {}, atualizado_por: porUsuario.id, atualizado_em: new Date(agora()).toISOString() }
     const { error } = await sb.from('comandos_config').upsert(linha, { onConflict: 'empresa_id,acao' })
     if (error) throw Object.assign(new Error('Não foi possível gravar a configuração agora.'), { status: 500, interno: error.message })

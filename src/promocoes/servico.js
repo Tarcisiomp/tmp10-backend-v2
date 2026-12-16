@@ -9,7 +9,8 @@
 //   4) DESCONTOS: desconto geral no rascunho + desconto individual por anúncio (o individual tem prioridade).
 //   5) ATIVAR: o backend congela um LOTE, revalida cada anúncio NA API (promoções atuais, elegibilidade, comissão no
 //      preço novo), separa quem ficou fora (prejuízo não autorizado, dados insuficientes, conflito) e manda o lote para
-//      a Central de Comandos (PIN + Testemunha). Nesta etapa a Central só SIMULA: nada é enviado ao Mercado Livre.
+//      a Central de Comandos (PIN de OUTRA pessoa + Testemunha). Aprovado: com PROMOCOES_EXECUCAO_REAL=1 e a ação em modo
+//      "ativo", o lote é ENVIADO ao Mercado Livre (desconto próprio, executor com retomada sem duplicar); senão, SIMULAÇÃO.
 //
 // Isolamento: toda consulta filtra empresa_id (da sessão) + conta_id (conferida como da empresa). Token: nunca aqui.
 
@@ -17,6 +18,7 @@ const crypto = require('crypto')
 const { calcularItem, tarifaDaResposta, precoComDesconto, r2, avaliarBloqueio } = require('./calculo')
 const { classificarPromocoes, elegibilidade } = require('./classificar')
 const { emLotes } = require('./mercadoLivre')
+const { criarExecutor } = require('./execucao')
 
 const FILTROS_ESTOQUE = ['todos', 'com_estoque', 'sem_estoque']
 const FILTROS = ['todos', 'sem_promocao', 'em_promocao', 'com_campanhas', 'elegiveis', 'inelegiveis', 'encerradas']
@@ -51,7 +53,8 @@ function estoqueDisponivel(it) {
   return Number.isInteger(n) && n >= 0 ? n : null
 }
 
-function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.now(), concorrencia = 4, pausaMs = 150 }) {
+function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.now(), concorrencia = 4, pausaMs = 150, execucao = {} }) {
+  const executor = criarExecutor({ sb, ml, log, concorrencia: execucao.concorrencia || 3, pausaMs: execucao.pausaMs !== undefined ? execucao.pausaMs : 300 })
   const esperar = ml.esperar
   const tarifaCache = new Map() // categoria|tipo|preço → tarifa (vale 30 min)
 
@@ -626,7 +629,7 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
     if (l.comando_id) {
       const { data: c } = await sb.from('comandos').select('id, estado, aprovado_por, aprovado_em, concluido_em, erro').eq('id', l.comando_id).eq('empresa_id', empresaId).maybeSingle()
       comando = c || null
-      const mapa = { simulado: 'simulado', recusado: 'recusado', cancelado: 'cancelado', expirado: 'cancelado' }
+      const mapa = { simulado: 'simulado', recusado: 'recusado', cancelado: 'cancelado', expirado: 'cancelado', falhou: 'falhou' }
       if (c && mapa[c.estado] && l.estado === 'aguardando_aprovacao') {
         const novo = mapa[c.estado]
         if (novo === 'simulado') await sb.from('promocoes_lote_itens').update({ estado: 'simulado', atualizado_em: agoraIso() }).eq('lote_id', l.id).eq('empresa_id', empresaId).eq('estado', 'incluido')
@@ -779,6 +782,57 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
     return data || null
   }
 
+  // ── EXECUÇÃO REAL do lote aprovado na Central (chamada pelo motor da Central, nunca pela tela) ─────────────────
+  // aguardando_aprovacao → executando (itens incluido → pendente) → executor (desconto próprio no ML, anúncio a anúncio,
+  // com reconferência no ML antes de enviar e retomada sem duplicar) → concluido | parcial | falhou.
+  async function contarEstados(empresaId, loteId) {
+    const c = {}
+    for (const est of ['pendente', 'enviando', 'ativado', 'rejeitado', 'erro']) {
+      const { count, error } = await sb.from('promocoes_lote_itens').select('item_id', { count: 'exact', head: true }).eq('lote_id', loteId).eq('empresa_id', empresaId).eq('estado', est)
+      if (error) throw falhaBanco(error, 'contar os itens do lote')
+      c[est] = count || 0
+    }
+    return c
+  }
+  async function executarLoteDoComando(empresaId, comando) {
+    const { data: l, error } = await sb.from('promocoes_lotes').select('*').eq('empresa_id', empresaId).eq('comando_id', comando.id).maybeSingle()
+    if (error) throw falhaBanco(error, 'ler o lote do pedido')
+    if (!l) throw erro('Lote do pedido não encontrado.', 404)
+    if (!['aguardando_aprovacao', 'executando'].includes(l.estado)) throw erro(`Lote em situação "${l.estado}": não é enviado.`, 409)
+    const conta = await contaML(empresaId, l.conta_id)
+    let lote = l
+    if (l.estado === 'aguardando_aprovacao') {
+      // o lote enviado é EXATAMENTE o aprovado: impressão digital da prévia = itens do lote agora
+      const hashPrevia = comando.previa && comando.previa.lote && comando.previa.lote.itens_hash
+      if (!hashPrevia || hashPrevia !== await hashDoLote(empresaId, l.id)) throw erro('O lote não confere com a prévia aprovada: nada foi enviado.', 409)
+      const { data: up, error: e1 } = await sb.from('promocoes_lotes').update({ estado: 'executando', atualizado_em: agoraIso() }).eq('id', l.id).eq('empresa_id', empresaId).eq('estado', 'aguardando_aprovacao').select('*')
+      if (e1) throw falhaBanco(e1, 'iniciar o envio do lote')
+      lote = (Array.isArray(up) ? up[0] : up) || { ...l, estado: 'executando' }
+      const { error: e2 } = await sb.from('promocoes_lote_itens').update({ estado: 'pendente', atualizado_em: agoraIso() }).eq('lote_id', l.id).eq('empresa_id', empresaId).eq('estado', 'incluido')
+      if (e2) throw falhaBanco(e2, 'marcar os anúncios para envio')
+      log(`[PROMOCOES] lote ${l.id}: envio REAL ao Mercado Livre iniciado (pedido ${comando.id})`)
+    } else {
+      // retomada: o que estava "enviando" quando o servidor parou volta para "pendente" — o executor reconfere no ML
+      // se o desconto já está lá antes de reenviar (não duplica)
+      await sb.from('promocoes_lote_itens').update({ estado: 'pendente', atualizado_em: agoraIso() }).eq('lote_id', l.id).eq('empresa_id', empresaId).eq('estado', 'enviando')
+      log(`[PROMOCOES] lote ${l.id}: retomando envio (pedido ${comando.id})`)
+    }
+    await executor.executar(lote, conta)
+    const c = await contarEstados(empresaId, l.id)
+    if (c.pendente || c.enviando) throw erro('Envio interrompido: ainda há anúncios pendentes (será retomado).', 503)
+    const total = c.ativado + c.rejeitado + c.erro
+    const final = total > 0 && c.ativado === total ? 'concluido' : c.ativado > 0 ? 'parcial' : 'falhou'
+    const resultado = { total, ativados: c.ativado, rejeitados: c.rejeitado, erros: c.erro }
+    await sb.from('promocoes_lotes').update({ estado: final, totais: { ...(l.totais || {}), resultado }, atualizado_em: agoraIso() }).eq('id', l.id).eq('empresa_id', empresaId).eq('estado', 'executando')
+    log(`[PROMOCOES] lote ${l.id}: envio terminado — ${c.ativado} ativado(s), ${c.rejeitado} recusado(s) pelo ML, ${c.erro} com erro`)
+    return { lote_id: l.id, ...resultado, mensagem: `Enviado ao Mercado Livre: ${c.ativado} de ${total} anúncio(s) com desconto ativado${c.rejeitado ? `; ${c.rejeitado} recusado(s) pelo ML` : ''}${c.erro ? `; ${c.erro} com erro` : ''}.` }
+  }
+  async function lotesEmExecucao() {
+    const { data, error } = await sb.from('promocoes_lotes').select('id, empresa_id, comando_id').eq('estado', 'executando').limit(50)
+    if (error) throw falhaBanco(error, 'listar os lotes em envio')
+    return (data || []).filter((l) => l.comando_id)
+  }
+
   async function cancelarLote(empresaId, loteId) {
     const l = await lerLote(empresaId, loteId)
     if (!l) throw erro('Lote não encontrado.', 404)
@@ -788,7 +842,8 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
   }
 
   return { contas, contaML, iniciarSincronizacao, situacaoSincronizacao, pesquisar, selecionar, gravarRascunho, ajustarItem, calcular,
-    prepararLote, situacaoLote, itensDoLote, historico, campanhas, vincularComando, lerLote, cancelarLote, hashDoLote, conferirLoteParaEnvio, resumoSelecao, FILTROS }
+    prepararLote, situacaoLote, itensDoLote, historico, campanhas, vincularComando, lerLote, cancelarLote, hashDoLote, conferirLoteParaEnvio, resumoSelecao,
+    executarLoteDoComando, lotesEmExecucao, FILTROS }
 }
 
 module.exports = { criarServicoPromocoes, textoBusca, validarDesconto, estoqueDisponivel, FILTROS, FILTROS_ESTOQUE, DIAS_MAX_DESCONTO_PROPRIO }

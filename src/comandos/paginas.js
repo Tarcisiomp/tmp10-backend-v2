@@ -114,8 +114,9 @@ function carregarHist(){api('GET','/api/comandos').then(function(j){var d=$('his
 function adminPin(){var v=$('aPin').value;$('aPin').value='';return v}
 function carregarCfg(){api('GET','/api/comandos/config').then(function(j){var d=$('cfg');d.textContent='';if(!j.ok)return d.textContent=j.error;var t=el('table');
   j.acoes.forEach(function(a){var r=el('tr');r.appendChild(el('td',a.rotulo+' ('+a.acao+')'));var td=el('td');
-    if(a.bloqueada){td.textContent='bloqueada (nunca executa)'}else{var s=el('select');['desligado','simulacao'].forEach(function(m){var o=el('option',m);o.value=m;if(a.modo===m)o.selected=true;s.appendChild(o)});
-      s.onchange=function(){api('PUT','/api/comandos/config',{acao:a.acao,modo:s.value,pin:adminPin()}).then(function(r){msg(r.ok?'Modo gravado.':(r.error||'Erro'),r.ok);carregarCfg()})};td.appendChild(s)}
+    if(a.bloqueada){td.textContent='bloqueada (nunca executa)'}else{var s=el('select');(a.execucao_real?['desligado','simulacao','ativo']:['desligado','simulacao']).forEach(function(m){var o=el('option',m==='ativo'?'ativo (EXECUÇÃO REAL)':m);o.value=m;if(a.modo===m)o.selected=true;s.appendChild(o)});
+      s.onchange=function(){if(s.value==='ativo'&&!confirm('Execução REAL: depois da aprovação com PIN, '+a.rotulo+' será enviado de verdade ao marketplace. Confirmar?')){carregarCfg();return}
+        api('PUT','/api/comandos/config',{acao:a.acao,modo:s.value,pin:adminPin()}).then(function(r){msg(r.ok?'Modo gravado.':(r.error||'Erro'),r.ok);carregarCfg()})};td.appendChild(s)}
     r.appendChild(td);t.appendChild(r)});d.appendChild(t)})}
 function carregarPerm(){api('GET','/api/comandos/permissoes').then(function(j){var d=$('perm');d.textContent='';if(!j.ok)return d.textContent=j.error;var t=el('table'),h=el('tr');h.appendChild(el('th','Usuário'));
   j.permissoes.forEach(function(p){h.appendChild(el('th',p))});t.appendChild(h);

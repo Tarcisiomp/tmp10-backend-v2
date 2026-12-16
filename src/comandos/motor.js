@@ -212,11 +212,16 @@ function criarMotor({ sb, permissoes, pin, servicos = {}, envioPush = null, agor
     return simular(c, usuario.id, a)
   }
 
-  // ── 3) EXECUÇÃO CONTROLADA — Etapa 1.0: SÓ SIMULAÇÃO (nada é enviado a ninguém) ─────────────────────
+  // ── 3) EXECUÇÃO CONTROLADA ───────────────────────────────────────────────────────────────────────
+  // Execução REAL só para ação com execução real (hoje só 'promocoes.ativar'), em modo "ativo" na empresa E com o
+  // servidor permitindo. Qualquer outra combinação: simulação (modo "simulacao") ou encerra sem executar.
   async function simular(c, usuarioId, a = catalogo.obter(c.acao)) {
     const de = c.estado
     const modo = await permissoes.modo(c.empresa_id, c.acao)
-    if (a.execucaoReal !== false || modo !== 'simulacao') {
+    if (a.execucaoReal === true && modo === 'ativo' && typeof a.executar === 'function' && a.podeExecutarReal && a.podeExecutarReal({ servicos })) {
+      return executarReal(c, usuarioId, a)
+    }
+    if (modo !== 'simulacao') {
       // Nenhuma ação tem execução real nesta etapa: qualquer outro modo encerra SEM executar.
       const motivo = modo === 'desligado' ? 'A ação foi desligada antes da execução.' : 'Execução real não está liberada nesta etapa.'
       const r = await mudar(c, de, { estado: 'cancelado', erro: motivo }, 'encerrar o pedido')
@@ -230,6 +235,50 @@ function criarMotor({ sb, permissoes, pin, servicos = {}, envioPush = null, agor
     const r = await mudar(c, de, { estado: 'simulado', resumo_resultado: resultado }, 'registrar a simulação')
     await evento(r, 'simulado', usuarioId, { itens: resultado.o_que_seria_feito.length, enviado_ao_marketplace: false })
     return { comando: publico(r), status: 200 }
+  }
+
+  // Execução real: aprovado → executando (o banco confere modo, permissão, pausa e prévia) → roda em segundo plano
+  // (lotes grandes levam minutos) → concluido | parcial | falhou com o resumo. Se o servidor cair no meio, o comando
+  // fica 'executando' e é retomado (retomarExecucao) sem reenviar o que já foi aplicado.
+  const emExecucao = new Set()
+  async function executarReal(c, usuarioId, a) {
+    const r = await mudar(c, c.estado, { estado: 'executando' }, 'iniciar a execução')
+    await evento(r, 'execucao_iniciada', usuarioId, { execucao_real: true })
+    rodarExecucao(r, a).catch(() => {}) // erros já registrados dentro
+    return { comando: publico(r), status: 202 }
+  }
+  async function rodarExecucao(c, a = catalogo.obter(c.acao)) {
+    if (emExecucao.has(c.id)) return null
+    emExecucao.add(c.id)
+    try {
+      const res = await a.executar({ sb, empresaId: c.empresa_id, comando: c, servicos, log })
+      const total = res.total || 0, ok = res.ativados || 0
+      const final = total > 0 && ok === total ? 'concluido' : ok > 0 ? 'parcial' : 'falhou'
+      const resultado = { simulacao: false, enviado_ao_marketplace: ok > 0, ...res }
+      const r = await mudar(c, 'executando', { estado: final, resumo_resultado: resultado, ...(final === 'falhou' ? { erro: 'Nenhum anúncio foi ativado no Mercado Livre.' } : {}) }, 'registrar o resultado')
+      await evento(r, final, null, { total, ativados: ok, rejeitados: res.rejeitados || 0, erros: res.erros || 0 })
+      return r
+    } catch (e) {
+      if (e && e.status && e.status < 500) {
+        // recusa definitiva (ex.: lote não confere com a prévia aprovada): nada foi enviado → falhou, com o motivo
+        try {
+          const r = await mudar(c, 'executando', { estado: 'falhou', erro: String(e.message).slice(0, 300), resumo_resultado: { simulacao: false, enviado_ao_marketplace: false, mensagem: e.message } }, 'registrar a falha')
+          await evento(r, 'falhou', null, { motivo: String(e.message).slice(0, 200) })
+          return r
+        } catch (e2) { log(`[CENTRAL] não foi possível registrar a falha do comando ${c.id}`); return null }
+      }
+      // falha passageira (rede, banco, servidor reiniciando): continua 'executando' e é retomada — cada anúncio é
+      // reconferido no Mercado Livre antes de qualquer reenvio
+      log(`[CENTRAL] execução do comando ${c.id} interrompida: ${String(e && e.message || e).slice(0, 200)} — será retomada`)
+      return null
+    } finally { emExecucao.delete(c.id) }
+  }
+  async function retomarExecucao({ empresaId, id }) {
+    const c = await buscar(empresaId, id)
+    if (!c || c.estado !== 'executando') return null
+    const a = catalogo.obter(c.acao)
+    if (!a || a.execucaoReal !== true || typeof a.executar !== 'function' || !(a.podeExecutarReal && a.podeExecutarReal({ servicos }))) return null
+    return rodarExecucao(c, a)
   }
 
   // ── Outras operações ────────────────────────────────────────────────────────────────────────────
@@ -303,7 +352,7 @@ function criarMotor({ sb, permissoes, pin, servicos = {}, envioPush = null, agor
     return situacaoPausa(empresaId)
   }
 
-  return { criar, aprovar, cancelar, expirarVencidos, listar, detalhe, pendentesParaAprovar, situacaoPausa, definirPausa }
+  return { criar, aprovar, cancelar, expirarVencidos, listar, detalhe, pendentesParaAprovar, situacaoPausa, definirPausa, retomarExecucao }
 }
 
 module.exports = { criarMotor, ESTADOS_FINAIS, estavel, publico }

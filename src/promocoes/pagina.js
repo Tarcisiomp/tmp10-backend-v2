@@ -1,11 +1,14 @@
 // CENTRAL DE PROMOÇÕES — página /promocoes (mesmo padrão da /central: sem dados no HTML, tudo pelas rotas com sessão).
 // Sessão só na memória da aba. Todo texto vindo do servidor entra com textContent (nada de innerHTML com dados).
 
-function paginaPromocoes({ habilitada }) {
+// Entrada direta pelo ERP: o ERP abre esta página e entrega a sessão por postMessage. Só é aceita mensagem da janela
+// que abriu esta página (window.opener) E de uma origem oficial do ERP (origensErp). O token nunca vai na URL.
+function paginaPromocoes({ habilitada, origensErp = [] }) {
   return `<!DOCTYPE html>
 <html lang="pt-BR" translate="no"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><title>TMP10 · Central de Promoções</title>
 <style>
+.aviso.real{background:#fef2f2;border-color:#fca5a5;color:#991b1b}
 :root{--f:#0f172a;--m:#64748b;--b:#e2e8f0;--a:#1d4ed8;--y:#facc15;--ok:#15803d;--er:#b91c1c;--av:#a16207}
 *{box-sizing:border-box}body{margin:0;font:14px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:var(--f);background:#f8fafc}
 header{background:var(--f);color:#fff;padding:12px 18px;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
@@ -38,9 +41,10 @@ tr.alerta td{background:#fee2e2;color:#7f1d1d;text-align:left;white-space:normal
 <main>
 <div id="msg"></div>
 ${habilitada ? '' : '<section><div class="aviso">A Central de Promoções está <b>desligada</b> neste servidor.</div></section>'}
-<section><div class="aviso"><b>Nesta etapa</b> o botão ATIVAR PROMOÇÕES prepara e revalida o lote e o envia para aprovação na <b>Central de Comandos</b> (PIN de outra pessoa + Testemunha). A Central ainda só <b>SIMULA</b>: nada é enviado ao Mercado Livre até a execução real ser autorizada.</div></section>
+<section id="secModo" class="oculto"><div class="aviso" id="avisoModo"></div></section>
 
-<section id="secLogin"><h2>Entrar</h2><p class="muted">Mesmo login do TMP10. A sessão fica só nesta aba.</p>
+<section id="secEntrando" class="oculto"><p class="muted">Entrando com a sua sessão do TMP10…</p></section>
+<section id="secLogin"><h2>Entrar</h2><p class="muted">Mesmo login do TMP10. A sessão fica só nesta aba. (Aberta pelo botão PROMOÇÕES do sistema, a entrada é automática.)</p>
 <div class="linha"><input id="lu" placeholder="e-mail ou usuário" autocomplete="username"><input id="ls" type="password" placeholder="senha" autocomplete="current-password"><button id="bEntrar">Entrar</button></div></section>
 
 <div id="area" class="oculto">
@@ -82,7 +86,7 @@ margem atual % <input id="fMmin" type="number" placeholder="mín"><input id="fMm
 <div id="modal" class="oculto"><div class="caixa"><div id="mTxt"></div><div class="linha" id="mAcoes" style="justify-content:flex-end;margin-top:12px"></div></div></div>
 <script>
 (function(){
-var token=null, conta=null, pagina=1, porPagina=50, totalFiltro=0, linhas=[], loteAtual=null, timerLote=null, timerSinc=null;
+var progresso=null, token=null, conta=null, pagina=1, porPagina=50, totalFiltro=0, linhas=[], loteAtual=null, timerLote=null, timerSinc=null;
 function $(i){return document.getElementById(i)}
 function el(t,txt,cls){var e=document.createElement(t);if(txt!==undefined&&txt!==null)e.textContent=String(txt);if(cls)e.className=cls;return e}
 function msg(t,ok){var m=$('msg');m.textContent='';var d=el('div',t,ok?'s':'e');m.appendChild(d);setTimeout(function(){if(m.firstChild===d)m.textContent=''},9000)}
@@ -100,12 +104,31 @@ function qs(o){return Object.keys(o).map(function(k){return encodeURIComponent(k
 
 $('bEntrar').onclick=function(){var us=$('lu').value.trim(),s=$('ls').value;if(!us||!s)return msg('Preencha login e senha.');
   api('POST',us.indexOf('@')>=0?'/api/comandos/entrar':'/api/conta/entrar-usuario',{usuario:us,senha:s}).then(function(j){$('ls').value='';
-    if(!j.ok||!j.sessao)return msg(j.error||'Não foi possível entrar.');token=j.sessao.access_token;
+    if(!j.ok||!j.sessao)return msg(j.error||'Não foi possível entrar.');entrarComToken(j.sessao.access_token)})};
+// ── entrada direta pelo ERP (postMessage) ──
+var ORIGENS_ERP=${JSON.stringify(origensErp)}, entrou=false;
+function pedirSessaoAoErp(){if(!window.opener||window.opener.closed)return false;
+  ORIGENS_ERP.forEach(function(o){try{window.opener.postMessage({tipo:'tmp10-promocoes-pronta'},o)}catch(e){}});return true}
+window.addEventListener('message',function(e){
+  if(ORIGENS_ERP.indexOf(e.origin)<0||!window.opener||e.source!==window.opener)return;
+  var d=e.data||{};if(d.tipo!=='tmp10-sessao'||typeof d.access_token!=='string'||d.access_token.length<20)return;
+  if(entrou){token=d.access_token;return} // renovação da sessão (o ERP renova sozinho)
+  entrarComToken(d.access_token)});
+if(pedirSessaoAoErp()){$('secEntrando').classList.remove('oculto');$('secLogin').classList.add('oculto');
+  setTimeout(function(){if(!entrou){$('secEntrando').classList.add('oculto');$('secLogin').classList.remove('oculto')}},6000)}
+setInterval(function(){if(entrou)pedirSessaoAoErp()},20*60*1000); // pede a sessão renovada ao ERP a cada 20 min
+function mostrarModo(){api('GET','/api/promocoes/execucao').then(function(j){if(!j.ok)return;var a=$('avisoModo');a.textContent='';
+  var t={real:['ATIVAÇÃO REAL: ','depois que outra pessoa autorizada aprovar com o PIN na Central de Comandos, os descontos são ENVIADOS ao Mercado Livre.'],
+    simulacao:['Modo SIMULAÇÃO: ','a aprovação na Central não envia nada ao Mercado Livre. Para ativar de verdade, o administrador põe "Ativar promoções" em modo ativo na Central de Comandos.'],
+    bloqueada_servidor:['Envio real bloqueado no servidor: ','a ação está em modo ativo, mas o servidor ainda não permite execução real. A aprovação será recusada sem enviar nada.'],
+    desligada:['Ativação desligada: ','a Central de Comandos ou a ação "Ativar promoções" está desligada.']}[j.execucao];
+  if(!t)return;a.appendChild(el('b',t[0]));a.appendChild(document.createTextNode(t[1]));a.className='aviso'+(j.execucao==='real'?' real':'');$('secModo').classList.remove('oculto')})}
+function entrarComToken(tk){token=tk;entrou=true;$('secEntrando').classList.add('oculto');
     return api('GET','/api/conta/me').then(function(m){if(m.ok)$('quem').textContent=(m.usuario&&m.usuario.name||'')+' · '+(m.empresa&&m.empresa.nome_empresa||'');
       return api('GET','/api/promocoes/contas')}).then(function(c){if(!c||!c.ok)return msg(c&&c.error||'Sem acesso.');
       $('secLogin').classList.add('oculto');$('area').classList.remove('oculto');var s=$('conta');s.textContent='';
       c.contas.forEach(function(x){var o=el('option',x.apelido+' — '+(x.plataforma==='shopee'?'Shopee':'Mercado Livre')+(x.suportada?'':' (não suportada ainda)'));o.value=x.id;o.dataset.aviso=x.aviso||'';o.dataset.ok=x.suportada?'1':'';s.appendChild(o)});
-      trocarConta()})})};
+      trocarConta();mostrarModo()})}
 $('conta').onchange=trocarConta;
 function trocarConta(){var o=$('conta').selectedOptions[0];if(!o)return;conta=o.value;$('contaAviso').textContent=o.dataset.aviso;$('contaAviso').classList.toggle('oculto',!o.dataset.aviso);
   if(!o.dataset.ok){$('lista').textContent='';return}pagina=1;verSinc();carregar();historico();atualizarResumo()}
@@ -189,8 +212,11 @@ function acompanhar(id){loteAtual=id;$('painel').classList.remove('oculto');clea
   api('GET','/api/promocoes/lotes/'+id).then(function(j){if(!j.ok)return msg(j.error);var l=j.lote,t=l.totais||{},c=j.contagem;
     $('barra').style.width=(l.estado==='preparando'?Math.round((t.selecionados||0)/Math.max(1,t.selecionados||1)*50):j.percentual)+'%';
     var txt={preparando:'Preparando: revalidando no Mercado Livre ('+(t.selecionados||0)+' conferidos)…',pronto:'Lote pronto: enviando para aprovação…',sem_itens:'Nenhum anúncio ficou apto: veja os motivos.',
-      aguardando_aprovacao:'Aguardando aprovação na Central de Comandos: outra pessoa autorizada aprova com o PIN em /central.',simulado:'Aprovado e SIMULADO: nada foi enviado ao Mercado Livre (execução real ainda não liberada).',
-      recusado:'Recusado na Central de Comandos.',cancelado:'Cancelado.'+(l.erro?' '+l.erro:''),falhou:'A preparação falhou: '+(l.erro||'')}[l.estado]||l.estado;
+      aguardando_aprovacao:'Aguardando aprovação na Central de Comandos: outra pessoa autorizada aprova com o PIN em /central.',simulado:'Aprovado e SIMULADO: nada foi enviado ao Mercado Livre (modo simulação).',
+      executando:'Enviando ao Mercado Livre: '+(c.ativado+c.rejeitado+c.erro)+' de '+(c.pendente+c.enviando+c.ativado+c.rejeitado+c.erro)+' anúncio(s) processado(s)…',
+      concluido:'Concluído: '+c.ativado+' anúncio(s) com desconto ATIVADO no Mercado Livre.',
+      parcial:'Concluído em parte: '+c.ativado+' ativado(s), '+c.rejeitado+' recusado(s) pelo Mercado Livre, '+c.erro+' com erro. Veja os motivos na lista.',
+      recusado:'Recusado na Central de Comandos.',cancelado:'Cancelado.'+(l.erro?' '+l.erro:''),falhou:(l.comando_id?'Nenhum anúncio foi ativado: ':'A preparação falhou: ')+(l.erro||(j.comando&&j.comando.erro)||'veja os motivos na lista.')}[l.estado]||l.estado;
     $('pTxt').textContent=txt;var g=$('grade');g.textContent='';
     [['Selecionados',t.selecionados],['Incluídos no lote',c.incluido+c.simulado+c.pendente+c.enviando+c.ativado+c.rejeitado+c.erro],['Ativados no ML',c.ativado],['Rejeitados pelo ML',c.rejeitado],['Inelegíveis',c.inelegivel],
      ['Bloqueados: margem mínima',t.fora_margem||0],['Bloqueados: sem custo',t.fora_custo||0],['Bloqueados: prejuízo',t.fora_prejuizo||0],['Fora: outros dados',t.fora_dados||0],['Com erro',c.erro],['Pendentes',c.pendente+c.enviando],['Simulados',c.simulado],['Prejuízo autorizado',t.prejuizo_autorizado||0],['Lucro previsto R$',brl(t.lucro_previsto)],['Conclusão',j.percentual+'%']]
@@ -198,6 +224,8 @@ function acompanhar(id){loteAtual=id;$('painel').classList.remove('oculto');clea
     var ac=$('pAcoes');ac.textContent='';
     if(l.estado==='pronto'){api('POST','/api/promocoes/lotes/'+id+'/enviar').then(function(r){if(!r.ok){msg(r.error);if(r.problemas)$('pTxt').textContent=r.error+' '+r.problemas.slice(0,10).join(' | ')}acompanhar(id)});return}
     if(l.estado==='aguardando_aprovacao'){var a=el('a','Abrir a Central de Comandos');a.href='/central';a.target='_blank';ac.appendChild(a)}
+    if(l.estado==='executando'){var nProc=c.ativado+c.rejeitado+c.erro;if(!progresso||progresso.id!==id||progresso.n!==nProc)progresso={id:id,n:nProc,t:Date.now()}}
+    if(l.estado==='executando'&&progresso&&Date.now()-progresso.t>3*60*1000){var rt=el('button','Retomar envio interrompido','sec');rt.onclick=function(){api('POST','/api/promocoes/lotes/'+id+'/retomar').then(function(r){msg(r.ok?'Retomando o envio (o que já foi ativado não é reenviado).':r.error,r.ok);acompanhar(id)})};ac.appendChild(rt)}
     if(['sem_itens','pronto','falhou'].indexOf(l.estado)>=0){var cx=el('button','Cancelar lote','sec');cx.onclick=function(){api('POST','/api/promocoes/lotes/'+id+'/cancelar').then(function(){acompanhar(id)})};ac.appendChild(cx)}
     if(['preparando','aguardando_aprovacao','executando'].indexOf(l.estado)>=0)timerLote=setTimeout(function(){acompanhar(id)},4000);else historico()})}
 
