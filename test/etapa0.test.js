@@ -98,13 +98,16 @@ test('config: modo inválido é recusado', () => {
 })
 
 // ── 2. Inventário de rotas (nenhuma rota esquecida) ─────────────────
-test('as 55 rotas continuam registradas e todas estão classificadas', () => {
+test('as 57 rotas continuam registradas e todas estão classificadas', () => {
   const regs = [...SERVER.matchAll(/app\.(get|post|put|patch|delete|all)\('([^']+)'/g)]
   // 44 + 2 do push definitivo: GET /api/push/chave-publica (aberta: chave PÚBLICA) e POST /api/push/testar (exige sessão)
   // + 2 da Fase 2: POST /api/ml/auth-link e POST /api/shopee/auth-link (exigem sessão de administrador)
   // + 1 de 03/12: POST /api/shopee/completar-fotos-variacao (exige sessão de ADMINISTRADOR da empresa — guarda.sessaoAdmin)
   // + 6 da Etapa 0 (cofre de tokens): GET /seguranca/cofre (página SEM dados) e 5 rotas /api/seguranca/tokens/* (X-Admin-Token)
-  assert.equal(regs.length, 55, 'número de rotas mudou — revisar a classificação')
+  // + 2 do segundo aplicativo Shopee (16/12): GET /shopee/app2/auth/:accountId e GET /shopee/app2/callback
+  //   (mesma proteção das rotas /shopee/auth e /shopee/callback: ticket assinado com a conta e a empresa da sessão)
+  assert.equal(regs.length, 57, 'número de rotas mudou — revisar a classificação')
+  assert.ok(SERVER.includes("ticket.p !== 'shopee-app2'"), 'rotas do app2 exigem o ticket assinado do app2')
   assert.ok(SERVER.includes("app.post('/api/shopee/completar-fotos-variacao', guarda.sessaoAdmin,"), 'rota nova protegida por sessão de administrador')
   const comAdmin = [...SERVER.matchAll(/app\.(get|post|put|patch|delete|all)\('([^']+)', exigirAdmin,/g)]
   assert.equal(comAdmin.length, ROTAS_ADMIN.length, 'quantidade de rotas protegidas')
