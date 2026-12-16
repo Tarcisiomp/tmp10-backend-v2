@@ -141,6 +141,21 @@ function shopeeSign(path, timestamp, accessToken = '', shopId = '') {
   const baseString = `${SHOPEE_PARTNER_ID}${path}${timestamp}${accessToken}${shopId}`
   return crypto.createHmac('sha256', SHOPEE_PARTNER_KEY).update(baseString).digest('hex')
 }
+// ── DOIS APLICATIVOS SHOPEE (src/shopee/apps.js) ──
+// Cada loja usa SEMPRE o app que a autorizou (coluna ml_accounts.shopee_app — SQL 53):
+//   vazia = app PRINCIPAL (as variáveis SHOPEE_* de sempre: assinatura, endereço e partner_id idênticos aos de antes);
+//   'app2' = app NOVO (SHOPEE_APP2_*), só com SHOPEE_APP2_HABILITADO=1. Desligar o app2 não toca na loja principal.
+const { criarAppsShopee } = require('./src/shopee/apps')
+const appsShopee = criarAppsShopee(process.env)
+function shopeeAppDe(conta) {
+  const app = appsShopee.appDe(conta)
+  if (!app || !app.habilitado) throw new Error(`loja Shopee ${(conta && conta.nickname) || '?'}: aplicativo ${(conta && conta.shopee_app) || 'principal'} desligado ou não configurado`)
+  return app
+}
+const shopeeSignConta = (conta, path, timestamp, accessToken = '', shopId = '') => appsShopee.assinar(shopeeAppDe(conta), path, timestamp, accessToken, shopId)
+const shopeeHostDe = (conta) => shopeeAppDe(conta).host
+const shopeePartnerDe = (conta) => Number(shopeeAppDe(conta).partnerId)
+const shopeeLiberada = (conta) => appsShopee.liberada(conta)
 
 // ── Notificações Push (Web Push) ────────────────────────────────────
 const VAPID_PUBLIC_KEY  = CONFIG.VAPID_PUBLIC_KEY
@@ -268,7 +283,8 @@ const { criarRotasEstoque } = require('./src/estoque/rotas')
 const estoque = criarServicoEstoque({
   sb,
   ml: criarMercadoLivre({ axios, getToken, refreshToken }),
-  shopee: criarShopee({ axios, host: SHOPEE_HOST, partnerId: SHOPEE_PARTNER_ID, assinar: shopeeSign, getToken: getShopeeToken, refreshToken: refreshShopeeToken }),
+  shopee: criarShopee({ axios, host: SHOPEE_HOST, partnerId: SHOPEE_PARTNER_ID, assinar: shopeeSign, getToken: getShopeeToken, refreshToken: refreshShopeeToken,
+    appDaConta: (conta) => { const a = shopeeAppDe(conta); return { host: a.host, partnerId: a.partnerId, assinar: (path, ts, token, shopId) => appsShopee.assinar(a, path, ts, token, shopId) } } }),
   envioHabilitado: () => process.env.ESTOQUE_ENVIO_HABILITADO === '1',
   permitirSandbox: process.env.ESTOQUE_PERMITIR_SHOPEE_SANDBOX === '1'
 })
@@ -307,8 +323,15 @@ app.post('/api/shopee/auth-link', guarda.sessaoAdmin, async (req, res) => {
   const accountId = String((req.body && req.body.account_id) || '')
   if (!ID_CONTA_VALIDO.test(accountId)) return res.status(400).json({ ok: false, error: 'Conta inválida.' })
   // a conta (linha em ml_accounts) tem que ser da empresa de quem está logado
-  const { data: conta, error } = await sb.from('ml_accounts').select('id').eq('id', accountId).eq('empresa_id', req.empresaId).maybeSingle()
+  const { data: conta, error } = await sb.from('ml_accounts').select('*').eq('id', accountId).eq('empresa_id', req.empresaId).maybeSingle()
   if (error || !conta) return res.status(404).json({ ok: false, error: 'Conta não encontrada.' })
+  // conta do APP NOVO (shopee_app = 'app2'): link e callback PRÓPRIOS, com as credenciais do app2
+  if (conta.shopee_app === 'app2') {
+    if (!appsShopee.app2.habilitado) return res.status(503).json({ ok: false, error: 'O segundo aplicativo Shopee está desligado ou sem credenciais neste servidor.' })
+    const t2 = criarTicket({ p: 'shopee-app2', accountId, empresaId: req.empresaId, u: req.usuario.id }, SEGREDO_OAUTH)
+    return res.json({ ok: true, url: `${RAILWAY_URL}/shopee/app2/auth/${encodeURIComponent(accountId)}?t=${encodeURIComponent(t2)}` })
+  }
+  if (conta.shopee_app) return res.status(409).json({ ok: false, error: 'Aplicativo Shopee desta conta desconhecido.' })
   const t = criarTicket({ p: 'shopee', accountId, empresaId: req.empresaId, u: req.usuario.id }, SEGREDO_OAUTH)
   res.json({ ok: true, url: `${RAILWAY_URL}/shopee/auth/${encodeURIComponent(accountId)}?t=${encodeURIComponent(t)}` })
 })
@@ -458,6 +481,9 @@ app.get('/shopee/callback', async (req, res) => {
     }
     let idShopee = null
     if (account_id) {
+      // a conta do APP NOVO nunca recebe autorização do app principal (cada loja = um app)
+      const { data: alvo } = await sb.from('ml_accounts').select('*').eq('id', account_id).eq('empresa_id', empresa_id).maybeSingle()
+      if (alvo && alvo.shopee_app) throw new Error('Esta conta é do segundo aplicativo Shopee: conecte pelo botão Conectar da própria conta.')
       // só a linha DESTA empresa (a do ticket) é atualizada
       const { data: atualizadas, error: errUpd } = await sb.from('ml_accounts').update(updatePayload).eq('id', account_id).eq('empresa_id', empresa_id).select('id')
       if (errUpd) throw new Error(errUpd.message)
@@ -483,19 +509,94 @@ app.get('/shopee/callback', async (req, res) => {
   }
 })
 
+// ── SHOPEE — SEGUNDO APLICATIVO (app2) ───────────────────────────────────────────────────────────────────────
+// Autorização própria, com as credenciais do app2 (SHOPEE_APP2_*), em endereço próprio — o app principal e a loja
+// que ele já conecta NÃO passam por aqui. O endereço de retorno a cadastrar no painel do app2 é:
+//   https://tmp10-backend-v2-production.up.railway.app/shopee/app2/callback
+// Travas: só grava na linha marcada shopee_app='app2' da empresa do ticket; recusa loja já conectada em outra linha
+// (ex.: a loja do app principal); recusa trocar a loja de uma conta que já tem token; apelido não pode repetir na empresa.
+app.get('/shopee/app2/auth/:accountId', (req, res) => {
+  const app2 = appsShopee.app2
+  if (!app2.habilitado) return paginaErroConexao(res, 'O segundo aplicativo Shopee está desligado neste servidor.')
+  const ticket = lerTicket(req.query.t, SEGREDO_OAUTH)
+  if (!ticket || ticket.p !== 'shopee-app2' || ticket.accountId !== req.params.accountId) {
+    return paginaErroConexao(res, 'Link de conexão inválido ou vencido. Volte ao TMP10, atualize a página (Ctrl+F5) e clique em Conectar de novo.')
+  }
+  const path = '/api/v2/shop/auth_partner'
+  const timestamp = Math.floor(Date.now() / 1000)
+  const sign = appsShopee.assinar(app2, path, timestamp)
+  const redirectBack = `${RAILWAY_URL}/shopee/app2/callback?t=${encodeURIComponent(String(req.query.t))}`
+  console.log(`🔗 [Shopee app2] autorização iniciada (conta ${req.params.accountId})`)
+  res.redirect(`${app2.host}${path}?partner_id=${app2.partnerId}&timestamp=${timestamp}&sign=${sign}&redirect=${encodeURIComponent(redirectBack)}`)
+})
+
+app.get('/shopee/app2/callback', async (req, res) => {
+  const app2 = appsShopee.app2
+  const erro = (msg) => res.redirect(`${ERP_URL}?shopee_error=${encodeURIComponent(msg)}`)
+  const ticket = lerTicket(req.query.t, SEGREDO_OAUTH)
+  if (!ticket || ticket.p !== 'shopee-app2' || !ticket.accountId) return erro('Link de conexão inválido ou vencido')
+  if (!app2.habilitado) return erro('O segundo aplicativo Shopee está desligado neste servidor')
+  if (cofre.bloqueado()) { console.error(`[COFRE] conexão Shopee app2 recusada: ${cofre.erroConfig()}`); return erro('Cofre de tokens indisponível — avise o administrador') }
+  const { code } = req.query
+  const shopId = String(req.query.shop_id || '').trim()
+  const accountId = ticket.accountId, empresaId = ticket.empresaId
+  try {
+    if (!code || !/^\d{1,20}$/.test(shopId)) throw new Error('Shopee não devolveu code/shop_id — autorização cancelada ou incompleta')
+    // 1) a conta tem que ser DESTA empresa, Shopee e do app2
+    const { data: conta, error: eC } = await sb.from('ml_accounts').select('*').eq('id', accountId).eq('empresa_id', empresaId).maybeSingle()
+    if (eC) throw new Error(eC.message)
+    if (!conta || conta.platform !== 'shopee' || conta.shopee_app !== 'app2') throw new Error('Conta não encontrada ou não é do segundo aplicativo Shopee')
+    // 2) a loja não pode estar em OUTRA linha (protege a loja do app principal e qualquer outra conta)
+    const { data: outras, error: eO } = await sb.from('ml_accounts').select('id, nickname, shopee_app').eq('ml_user_id', shopId)
+    if (eO) throw new Error(eO.message)
+    const outra = (outras || []).find((o) => String(o.id) !== String(accountId))
+    if (outra) throw new Error(`A loja ${shopId} já está conectada no TMP10 (${outra.nickname || 'outra conta'}). Nada foi alterado.`)
+    // 3) conta que já tem token só pode ser reconectada com a MESMA loja
+    const temToken = await cofre.temToken(conta)
+    if (temToken && String(conta.ml_user_id) !== shopId) throw new Error('Esta conta já está conectada a outra loja. Nada foi alterado.')
+    // 4) apelido único na empresa (os pedidos são separados pelo apelido da conta)
+    const { data: mesmos } = await sb.from('ml_accounts').select('id').eq('empresa_id', empresaId).eq('nickname', conta.nickname)
+    if ((mesmos || []).some((m) => String(m.id) !== String(accountId))) throw new Error('Já existe outra conta com o mesmo nome nesta empresa: renomeie antes de conectar.')
+    // 5) troca o code pelos tokens COM AS CREDENCIAIS DO APP2
+    const path = '/api/v2/auth/token/get'
+    const timestamp = Math.floor(Date.now() / 1000)
+    const sign = appsShopee.assinar(app2, path, timestamp)
+    const { data: tok } = await axios.post(`${app2.host}${path}?partner_id=${app2.partnerId}&timestamp=${timestamp}&sign=${sign}`,
+      { code, shop_id: Number(shopId), partner_id: Number(app2.partnerId) })
+    if (!tok || tok.error) throw new Error(`${tok && tok.error}: ${tok && tok.message}`)
+    const tokens = { access_token: tok.access_token, refresh_token: tok.refresh_token, expires_at: new Date(Date.now() + tok.expire_in * 1000).toISOString() }
+    const payload = { ml_user_id: shopId, shopee_partner_id: String(app2.partnerId), active: true, ...(cofre.modo() === 'cofre' ? {} : cofre.camposConta(tokens)) }
+    const { data: feitas, error: eU } = await sb.from('ml_accounts').update(payload).eq('id', accountId).eq('empresa_id', empresaId).eq('platform', 'shopee').eq('shopee_app', 'app2').select('id')
+    if (eU) throw new Error(eU.message)
+    if (!feitas || !feitas.length) throw new Error('Conta não encontrada nesta empresa')
+    if (cofre.modo() !== 'legado') {
+      const gravado = await cofre.gravar({ id: accountId, ml_user_id: shopId, platform: 'shopee', empresa_id: empresaId }, tokens)
+      if (gravado.pendente || gravado.protegendo) return erro('Conexão pendente: o cofre de tokens não confirmou a gravação. Tente de novo em alguns minutos.')
+    }
+    console.log(`✅ [Shopee app2] loja ${shopId} conectada (conta ${accountId})`)
+    res.redirect(`${ERP_URL}?shopee_connected=true&shop_id=${shopId}`)
+  } catch (e) {
+    console.error('Shopee app2 auth error:', e.response?.data || e.message)
+    erro(e.message)
+  }
+})
+
 // ETAPA 0: a renovação passa pelo cofre — uma por conta de cada vez (também entre instâncias), sempre com o
 // refresh_token mais recente; o token novo é gravado conforme TOKENS_MODO (nunca em ml_accounts no modo cofre).
 async function refreshShopeeToken(account, opcoes = {}) {
+  // a renovação usa SEMPRE o app que autorizou a loja (principal: exatamente como antes; app2: credenciais do app2)
+  const app = appsShopee.appDe(account)
+  if (!app || !app.habilitado) { console.log(`⏸️ [Shopee] loja ${account.ml_user_id}: aplicativo ${account.shopee_app || 'principal'} desligado — token não renovado`); return null }
   try {
     return await cofre.renovar({ ...account, platform: 'shopee' }, async (atual) => {
       const path = '/api/v2/auth/access_token/get'
       const timestamp = Math.floor(Date.now() / 1000)
-      const sign = shopeeSign(path, timestamp)
+      const sign = appsShopee.assinar(app, path, timestamp)
       let data
       try {
         ({ data } = await axios.post(
-          `${SHOPEE_HOST}${path}?partner_id=${SHOPEE_PARTNER_ID}&timestamp=${timestamp}&sign=${sign}`,
-          { refresh_token: atual.refresh_token, shop_id: Number(account.ml_user_id), partner_id: Number(SHOPEE_PARTNER_ID) }
+          `${app.host}${path}?partner_id=${app.partnerId}&timestamp=${timestamp}&sign=${sign}`,
+          { refresh_token: atual.refresh_token, shop_id: Number(account.ml_user_id), partner_id: Number(app.partnerId) }
         ))
       } catch (e) {
         const st = e.response && e.response.status
@@ -514,6 +615,7 @@ async function refreshShopeeToken(account, opcoes = {}) {
 }
 
 async function getShopeeToken(account) {
+  if (!shopeeLiberada(account)) return null // loja de app desligado: nenhum token é usado
   const t = await cofre.obter(account)
   if (!t.expires_at) return t.access_token // mesma regra do original (conta bloqueada: obter devolve token nulo)
   if (new Date(t.expires_at) < new Date(Date.now() + 5 * 60 * 1000)) {
@@ -526,6 +628,7 @@ async function getShopeeToken(account) {
 cron.schedule('*/10 * * * *', rotinas.agendada('token-shopee', async () => {
   const { data: contas } = await sb.from('ml_accounts').select('*').eq('platform', 'shopee').eq('active', true)
   for (const acc of (contas || [])) {
+    if (!shopeeLiberada(acc)) continue // app desligado: não renova (a loja do outro app segue normal)
     if (await cofre.temToken(acc)) await getShopeeToken(acc)
   }
 }, { limiteMs: LIMITE_ROTINA.tokenShopee }))
@@ -540,10 +643,10 @@ async function getShopeeEscrowDetail(account, orderSn, token, signal) {
     const shopId = Number(account.ml_user_id)
     const path = '/api/v2/payment/get_escrow_detail'
     const timestamp = Math.floor(Date.now() / 1000)
-    const sign = shopeeSign(path, timestamp, token, shopId)
-    const { data } = await axios.get(`${SHOPEE_HOST}${path}`, {
+    const sign = shopeeSignConta(account, path, timestamp, token, shopId)
+    const { data } = await axios.get(`${shopeeHostDe(account)}${path}`, {
       params: {
-        partner_id: Number(SHOPEE_PARTNER_ID),
+        partner_id: shopeePartnerDe(account),
         timestamp,
         sign,
         shop_id: shopId,
@@ -580,10 +683,10 @@ async function getShopeeTrackingNumber(account, orderSn, token, signal) {
     const shopId = Number(account.ml_user_id)
     const path = '/api/v2/logistics/get_tracking_number'
     const timestamp = Math.floor(Date.now() / 1000)
-    const sign = shopeeSign(path, timestamp, token, shopId)
-    const { data } = await axios.get(`${SHOPEE_HOST}${path}`, {
+    const sign = shopeeSignConta(account, path, timestamp, token, shopId)
+    const { data } = await axios.get(`${shopeeHostDe(account)}${path}`, {
       params: {
-        partner_id: Number(SHOPEE_PARTNER_ID),
+        partner_id: shopeePartnerDe(account),
         timestamp,
         sign,
         shop_id: shopId,
@@ -638,9 +741,9 @@ async function getShopeeModelos(account, itemId, token, signal) {
     const shopId = Number(account.ml_user_id)
     const path = '/api/v2/product/get_model_list'
     const timestamp = Math.floor(Date.now() / 1000)
-    const sign = shopeeSign(path, timestamp, token, shopId)
-    const { data } = await axios.get(`${SHOPEE_HOST}${path}`, {
-      params: { partner_id: Number(SHOPEE_PARTNER_ID), timestamp, sign, shop_id: shopId, access_token: token, item_id: itemId },
+    const sign = shopeeSignConta(account, path, timestamp, token, shopId)
+    const { data } = await axios.get(`${shopeeHostDe(account)}${path}`, {
+      params: { partner_id: shopeePartnerDe(account), timestamp, sign, shop_id: shopId, access_token: token, item_id: itemId },
       timeout: 15000, signal
     })
     if (!data || data.error) { console.log(`⚠️ [Shopee] variações do anúncio ${itemId} indisponíveis: ${(data && (data.message || data.error)) || 'sem resposta'}`); return null }
@@ -701,6 +804,7 @@ async function enriquecerItensShopee(account, itemList, items, token, ctx) {
 
 async function syncShopeeOrders(account, { signal } = {}) {
   try {
+    if (!shopeeLiberada(account)) return 0 // app desligado: a loja não é sincronizada (as outras seguem)
     if (!(await cofre.temToken(account))) return 0
     const token = await getShopeeToken(account)
     const shopId = Number(account.ml_user_id)
@@ -723,12 +827,12 @@ async function syncShopeeOrders(account, { signal } = {}) {
         if (signal && signal.aborted) break
         const path = '/api/v2/order/get_order_list'
         const timestamp = Math.floor(Date.now() / 1000)
-        const sign = shopeeSign(path, timestamp, token, shopId)
+        const sign = shopeeSignConta(account, path, timestamp, token, shopId)
         let data
         try {
-          const resp = await axios.get(`${SHOPEE_HOST}${path}`, {
+          const resp = await axios.get(`${shopeeHostDe(account)}${path}`, {
             params: {
-              partner_id: Number(SHOPEE_PARTNER_ID),
+              partner_id: shopeePartnerDe(account),
               timestamp,
               sign,
               shop_id: shopId,
@@ -759,12 +863,12 @@ async function syncShopeeOrders(account, { signal } = {}) {
         const orderSns = orderList.map(o => o.order_sn)
         const pathDetail = '/api/v2/order/get_order_detail'
         const timestampDetail = Math.floor(Date.now() / 1000)
-        const signDetail = shopeeSign(pathDetail, timestampDetail, token, shopId)
+        const signDetail = shopeeSignConta(account, pathDetail, timestampDetail, token, shopId)
         let detailData
         try {
-          const respDetail = await axios.get(`${SHOPEE_HOST}${pathDetail}`, {
+          const respDetail = await axios.get(`${shopeeHostDe(account)}${pathDetail}`, {
             params: {
-              partner_id: Number(SHOPEE_PARTNER_ID),
+              partner_id: shopeePartnerDe(account),
               timestamp: timestampDetail,
               sign: signDetail,
               shop_id: shopId,
@@ -1342,13 +1446,14 @@ async function retentarRastreioShopee() {
     if (!pendentes?.length) return
 
     const { data: contas } = await sb.from('ml_accounts').select('*').eq('platform', 'shopee').eq('active', true)
+    // a loja do pedido é achada pelo apelido DENTRO da empresa do pedido (nunca a loja de outra empresa com o mesmo apelido)
     const contaPorNickname = {}
-    for (const c of (contas || [])) contaPorNickname[c.nickname] = c
+    for (const c of (contas || [])) contaPorNickname[`${c.empresa_id}|${c.nickname}`] = c
 
     let achados = 0
     for (const pedido of pendentes) {
-      const conta = contaPorNickname[pedido.account_nickname]
-      if (!conta) continue
+      const conta = contaPorNickname[`${pedido.empresa_id}|${pedido.account_nickname}`]
+      if (!conta || !shopeeLiberada(conta)) continue
       const token = await getShopeeToken(conta)
       const tracking = await getShopeeTrackingNumber(conta, pedido.ml_order_id, token)
       if (tracking) {
@@ -1482,11 +1587,14 @@ async function conferirEstoqueShopee() {
 // ── Alerta de Conta Vencendo Hoje ────────────────────────────────────
 // Roda uma vez por dia, checa quem tem conta a pagar vencendo hoje (ou já vencida sem pagar)
 // e manda notificação push pra empresa — o mesmo sino de 3 batidas que já toca nas vendas.
+// Texto do aviso (src/financeiro/aviso.js): o mesmo de antes (empresa e valor) + vencimento e identificação do boleto.
+const { textoAvisoVencimento } = require('./src/financeiro/aviso')
+
 async function alertarContasVencendoHoje() {
   try {
     const hojeStr = new Date().toISOString().slice(0, 10)
     const { data: contasVencendo } = await sb.from('fin_contas_pagar')
-      .select('empresa_id,fornecedor,valor,vencimento')
+      .select('*') // inclui o nº do boleto/documento quando existe (colunas do SQL 52); sem o SQL 52 funciona igual
       .in('status', ['pendente', 'vencido'])
       .lte('vencimento', hojeStr) // vence hoje ou já venceu e ainda não foi paga
 
@@ -1506,9 +1614,7 @@ async function alertarContasVencendoHoje() {
 
       const totalHoje = contas.reduce((s, c) => s + Number(c.valor), 0)
       const titulo = contas.length === 1 ? '⚠️ Conta vencendo hoje!' : `⚠️ ${contas.length} contas vencendo hoje!`
-      const corpo = contas.length === 1
-        ? `${contas[0].fornecedor} — R$ ${Number(contas[0].valor).toFixed(2)}`
-        : `Total de R$ ${totalHoje.toFixed(2)} — ${contas.map(c => c.fornecedor).join(', ')}`
+      const corpo = textoAvisoVencimento(contas, hojeStr, totalHoje)
 
       await envioPush.enviarParaInscricoes(subs, { title: titulo, body: corpo, tag: 'conta-vencendo' })
       empresasAvisadas++
@@ -2024,7 +2130,7 @@ async function completarFotosVariacaoShopee(empresaId) {
   }
   for (const conta of (contas || [])) {
     const daConta = pendentes.filter((o) => o.account_nickname === conta.nickname)
-    if (!daConta.length || !(await cofre.temToken(conta))) continue
+    if (!daConta.length || !shopeeLiberada(conta) || !(await cofre.temToken(conta))) continue
     const token = await getShopeeToken(conta); const shopId = Number(conta.ml_user_id)
     const ctx = { modelos: new Map(), grupos: undefined, signal: undefined }
     for (let i = 0; i < daConta.length; i += 50) {
@@ -2032,7 +2138,7 @@ async function completarFotosVariacaoShopee(empresaId) {
       let detalhes = []
       try {
         const path = '/api/v2/order/get_order_detail'; const timestamp = Math.floor(Date.now() / 1000)
-        const { data } = await axios.get(`${SHOPEE_HOST}${path}`, { params: { partner_id: Number(SHOPEE_PARTNER_ID), timestamp, sign: shopeeSign(path, timestamp, token, shopId), shop_id: shopId,
+        const { data } = await axios.get(`${shopeeHostDe(conta)}${path}`, { params: { partner_id: shopeePartnerDe(conta), timestamp, sign: shopeeSignConta(conta, path, timestamp, token, shopId), shop_id: shopId,
           access_token: token, order_sn_list: lote.map((o) => o.ml_order_id).join(','), response_optional_fields: 'item_list' }, timeout: 20000 })
         if (data && data.error) throw new Error(data.message || data.error)
         detalhes = data?.response?.order_list || []
@@ -2868,6 +2974,7 @@ async function rodarImportProductsShopee(empresa_id) {
     const { data: accounts } = await sb.from('ml_accounts').select('*').eq('active', true).eq('empresa_id', empresa_id).eq('platform', 'shopee')
 
     for (const acc of accounts || []) {
+      if (!shopeeLiberada(acc)) continue // app desligado: não importa desta loja
       importStatusShopee.contaAtual = acc.nickname
       try {
         const token = await getShopeeToken(acc)
@@ -2880,10 +2987,10 @@ async function rodarImportProductsShopee(empresa_id) {
         while (hasMore) {
           const path = '/api/v2/product/get_item_list'
           const timestamp = Math.floor(Date.now() / 1000)
-          const sign = shopeeSign(path, timestamp, token, shopId)
-          const { data } = await axios.get(`${SHOPEE_HOST}${path}`, {
+          const sign = shopeeSignConta(acc, path, timestamp, token, shopId)
+          const { data } = await axios.get(`${shopeeHostDe(acc)}${path}`, {
             params: {
-              partner_id: Number(SHOPEE_PARTNER_ID),
+              partner_id: shopeePartnerDe(acc),
               timestamp,
               sign,
               shop_id: shopId,
@@ -2907,10 +3014,10 @@ async function rodarImportProductsShopee(empresa_id) {
           try {
             const pathDetail = '/api/v2/product/get_item_base_info'
             const timestampDetail = Math.floor(Date.now() / 1000)
-            const signDetail = shopeeSign(pathDetail, timestampDetail, token, shopId)
-            const { data: detailData } = await axios.get(`${SHOPEE_HOST}${pathDetail}`, {
+            const signDetail = shopeeSignConta(acc, pathDetail, timestampDetail, token, shopId)
+            const { data: detailData } = await axios.get(`${shopeeHostDe(acc)}${pathDetail}`, {
               params: {
-                partner_id: Number(SHOPEE_PARTNER_ID),
+                partner_id: shopeePartnerDe(acc),
                 timestamp: timestampDetail,
                 sign: signDetail,
                 shop_id: shopId,
@@ -2926,10 +3033,10 @@ async function rodarImportProductsShopee(empresa_id) {
               try {
                 const pathModel = '/api/v2/product/get_model_list'
                 const timestampModel = Math.floor(Date.now() / 1000)
-                const signModel = shopeeSign(pathModel, timestampModel, token, shopId)
-                const { data: modelData } = await axios.get(`${SHOPEE_HOST}${pathModel}`, {
+                const signModel = shopeeSignConta(acc, pathModel, timestampModel, token, shopId)
+                const { data: modelData } = await axios.get(`${shopeeHostDe(acc)}${pathModel}`, {
                   params: {
-                    partner_id: Number(SHOPEE_PARTNER_ID),
+                    partner_id: shopeePartnerDe(acc),
                     timestamp: timestampModel,
                     sign: signModel,
                     shop_id: shopId,
@@ -3042,6 +3149,7 @@ app.listen(PORT, () => {
   const rawKey = process.env.SHOPEE_PARTNER_KEY || ''
   console.log(`🔍 [Shopee] Partner ID: ${SHOPEE_PARTNER_ID ? SHOPEE_PARTNER_ID.length + ' caracteres' : 'NÃO CONFIGURADO'}${rawId !== SHOPEE_PARTNER_ID ? ' ⚠️ tinha espaço/quebra de linha sobrando (já removido automaticamente)' : ''}`)
   console.log(`🔍 [Shopee] Partner Key: ${SHOPEE_PARTNER_KEY ? SHOPEE_PARTNER_KEY.length + ' caracteres' : 'NÃO CONFIGURADO'}${rawKey !== SHOPEE_PARTNER_KEY ? ' ⚠️ tinha espaço/quebra de linha sobrando (já removido automaticamente)' : ''}`)
+  console.log(`🔍 [Shopee] aplicativos: ${appsShopee.situacao().map((a) => `${a.app}=${a.habilitado ? 'ligado' : (a.configurado ? 'desligado' : 'sem credenciais')}${a.sandbox ? ' (sandbox)' : ''}`).join(' · ')}`)
   // ETAPA 2: o disparo inicial usa a mesma trava (antes, ele e o cron do minuto par podiam rodar juntos)
   setTimeout(rotinas.agendada('pedidos', syncAll, { limiteMs: LIMITE_ROTINA.pedidos }), 3000)
   setTimeout(rotinas.agendada('reclassificar', reclassifyOrders, { limiteMs: LIMITE_ROTINA.reclassificar }), 10000)
@@ -3093,6 +3201,12 @@ require('./src/comandos/integracaoTestemunha').instalarTestemunha({ app, cron, r
 const { criarRotasPromocoes } = require('./src/promocoes/rotas')
 app.use(criarRotasPromocoes({ sb, env: process.env, http: axios, getToken, urlItensML, entradasItensML,
   servicos: servicosCentral, envioPush }))
+
+// ── CONTAS A PAGAR: leitura de fotos/PDFs de boletos e notas (src/financeiro/) — só LÊ e devolve a proposta;
+// a gravação é feita pelo ERP, depois da confirmação da pessoa, pela função do banco fin_cadastrar_compra (SQL 52).
+// IA só com ANTHROPIC_API_KEY; sem ela, lê de graça o código de barras / linha digitável / texto do PDF.
+const { criarRotasFinanceiroDocumentos } = require('./src/financeiro/rotas')
+app.use(criarRotasFinanceiroDocumentos({ sb, http: axios, env: process.env }))
 
 // Exportado só para os testes automáticos (test/). Não muda o funcionamento do servidor.
 module.exports = app
