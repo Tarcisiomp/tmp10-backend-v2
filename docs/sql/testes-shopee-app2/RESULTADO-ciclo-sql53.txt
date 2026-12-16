@@ -1,0 +1,29 @@
+== 1. Pré-teste
+  OK    P1–P4 ok
+  OK    pré-teste não gravou nada
+== 2. Aplicar (2 vezes)
+  OK    53 aplicado e conferência mostra a conta nova como app2
+  OK    loja principal aparece como (principal) com token
+  OK    53 aplicado 2ª vez sem erro
+  OK    SÓ a conta escolhida virou app2
+  OK    nenhuma outra linha mudou (Adao, ML, TMP SHOPEE)
+== 3. Travas
+  OK    navegador não muda o app da loja principal
+  OK    navegador não tira o app2 da conta nova
+  OK    navegador não cria conta já com app
+  OK    navegador continua podendo desativar/reativar (como hoje)
+  OK    navegador continua criando conta Shopee manual (como hoje)
+  OK    servidor (service_role) grava o token e o App ID da conta nova
+  OK    app desconhecido recusado
+  OK    conta do Mercado Livre não pode ser app2
+  OK    mesma loja em duas contas continua impossível (índice único de sempre)
+== 4. Conta já conectada NÃO é marcada
+  OK    com token, o 53 não marca a conta
+== 5. Reverter (app principal intocado) e aplicar de novo
+  OK    reverter
+  OK    conta do app2 ficou INATIVA
+  OK    loja principal e demais intocadas
+  OK    colunas removidas
+  OK    aplicar de novo
+
+RESULTADO: 22 ok, 0 falha(s)

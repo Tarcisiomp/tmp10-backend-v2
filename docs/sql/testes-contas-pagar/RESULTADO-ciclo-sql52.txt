@@ -1,0 +1,65 @@
+== 1. Pré-teste (somente leitura)
+  OK    pré-teste: 8 itens ok
+  OK    pré-teste não alterou nada
+== 2. Aplicar o 52 (e de novo: não duplica)
+  OK    52 aplicado
+  OK    52 aplicado 2ª vez sem erro
+  OK    contas antigas intactas
+  OK    pasta fin-documentos é PRIVADA
+  OK    RLS ligado nas 3 tabelas novas
+  OK    conta do jeito antigo (sem colunas novas) continua sendo criada
+== 3. Um boleto (fornecedor novo com CNPJ) — vence hoje, para o teste do aviso
+  OK    1 boleto gravado
+  OK    fornecedor criado com CNPJ
+  OK    conta tem código, nº e documento
+== 4. Nota fiscal + 3 boletos da mesma empresa (fornecedor já existente pelo CNPJ)
+  OK    3 boletos gravados
+  OK    fornecedor REUTILIZADO (continua 1)
+  OK    3 contas na compra (a nota NÃO virou despesa)
+  OK    cada boleto com seu vencimento
+  OK    documentos: nota anexada + 3 boletos
+  OK    nota vinculada à compra
+  OK    descrição das contas
+== 5. Duplicidade
+  OK    boleto já cadastrado é recusado
+  OK    o mesmo boleto 2x no envio é recusado
+  OK    índice único também barra (inserção direta)
+  OK    nada foi gravado nas recusas
+  OK    boleto de A pode existir em B (empresas separadas)
+== 6. Correção manual e validações
+  OK    valor/vencimento/nº corrigidos gravados exatamente
+  OK    fornecedor sem CNPJ reutilizado pelo nome
+  OK    valor zero recusado
+  OK    sem vencimento recusado
+  OK    sem nome da empresa recusado
+  OK    CNPJ mal formado recusado
+  OK    código com 40 números recusado
+== 7. Isolamento entre empresas
+  OK    B não vê contas de A
+  OK    B não vê fornecedores/compras/documentos de A
+  OK    B não usa fornecedor de A
+  OK    B não anexa arquivo da pasta de A
+  OK    B não grava compra em nome de A (insert direto)
+  OK    A abre o próprio arquivo
+  OK    B não abre arquivo de A
+  OK    B não envia arquivo para a pasta de A
+  OK    B envia para a própria pasta
+  OK    ninguém apaga documento (sem permissão de apagar)
+  OK    vendedor externo de A não cadastra
+  OK    vendedor externo não vê fornecedores
+  OK    anônimo sem acesso às tabelas
+  OK    anônimo não executa a gravação
+== 8. Baixa individual (mesmo update do botão Pagar do ERP)
+  OK    só o boleto pago mudou (1 pago, 2 pendentes)
+  OK    lançamento da baixa registrado
+== 9. Aviso de vencimento existente (mesma consulta do servidor, como o backend)
+  OK    boleto que vence hoje entra no aviso
+  OK    conta antiga vencida continua no aviso
+== 10. Reverter (sem perder dados) e aplicar de novo
+  OK    reverter
+  OK    dados preservados
+  OK    função removida
+  OK    aplicar de novo
+  OK    contas antigas intactas no fim
+
+RESULTADO: 53 ok, 0 falha(s)
