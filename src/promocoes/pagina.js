@@ -27,7 +27,7 @@ tr.abaixo_minimo{background:#fefce8}tr.abaixo_minimo td.res{color:var(--av);font
 tr.bloq td{background:#fff7ed;color:#9a3412;text-align:left;white-space:normal}.tag.ok{background:#dcfce7;color:#166534}
 .tag.av{background:#fef3c7;color:#92400e}
 .caixaPrej{border:2px solid #f59e0b;background:#fffbeb;border-radius:10px;padding:10px;margin:8px 0}.caixaBloq{border:2px solid #dc2626;background:#fef2f2;color:#991b1b;border-radius:10px;padding:10px;margin:8px 0}.tag.bl{background:#fee2e2;color:#991b1b}
-tr.alerta td{background:#fee2e2;color:#7f1d1d;text-align:left;white-space:normal}
+tr.alerta td{background:#fee2e2;color:#7f1d1d;text-align:left;white-space:normal}tr.ruim td{background:#fee2e2;color:#7f1d1d}
 .tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:999px;background:#eef2ff;color:#3730a3}.tag.sem{background:#f1f5f9;color:#475569}
 .tag.cof{background:#dcfce7;color:#166534}.tag.camp{background:#fef3c7;color:#92400e}
 .cont{font-weight:700;font-size:15px}.aviso{background:#fef3c7;color:#78350f;padding:9px;border-radius:8px}
@@ -79,7 +79,7 @@ margem atual % <input id="fMmin" type="number" placeholder="mín"><input id="fMm
 <div class="linha"><button class="sec" id="pAnt">‹ Anterior</button><span id="pInfo" class="muted"></span><button class="sec" id="pProx">Próxima ›</button></div></section>
 
 <section><div class="linha"><button class="grande" id="bAtivar">ATIVAR PROMOÇÕES</button><span class="muted">revalida cada anúncio no Mercado Livre, mostra o resumo e os alertas de prejuízo, e só envia depois que você confirmar</span></div>
-<div id="painel" class="oculto"><div class="barra"><div id="barra"></div></div><div id="pTxt" class="muted" style="margin:6px 0"></div><div class="grade" id="grade"></div><div class="linha" id="pAcoes"></div></div></section>
+<div id="painel" class="oculto"><div class="barra"><div id="barra"></div></div><div id="pTxt" class="muted" style="margin:6px 0"></div><div class="grade" id="grade"></div><div class="linha" id="pAcoes"></div><div id="pItens"></div></div></section>
 
 <section><h2>Campanhas do Mercado Livre para esta conta</h2><div class="linha"><button class="sec" id="bCamp">Consultar campanhas</button><span class="muted">só leitura nesta etapa — a adesão a campanhas ainda não foi implementada</span></div><div id="camp" class="muted"></div></section>
 <section><h2>Histórico</h2><div class="linha"><button class="sec" id="bHist">Atualizar histórico</button></div><div id="hist" class="muted">—</div></section>
@@ -232,7 +232,35 @@ function acompanhar(id){loteAtual=id;$('painel').classList.remove('oculto');clea
     if(l.estado==='executando'){var nProc=c.ativado+c.rejeitado+c.erro;if(!progresso||progresso.id!==id||progresso.n!==nProc)progresso={id:id,n:nProc,t:Date.now()}}
     if(l.estado==='executando'&&!l.pausado&&progresso&&Date.now()-progresso.t>3*60*1000){var rt=el('button','Retomar envio interrompido','sec');rt.onclick=function(){api('POST','/api/promocoes/lotes/'+id+'/retomar').then(function(r){msg(r.ok?'Retomando o envio (o que já foi ativado não é reenviado).':r.error,r.ok);acompanhar(id)})};ac.appendChild(rt)}
     if(['sem_itens','pronto','falhou'].indexOf(l.estado)>=0){var cx=el('button','Cancelar lote','sec');cx.onclick=function(){api('POST','/api/promocoes/lotes/'+id+'/cancelar').then(function(){acompanhar(id)})};ac.appendChild(cx)}
+    if(l.estado!=='preparando')listarItensLote(id);else $('pItens').textContent='';
     if(['preparando','aguardando_aprovacao','executando'].indexOf(l.estado)>=0)timerLote=setTimeout(function(){acompanhar(id)},4000);else historico()})}
+
+// LISTA DOS ANÚNCIOS DO LOTE (o que o botão "Ver" do histórico mostra): cada anúncio, preço, desconto, lucro, situação e motivo.
+var itensLote={id:null,pagina:1,estado:''};
+var NOME_ESTADO={incluido:'no lote (não enviado)',ativado:'ATIVADO no ML',rejeitado:'recusado pelo ML',erro:'erro no envio',pendente:'aguardando envio',enviando:'enviando',simulado:'simulado',fora_prejuizo:'fora: prejuízo',fora_dados:'fora: dados/erro do ML',inelegivel:'inelegível'};
+function listarItensLote(id){
+  if(itensLote.id!==id)itensLote={id:id,pagina:1,estado:''};
+  var q='?pagina='+itensLote.pagina+(itensLote.estado?'&estado='+encodeURIComponent(itensLote.estado):'');
+  api('GET','/api/promocoes/lotes/'+id+'/itens'+q).then(function(j){if(loteAtual!==id)return;var box=$('pItens');box.textContent='';
+    if(!j.ok)return box.appendChild(el('div',j.error,'muted'));
+    var topo=el('div',null,'linha');topo.style.margin='10px 0 4px';topo.appendChild(el('b','Anúncios deste lote: '+j.total));
+    var f=el('select');[['','Todas as situações']].concat(Object.keys(NOME_ESTADO).map(function(k){return [k,NOME_ESTADO[k]]})).forEach(function(o){var op=el('option',o[1]);op.value=o[0];if(o[0]===itensLote.estado)op.selected=true;f.appendChild(op)});
+    f.onchange=function(){itensLote.estado=f.value;itensLote.pagina=1;listarItensLote(id)};topo.appendChild(f);box.appendChild(topo);
+    if(!j.itens.length)return box.appendChild(el('div','Nenhum anúncio nesta situação.','muted'));
+    var w=el('div','','tabela'),t=el('table'),h=el('tr');
+    [['Anúncio','t'],['Preço',''],['Desconto',''],['Preço promocional',''],['Lucro previsto R$',''],['Margem',''],['Situação','t'],['Motivo / resposta do ML','t']].forEach(function(x){h.appendChild(el('th',x[0],x[1]))});t.appendChild(h);
+    j.itens.forEach(function(it){var k=it.calculo||{},r=el('tr'),a=el('td',null,'t');
+      a.appendChild(el('div',it.titulo||'—'));a.appendChild(el('div',it.item_id+(it.sku?' · '+it.sku:''),'muted'));r.appendChild(a);
+      [brl(it.preco_original),pct(it.desconto_pct),brl(it.preco_promocional),brl(k.lucro),pct(k.margem_pct)].forEach(function(v){r.appendChild(el('td',v))});
+      var st=el('td',null,'t'),tg=el('span',NOME_ESTADO[it.estado]||it.estado,'tag'+(it.estado==='ativado'?' ok':''));st.appendChild(tg);r.appendChild(st);
+      r.appendChild(el('td',it.erro||it.motivo||(it.estado==='ativado'?'Desconto ativo no Mercado Livre.':'—'),'t'));
+      if(['rejeitado','erro'].indexOf(it.estado)>=0||(k.lucro!==undefined&&k.lucro<0))r.className='ruim';
+      t.appendChild(r)});
+    w.appendChild(t);box.appendChild(w);
+    var pags=Math.ceil(j.total/100);if(pags>1){var nav=el('div',null,'linha');
+      var ant=el('button','‹ Anterior','sec');ant.disabled=itensLote.pagina<=1;ant.onclick=function(){itensLote.pagina--;listarItensLote(id)};
+      var prox=el('button','Próxima ›','sec');prox.disabled=itensLote.pagina>=pags;prox.onclick=function(){itensLote.pagina++;listarItensLote(id)};
+      nav.appendChild(ant);nav.appendChild(el('span','Página '+itensLote.pagina+' de '+pags,'muted'));nav.appendChild(prox);box.appendChild(nav)}})}
 
 // CONFIRMAÇÃO EXPLÍCITA (sem PIN, sem segunda pessoa). O servidor confere tudo de novo.
 function painelConfirmacao(l,t,ac){
@@ -265,7 +293,7 @@ function historico(){if(!conta)return;api('GET',u('/historico')).then(function(j
   var t=el('table'),h=el('tr');['Criado em','Situação','Desconto geral','Período','Incluídos','Fora','Prejuízo autorizado','Lucro previsto','Aprovação',''].forEach(function(x){h.appendChild(el('th',x,'t'))});t.appendChild(h);
   j.lotes.forEach(function(l){var tt=l.totais||{},r=el('tr');[new Date(l.criado_em).toLocaleString('pt-BR'),l.estado,l.desconto_geral===null?'—':pct(l.desconto_geral),l.inicio+' → '+l.fim,tt.incluidos||0,(tt.fora_prejuizo||0)+(tt.fora_dados||0)+(tt.inelegiveis||0)+(tt.fora_margem||0)+(tt.fora_custo||0),tt.prejuizo_autorizado||0,brl(tt.lucro_previsto),
     l.comando?(l.comando.estado+(l.comando.aprovado_em?' em '+new Date(l.comando.aprovado_em).toLocaleString('pt-BR'):'')):'—'].forEach(function(x){r.appendChild(el('td',x,'t'))});
-    var td=el('td',null,'t'),b=el('button','Ver','sec');b.onclick=function(){acompanhar(l.id)};td.appendChild(b);r.appendChild(td);t.appendChild(r)});d.appendChild(t)})}
+    var td=el('td',null,'t'),b=el('button',loteAtual===l.id?'Vendo':'Ver','sec');if(loteAtual===l.id)r.style.background='#e0f2fe';b.onclick=function(){itensLote={id:l.id,pagina:1,estado:''};acompanhar(l.id);$('painel').scrollIntoView({behavior:'smooth',block:'start'})};td.appendChild(b);r.appendChild(td);t.appendChild(r)});d.appendChild(t)})}
 })();
 </script></body></html>`
 }
