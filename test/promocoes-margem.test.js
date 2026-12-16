@@ -7,6 +7,7 @@ const assert = require('node:assert/strict')
 const crypto = require('crypto')
 const { registro, envTeste, chamar } = require('./helpers')
 const { calcularItem, avaliarBloqueio, recalcularComCustosAtuais } = require('../src/promocoes/calculo')
+const { estoqueDisponivel } = require('../src/promocoes/servico')
 
 const EA = '0a000000-0000-4000-8000-00000000000a'
 const ADM = 'a1000000-0000-4000-8000-000000000001', FUN = 'a1000000-0000-4000-8000-000000000002'
@@ -35,6 +36,7 @@ registro.rpc = {
 const id = (i) => `MLB${String(2000000 + i)}`
 const iDe = (item) => Number(String(item).slice(3)) - 2000000
 const precoML = {} // preço atual no "Mercado Livre" (muda no teste 9)
+const estoqueML = {} // estoque disponível no "ML" (teste de estoque): valor, ou 'ausente' para não informar
 const statusML = {}, freteML = {}, promosML = {} // status, frete grátis (custo) e promoções no "ML" (mudam nos testes 9d–9h)
 let falharDetalhes = false
 const postsML = []
@@ -49,7 +51,7 @@ registro.axiosGet = async (url, op) => {
   if (u.pathname === '/items/bulk') {
     if (falharDetalhes) throw Object.assign(new Error('503'), { response: { status: 503, data: { message: 'indisponível' } } })
     return { data: u.searchParams.get('ids').split(',').map((it) => ({ id: it, status_code: 200, body: { id: it, title: `Produto ${String(iDe(it)).padStart(4, '0')}`,
-      price: precoML[it] || 100, status: statusML[it] || 'active', category_id: 'MLB1', listing_type_id: 'gold_special', available_quantity: 10, shipping: { free_shipping: freteML[it] !== undefined }, attributes: [{ id: 'SELLER_SKU', value_name: `S-${iDe(it)}` }] } })) }
+      price: precoML[it] || 100, status: statusML[it] || 'active', category_id: 'MLB1', listing_type_id: 'gold_special', ...(estoqueML[it] === 'ausente' ? {} : { available_quantity: estoqueML[it] !== undefined ? estoqueML[it] : 10 }), sold_quantity: 999, initial_quantity: 500, shipping: { free_shipping: freteML[it] !== undefined }, attributes: [{ id: 'SELLER_SKU', value_name: `S-${iDe(it)}` }] } })) }
   }
   if (/^\/seller-promotions\/items\//.test(u.pathname)) return { data: promosML[u.pathname.split('/').pop()] || [] }
   if (/\/shipping_options\/free$/.test(u.pathname)) return { data: { coverage: { all_country: { list_cost: freteML[u.searchParams.get('item_id')] } } } }
@@ -200,7 +202,13 @@ test('7 — seleção EM MASSA (todos do filtro): todos os abaixo da margem e se
   await limparLoteAberto()
   await api(ADM, 'POST', P + '/selecao', { acao: 'limpar' })
   const s = await api(ADM, 'POST', P + '/selecao', { acao: 'adicionar', filtro: { filtro: 'todos' } })
-  assert.equal(s.j.selecionados, N)
+  // a seleção automática já não marca bloqueados: só os N − 20 aprovados
+  assert.equal(s.j.selecionados, N - 20); assert.equal(s.j.ignorados, 20)
+  assert.deepEqual(s.j.ignorados_por_motivo, { margem_minima: 17, sem_custo: 3 })
+  // marcados um a um (seleção individual), os bloqueados ficam selecionados mas continuam fora do lote
+  const bloqueados = [2, 4, 5, 6, 7, ...Array.from({ length: 15 }, (_, k) => (k + 1) * 10)].map(id)
+  const ind = await api(ADM, 'POST', P + '/selecao', { acao: 'adicionar', ids: bloqueados })
+  assert.equal(ind.j.selecionados, N); assert.deepEqual([ind.j.resumo.aprovados, ind.j.resumo.bloqueados], [N - 20, 20])
   const l = await preparar(), t = l.lote.totais
   assert.equal(t.fora_margem, 17, 'anúncio 2, anúncio 7 (prejuízo abaixo da mínima) e os 15 múltiplos de 10')
   assert.equal(t.fora_custo, 3); assert.equal(t.incluidos, N - 17 - 3)
@@ -315,7 +323,7 @@ async function loteBomPronto() {
   assert.deepEqual([x.calculo.conferencia.preco_ml, x.calculo.conferencia.status_ml, x.calculo.conferencia.frete_gratis, x.calculo.conferencia.situacao_promo], [100, 'active', false, 'sem_promocao'], 'retrato do ML guardado na preparação')
   return l.lote.id
 }
-function desfazerML() { for (const m of [precoML, statusML, freteML, promosML]) for (const k of Object.keys(m)) delete m[k]; falharDetalhes = false }
+function desfazerML() { for (const m of [precoML, statusML, freteML, promosML, estoqueML]) for (const k of Object.keys(m)) delete m[k]; falharDetalhes = false }
 async function enviarEsperandoCancelamento(lote, regex) {
   const antes = registro.db.comandos.length
   const env = await api(ADM, 'POST', `/api/promocoes/lotes/${lote}/enviar`)
@@ -375,4 +383,175 @@ test('9i — ML fora do ar na hora do envio: nada vai para a Central e o lote N�
   const ok = await api(ADM, 'POST', `/api/promocoes/lotes/${lote}/enviar`)
   assert.equal(ok.status, 202); assert.equal(ok.j.comando.estado, 'aguardando_aprovacao')
   assert.equal(postsML.length, 0, 'nada enviado ao Mercado Livre (simulação)')
+})
+
+// ═════════ seleção automática × campanhas (correção da seleção) ═════════
+const CAMPANHAS = {
+  21: [{ id: 'D-21', type: 'DEAL', status: 'started', price: 85, original_price: 100 }, { id: 'C-21', type: 'MARKETPLACE_CAMPAIGN', status: 'candidate' }],
+  22: [{ id: 'M-22', type: 'MARKETPLACE_CAMPAIGN', status: 'started', price: 85, original_price: 100, meli_percentage: 30, seller_percentage: 70 }, { id: 'C-22', type: 'DEAL', status: 'candidate' }],
+  23: [{ id: 'S-23', type: 'SELLER_CAMPAIGN', status: 'started', price: 90, original_price: 100 }, { id: 'C-23', type: 'MARKETPLACE_CAMPAIGN', status: 'candidate' }],
+}
+const MOTIVO_CAMPANHA = { 21: 'Campanha do Mercado Livre', 22: 'Desconto compartilhado (loja + ML)', 23: 'Campanha do vendedor' }
+async function sincronizarDeNovo() {
+  await api(ADM, 'POST', P + '/sincronizar')
+  await esperarAte(async () => { const r = await api(ADM, 'GET', P + '/sincronizacao'); return r.j.sincronizacao && r.j.sincronizacao.estado === 'concluida' && r.j.sincronizacao.id !== undefined })
+  await esperarAte(async () => registro.db.promocoes_anuncios.filter((a) => [21, 22, 23].includes(iDe(a.item_id))).every((a) => a.situacao_promo !== 'sem_promocao') || null)
+}
+
+test('S1 — anúncio em campanha COM convite para outra campanha continua INELEGÍVEL (campanha ML, compartilhado, vendedor)', async () => {
+  await limparLoteAberto(); desfazerML()
+  for (const [n, p] of Object.entries(CAMPANHAS)) promosML[id(Number(n))] = p
+  await sincronizarDeNovo()
+  for (const n of [21, 22, 23]) {
+    const a = registro.db.promocoes_anuncios.find((x) => x.item_id === id(n))
+    assert.equal(a.elegivel, false, `anúncio ${n} não pode ser elegível`); assert.equal(a.motivo_inelegivel, `já está em ${MOTIVO_CAMPANHA[n]}`)
+  }
+  const c = await api(ADM, 'POST', P + '/calcular', { item_ids: [id(21), id(22), id(23), id(1)] })
+  const por = Object.fromEntries(c.j.itens.map((i) => [i.item_id, i]))
+  for (const n of [21, 22, 23]) { assert.equal(por[id(n)].aprovado, false); assert.equal(por[id(n)].bloqueio, 'inelegivel') }
+  assert.equal(por[id(1)].aprovado, true)
+})
+
+test('S2 — "Selecionar só elegíveis" marca SOMENTE aprovados (nenhum em campanha, sem custo ou abaixo da margem)', async () => {
+  await api(ADM, 'POST', P + '/selecao', { acao: 'limpar' })
+  const r = await api(ADM, 'POST', P + '/selecao', { acao: 'adicionar', filtro: { filtro: 'elegiveis' } })
+  assert.equal(r.status, 200)
+  const marcados = registro.db.promocoes_selecao.filter((x) => x.conta_id === CONTA).map((x) => iDe(x.item_id))
+  for (const n of [21, 22, 23, 2, 4, 5, 6, 7, 10, 150]) assert.ok(!marcados.includes(n), `anúncio ${n} (bloqueado) não pode ficar selecionado`)
+  assert.equal(marcados.length, N - 20 - 3); assert.equal(r.j.resumo.bloqueados, 0); assert.equal(r.j.resumo.aprovados, N - 23)
+  assert.equal(r.j.ignorados_por_motivo.margem_minima, 17); assert.equal(r.j.ignorados_por_motivo.sem_custo, 3)
+  // a filtragem "inelegíveis" mostra os três em campanha
+  const inel = await api(ADM, 'GET', P + '/anuncios?filtro=inelegiveis&por_pagina=200')
+  for (const n of [21, 22, 23]) assert.ok(inel.j.anuncios.some((a) => a.item_id === id(n)))
+})
+
+test('S3 — seleção GERAL (todos do filtro) e "sem promoção": só aprovados; os já marcados à mão são preservados', async () => {
+  await api(ADM, 'POST', P + '/selecao', { acao: 'limpar' })
+  await api(ADM, 'POST', P + '/selecao', { acao: 'adicionar', ids: [id(22)] }) // marcado à mão (bloqueado)
+  const r = await api(ADM, 'POST', P + '/selecao', { acao: 'adicionar', filtro: { filtro: 'todos' } })
+  const marcados = new Set(registro.db.promocoes_selecao.filter((x) => x.conta_id === CONTA).map((x) => iDe(x.item_id)))
+  assert.ok(marcados.has(22), 'seleção manual preservada'); for (const n of [21, 23, 2, 4]) assert.ok(!marcados.has(n))
+  assert.equal(r.j.afetados, N - 23); assert.equal(r.j.ignorados_por_motivo.inelegivel, 2, '21 e 23; o 22 já estava marcado e não conta')
+  assert.deepEqual([r.j.resumo.selecionados, r.j.resumo.aprovados, r.j.resumo.bloqueados, r.j.resumo.por_motivo.inelegivel], [N - 22, N - 23, 1, 1])
+  await api(ADM, 'POST', P + '/selecao', { acao: 'limpar' })
+  const sp = await api(ADM, 'POST', P + '/selecao', { acao: 'adicionar', filtro: { filtro: 'sem_promocao' } })
+  assert.ok(registro.db.promocoes_selecao.filter((x) => x.conta_id === CONTA).every((x) => ![21, 22, 23, 2, 4].includes(iDe(x.item_id))))
+  assert.equal(sp.j.resumo.bloqueados, 0)
+  // resumo pela rota própria bate com o da seleção
+  const rs = await api(ADM, 'GET', P + '/selecao/resumo'); assert.deepEqual(rs.j.resumo, sp.j.resumo)
+})
+
+test('S4 — seleção por PÁGINA: só aprovados da página; bloqueados (campanha, compartilhado, vendedor) ficam de fora', async () => {
+  await api(ADM, 'POST', P + '/selecao', { acao: 'limpar' })
+  const pagina = Array.from({ length: 30 }, (_, k) => id(k + 1)) // 1–30: tem os três em campanha, sem custo, abaixo da margem
+  const r = await api(ADM, 'POST', P + '/selecao', { acao: 'adicionar', ids: pagina, modo: 'pagina' })
+  const marcados = registro.db.promocoes_selecao.filter((x) => x.conta_id === CONTA).map((x) => iDe(x.item_id))
+  const bloq = [2, 4, 5, 6, 7, 10, 20, 21, 22, 23, 30]
+  assert.deepEqual(marcados.sort((a, b) => a - b), Array.from({ length: 30 }, (_, k) => k + 1).filter((n) => !bloq.includes(n)))
+  assert.equal(r.j.ignorados, bloq.length); assert.equal(r.j.ignorados_por_motivo.inelegivel, 3); assert.equal(r.j.resumo.bloqueados, 0)
+})
+
+test('S5 — seleção INDIVIDUAL pode marcar bloqueado, mas ele NÃO entra no lote', async () => {
+  await limparLoteAberto(); await api(ADM, 'POST', P + '/selecao', { acao: 'limpar' })
+  const r = await api(ADM, 'POST', P + '/selecao', { acao: 'adicionar', ids: [id(1), id(21), id(22), id(23)] })
+  assert.equal(r.j.selecionados, 4); assert.deepEqual([r.j.resumo.aprovados, r.j.resumo.bloqueados, r.j.resumo.por_motivo.inelegivel], [1, 3, 3])
+  const l = await preparar(), it = itensDoLote(l.lote.id)
+  assert.equal(it[id(1)].estado, 'incluido')
+  for (const n of [21, 22, 23]) assert.equal(it[id(n)].estado, 'inelegivel', `anúncio ${n} fora do lote`)
+  assert.equal(l.lote.totais.incluidos, 1)
+  await limparLoteAberto(); await api(ADM, 'POST', P + '/selecao', { acao: 'limpar' })
+})
+
+test('S6 — sem desconto geral definido, a seleção automática não marca nada e avisa', async () => {
+  await api(ADM, 'PUT', P + '/rascunho', { desconto_geral: null })
+  const r = await api(ADM, 'POST', P + '/selecao', { acao: 'adicionar', filtro: { filtro: 'elegiveis' } })
+  assert.equal(r.j.afetados, 0); assert.match(r.j.aviso, /Defina o desconto geral/)
+  await api(ADM, 'PUT', P + '/rascunho', { desconto_geral: 10 })
+  desfazerML(); await api(ADM, 'POST', P + '/selecao', { acao: 'limpar' })
+})
+
+// ═════════ filtro de ESTOQUE ═════════
+test('E0 — estoque disponível: só available_quantity; ausente/inválido = sem informação (null)', () => {
+  assert.equal(estoqueDisponivel({ available_quantity: 7, sold_quantity: 99, initial_quantity: 300 }), 7)
+  assert.equal(estoqueDisponivel({ available_quantity: 0, sold_quantity: 50 }), 0)
+  for (const v of [undefined, null, '', -1, 2.5, 'abc', true]) assert.equal(estoqueDisponivel({ available_quantity: v, sold_quantity: 10 }), null, `valor ${v}`)
+  assert.equal(estoqueDisponivel({ sold_quantity: 10, initial_quantity: 10 }), null, 'não usa vendidos nem quantidade inicial')
+  assert.equal(estoqueDisponivel(null), null)
+})
+
+const ESTOQUE_ZERO = [21, 31, 32, 40] // 21 em campanha; 40 abaixo da margem mínima; 31 e 32 aprovados
+const ESTOQUE_SEM_INFO = [33, 34] // 33 sem o campo; 34 valor inválido (negativo)
+const marcadosAgora = () => registro.db.promocoes_selecao.filter((x) => x.conta_id === CONTA).map((x) => iDe(x.item_id)).sort((a, b) => a - b)
+async function sincronizarEstoque() {
+  const antes = await api(ADM, 'GET', P + '/sincronizacao'), idAntes = antes.j.sincronizacao && antes.j.sincronizacao.id
+  await api(ADM, 'POST', P + '/sincronizar')
+  await esperarAte(async () => { const r = await api(ADM, 'GET', P + '/sincronizacao'); return r.j.sincronizacao && r.j.sincronizacao.id !== idAntes && r.j.sincronizacao.estado === 'concluida' })
+}
+
+test('E1 — sincronização grava o estoque disponível certo: positivo, zero e sem informação', async () => {
+  await limparLoteAberto(); desfazerML()
+  promosML[id(21)] = CAMPANHAS[21]; promosML[id(22)] = CAMPANHAS[22]
+  for (const n of ESTOQUE_ZERO) estoqueML[id(n)] = 0
+  estoqueML[id(33)] = 'ausente'; estoqueML[id(34)] = -5
+  await sincronizarEstoque()
+  const est = (n) => registro.db.promocoes_anuncios.find((a) => a.item_id === id(n)).estoque
+  assert.equal(est(1), 10); for (const n of ESTOQUE_ZERO) assert.equal(est(n), 0); for (const n of ESTOQUE_SEM_INFO) assert.equal(est(n), null)
+  assert.equal(registro.db.promocoes_anuncios.find((a) => a.item_id === id(1)).estoque, 10, 'não confunde com sold_quantity (999) nem initial_quantity (500)')
+})
+
+test('E2 — pesquisa com estoque / sem estoque em TODAS as páginas; sem informação não entra em nenhum dos dois', async () => {
+  const todasPaginas = async (estoque, extra = '') => {
+    const vistos = []; let total
+    for (let pg = 1; ; pg++) {
+      const r = await api(ADM, 'GET', P + `/anuncios?estoque=${estoque}&pagina=${pg}&por_pagina=50${extra}`)
+      assert.equal(r.status, 200); total = r.j.total; vistos.push(...r.j.anuncios.map((a) => iDe(a.item_id)))
+      if (r.j.anuncios.length < 50) break
+    }
+    assert.equal(new Set(vistos).size, total, 'paginação sem repetir nem perder'); return vistos
+  }
+  const com = await todasPaginas('com_estoque'), sem = await todasPaginas('sem_estoque'), todos = await todasPaginas('todos')
+  assert.equal(com.length, N - ESTOQUE_ZERO.length - ESTOQUE_SEM_INFO.length); assert.deepEqual(sem.sort((a, b) => a - b), ESTOQUE_ZERO)
+  assert.equal(todos.length, N)
+  for (const n of ESTOQUE_SEM_INFO) { assert.ok(!com.includes(n), `${n} sem informação não é "com estoque"`); assert.ok(!sem.includes(n)) }
+  // combina com os outros filtros (nome/SKU, preço, situação da promoção) e com estoque mínimo/máximo existentes
+  assert.deepEqual((await todasPaginas('sem_estoque', '&q=S-3')).sort((a, b) => a - b), [31, 32], 'combina com nome/SKU')
+  const semPromo = await todasPaginas('com_estoque', '&filtro=sem_promocao'); assert.ok(!semPromo.includes(22) && !semPromo.includes(21))
+  const emPromo = await todasPaginas('com_estoque', '&filtro=em_promocao'); assert.deepEqual(emPromo, [22])
+  assert.deepEqual(await todasPaginas('todos', '&estoque_max=0'), ESTOQUE_ZERO, 'estoque máximo existente preservado')
+  assert.equal((await todasPaginas('com_estoque', '&estoque_min=10&preco_max=100')).length, com.length)
+})
+
+test('E3 — "Selecionar só elegíveis" + com estoque: só APROVADOS com estoque > 0', async () => {
+  await api(ADM, 'POST', P + '/selecao', { acao: 'limpar' })
+  const r = await api(ADM, 'POST', P + '/selecao', { acao: 'adicionar', filtro: { filtro: 'elegiveis', estoque: 'com_estoque' } })
+  const m = marcadosAgora()
+  for (const n of [...ESTOQUE_ZERO, ...ESTOQUE_SEM_INFO, 2, 4, 5, 6, 7, 10, 22]) assert.ok(!m.includes(n), `${n} não pode ser selecionado`)
+  // aprovados: N − 15 múltiplos de 10 − 2,4,5,6,7 − 21,22 = N − 22; com estoque: menos 31, 32, 33, 34
+  assert.equal(m.length, N - 22 - 4); assert.equal(r.j.resumo.bloqueados, 0)
+  const sem = await api(ADM, 'POST', P + '/selecao', { acao: 'adicionar', filtro: { filtro: 'elegiveis', estoque: 'sem_estoque' } })
+  assert.equal(sem.j.afetados, 2, 'sem estoque e aprovados: 31 e 32')
+})
+
+test('E4 — sem estoque + margem mínima + campanha: seleção GERAL marca só os aprovados e conta os motivos', async () => {
+  await api(ADM, 'POST', P + '/selecao', { acao: 'limpar' })
+  const r = await api(ADM, 'POST', P + '/selecao', { acao: 'adicionar', filtro: { filtro: 'todos', estoque: 'sem_estoque' } })
+  assert.deepEqual(marcadosAgora(), [31, 32]); assert.equal(r.j.ignorados, 2)
+  assert.deepEqual(r.j.ignorados_por_motivo, { margem_minima: 1, inelegivel: 1 }, '40 abaixo da mínima; 21 em campanha')
+  // com estoque + campanha ativa: o 22 (compartilhado, com estoque) continua de fora
+  await api(ADM, 'POST', P + '/selecao', { acao: 'limpar' })
+  const c = await api(ADM, 'POST', P + '/selecao', { acao: 'adicionar', filtro: { filtro: 'em_promocao', estoque: 'com_estoque' } })
+  assert.equal(c.j.afetados, 0); assert.deepEqual(c.j.ignorados_por_motivo, { inelegivel: 1 })
+})
+
+test('E5 — seleção por PÁGINA com o filtro de estoque: só aprovados da página filtrada', async () => {
+  await api(ADM, 'POST', P + '/selecao', { acao: 'limpar' })
+  const pg = await api(ADM, 'GET', P + '/anuncios?estoque=sem_estoque&pagina=1&por_pagina=50')
+  assert.deepEqual(pg.j.anuncios.map((a) => iDe(a.item_id)).sort((a, b) => a - b), ESTOQUE_ZERO)
+  const r = await api(ADM, 'POST', P + '/selecao', { acao: 'adicionar', ids: pg.j.anuncios.map((a) => a.item_id), modo: 'pagina' })
+  assert.deepEqual(marcadosAgora(), [31, 32]); assert.equal(r.j.ignorados, 2)
+  // "tirar os do filtro" respeita o estoque
+  await api(ADM, 'POST', P + '/selecao', { acao: 'adicionar', ids: [id(1)] })
+  const rem = await api(ADM, 'POST', P + '/selecao', { acao: 'remover', filtro: { estoque: 'sem_estoque' } })
+  assert.deepEqual(marcadosAgora(), [1]); assert.equal(rem.j.afetados, 4)
+  await api(ADM, 'POST', P + '/selecao', { acao: 'limpar' }); desfazerML()
 })

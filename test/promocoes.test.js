@@ -225,21 +225,35 @@ test('TESTE 1 — Pesquisa: sincroniza pela API, pesquisa, separa sem promoção
   assert.ok(chamadasML.length > N && chamadasML.every((c) => c.auth === 'Bearer ' + SEGREDO_A))
 })
 
-test('TESTE 2 — Seleção em massa: mais de 100, todas as páginas, sem perder ao navegar, contagem correta', async () => {
-  const r = await api(U.admA, 'POST', P(CONTA_A) + '/selecao', { acao: 'adicionar', filtro: { filtro: 'todos' } })
-  assert.equal(r.status, 200); assert.equal(r.j.afetados, N); assert.equal(r.j.selecionados, N)
-  for (const pagina of [1, 7, 24]) {
-    const pg = await api(U.admA, 'GET', P(CONTA_A) + `/anuncios?pagina=${pagina}&por_pagina=50`)
-    assert.equal(pg.j.selecionados, N); assert.ok(pg.j.anuncios.length === 50 && pg.j.anuncios.every((a) => a.selecionado), `página ${pagina} toda marcada`)
+test('TESTE 2 — Seleção automática (filtro e página) só acrescenta APROVADOS; individual pode marcar bloqueado; remover/limpar continuam', async () => {
+  // sem desconto definido, a seleção automática não aprova ninguém e avisa
+  const semDesc = await api(U.admA, 'POST', P(CONTA_A) + '/selecao', { acao: 'adicionar', filtro: { filtro: 'todos' } })
+  assert.equal(semDesc.j.afetados, 0); assert.match(semDesc.j.aviso, /Defina o desconto geral/)
+  await api(U.admA, 'PUT', P(CONTA_A) + '/rascunho', { desconto_geral: 10 })
+  // verdade do servidor: aprovação de cada um dos 1.200 anúncios pelo cálculo
+  const aprovados = new Set()
+  for (let k = 0; k < N; k += 200) {
+    const c = await api(U.admA, 'POST', P(CONTA_A) + '/calcular', { item_ids: Array.from({ length: 200 }, (_, j) => id(k + j + 1)) })
+    for (const i of c.j.itens) if (i.aprovado) aprovados.add(i.item_id)
   }
+  assert.ok(aprovados.size > 0 && aprovados.size < N)
+  const r = await api(U.admA, 'POST', P(CONTA_A) + '/selecao', { acao: 'adicionar', filtro: { filtro: 'todos' } })
+  assert.equal(r.status, 200); assert.equal(r.j.afetados, aprovados.size); assert.equal(r.j.ignorados, N - aprovados.size)
+  assert.ok(r.j.ignorados_por_motivo.inelegivel > 0 && r.j.ignorados_por_motivo.sem_custo > 0)
+  assert.deepEqual(sel(CONTA_A).map((s) => s.item_id).sort(), [...aprovados].sort(), 'só os aprovados ficaram selecionados')
+  assert.deepEqual([r.j.resumo.selecionados, r.j.resumo.aprovados, r.j.resumo.bloqueados], [aprovados.size, aprovados.size, 0])
+  for (const n of [3, 4]) assert.ok(!aprovados.has(id(n)), 'compartilhado (3) e benefício do ML (4) nunca entram')
+  // remover por filtro e limpar continuam iguais
   const rem = await api(U.admA, 'POST', P(CONTA_A) + '/selecao', { acao: 'remover', filtro: { marca: 'GENERICA' } })
-  assert.equal(rem.j.selecionados, N - N / 3)
-  const lim = await api(U.admA, 'POST', P(CONTA_A) + '/selecao', { acao: 'limpar' }); assert.equal(lim.j.selecionados, 0)
-  const semPromo = await api(U.admA, 'POST', P(CONTA_A) + '/selecao', { acao: 'adicionar', filtro: { filtro: 'sem_promocao' } })
-  assert.equal(semPromo.j.selecionados, registro.db.promocoes_anuncios.filter((a) => a.conta_id === CONTA_A && a.situacao_promo === 'sem_promocao').length)
-  await api(U.admA, 'POST', P(CONTA_A) + '/selecao', { acao: 'limpar' })
-  const eleg = await api(U.admA, 'POST', P(CONTA_A) + '/selecao', { acao: 'adicionar', filtro: { filtro: 'elegiveis', preco_max: 60 } })
-  assert.ok(eleg.j.selecionados > 0 && sel(CONTA_A).every((s) => iDe(s.item_id) === 7 || preco(iDe(s.item_id)) <= 60))
+  assert.equal(rem.j.selecionados, [...aprovados].filter((x) => iDe(x) % 3 !== 0).length)
+  assert.equal((await api(U.admA, 'POST', P(CONTA_A) + '/selecao', { acao: 'limpar' })).j.selecionados, 0)
+  // página: só aprovados
+  const pg1 = await api(U.admA, 'GET', P(CONTA_A) + '/anuncios?pagina=1&por_pagina=50')
+  const pagina = await api(U.admA, 'POST', P(CONTA_A) + '/selecao', { acao: 'adicionar', ids: pg1.j.anuncios.map((a) => a.item_id), modo: 'pagina' })
+  assert.ok(sel(CONTA_A).every((s) => aprovados.has(s.item_id))); assert.equal(pagina.j.afetados + pagina.j.ignorados, 50)
+  // individual: pode marcar um bloqueado (fica marcado e aparece como bloqueado no resumo)
+  const ind = await api(U.admA, 'POST', P(CONTA_A) + '/selecao', { acao: 'adicionar', ids: [id(3)] })
+  assert.ok(sel(CONTA_A).some((s) => s.item_id === id(3))); assert.equal(ind.j.resumo.bloqueados, 1); assert.equal(ind.j.resumo.por_motivo.inelegivel, 1)
   await api(U.admA, 'POST', P(CONTA_A) + '/selecao', { acao: 'limpar' })
 })
 
@@ -335,7 +349,7 @@ test('TESTE 7 — ATIVAR: revalida, separa, envia para a Central; aprovação po
   assert.equal(t.prejuizo_autorizado, 1, 'anúncio 9 entrou com prejuízo AUTORIZADO')
   const it = (n) => registro.db.promocoes_lote_itens.find((x) => x.lote_id === LOTE && x.item_id === id(n))
   assert.equal(it(10).estado, 'fora_prejuizo'); assert.equal(it(7).estado, 'fora_prejuizo'); assert.equal(it(7).calculo.taxas, 6.5); assert.equal(it(9).estado, 'incluido')
-  assert.equal(it(3).estado, 'inelegivel', 'em campanha cofinanciada: conflito'); assert.match(it(3).motivo, /campanha do marketplace|conflito/)
+  assert.equal(it(3).estado, 'inelegivel', 'em campanha cofinanciada: conflito'); assert.match(it(3).motivo, /já está em Desconto compartilhado \(loja \+ ML\)/)
   assert.equal(it(41).estado, 'fora_dados', 'sem custo: fora')
   assert.equal(it(17).estado, 'inelegivel', 'pausado no ML')
   assert.equal(it(2).desconto_pct, 20); assert.equal(it(6).desconto_pct, 5); assert.equal(it(1).desconto_pct, 10)
