@@ -18,9 +18,12 @@ const { calcularItem, tarifaDaResposta, precoComDesconto, r2, avaliarBloqueio } 
 const { classificarPromocoes, elegibilidade } = require('./classificar')
 const { emLotes } = require('./mercadoLivre')
 
+const FILTROS_ESTOQUE = ['todos', 'com_estoque', 'sem_estoque']
 const FILTROS = ['todos', 'sem_promocao', 'em_promocao', 'com_campanhas', 'elegiveis', 'inelegiveis', 'encerradas']
 const CAMPOS_ANUNCIO = 'item_id, titulo, sku, categoria_id, marca, preco, status_ml, tipo_anuncio, estoque, frete_gratis, situacao_promo, rotulo_promo, ativas, candidatas, qtd_candidatas, teve_encerrada, elegivel, motivo_inelegivel, produto_sku, comissao_pct, taxa_fixa, frete_loja, margem_atual, lucro_atual, atualizado_em'
 const BLOCO = 500
+const SITUACOES_SEM_CONFLITO = ['sem_promocao', 'desconto_proprio']
+const SITUACOES_CONFLITO = ['campanha_marketplace', 'campanha_vendedor', 'financiada_marketplace', 'compartilhado', 'outra']
 const DIAS_MAX_DESCONTO_PROPRIO = 14 // limite do ML para PRICE_DISCOUNT (documentação oficial)
 
 function erro(msg, status = 400, extra = {}) { return Object.assign(new Error(msg), { status, ...extra }) }
@@ -37,6 +40,15 @@ function validarDesconto(v, { permitirNulo = false } = {}) {
   if (!Number.isFinite(n) || n <= 0 || n >= 100) throw erro('Desconto deve ser maior que 0% e menor que 100%.')
   if (Math.abs(Math.round(n * 100) - n * 100) > 1e-6) throw erro('Desconto: no máximo 2 casas decimais.')
   return n
+}
+
+// Estoque disponível do anúncio no Mercado Livre: só available_quantity (nunca sold_quantity, initial_quantity, estoque
+// reservado ou quantidade de catálogo). Valor ausente, não numérico, negativo ou fracionado = sem informação confiável (null).
+function estoqueDisponivel(it) {
+  const v = it ? it.available_quantity : undefined
+  if (v === null || v === undefined || v === '' || typeof v === 'boolean') return null
+  const n = Number(v)
+  return Number.isInteger(n) && n >= 0 ? n : null
 }
 
 function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.now(), concorrencia = 4, pausaMs = 150 }) {
@@ -139,7 +151,7 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
           const attr = (id) => { const a = (it.attributes || []).find((x) => x.id === id); return a ? (a.value_name || null) : null }
           const base = { empresa_id: empresaId, conta_id: conta.id, item_id: String(it.id), titulo: String(it.title || '').slice(0, 300),
             sku: attr('SELLER_SKU') || it.seller_custom_field || null, categoria_id: it.category_id || null, marca: attr('BRAND'),
-            preco: num(it.price), status_ml: it.status || null, tipo_anuncio: it.listing_type_id || null, estoque: num(it.available_quantity),
+            preco: num(it.price), status_ml: it.status || null, tipo_anuncio: it.listing_type_id || null, estoque: estoqueDisponivel(it),
             frete_gratis: !!(it.shipping && it.shipping.free_shipping), atualizado_em: agoraIso() }
           const cls = classificarPromocoes(await ml.promocoesDoItem(conta, base.item_id))
           const el = elegibilidade(base, cls)
@@ -189,9 +201,16 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
     if (filtro === 'sem_promocao') q = q.eq('situacao_promo', 'sem_promocao')
     if (filtro === 'em_promocao') q = q.neq('situacao_promo', 'sem_promocao')
     if (filtro === 'com_campanhas') q = q.gt('qtd_candidatas', 0)
-    if (filtro === 'elegiveis') q = q.eq('elegivel', true)
-    if (filtro === 'inelegiveis') q = q.eq('elegivel', false)
+    // elegível = ativo E sem campanha/benefício do marketplace ou do vendedor (a situação também é conferida, para o
+    // espelho gravado antes desta correção não precisar de nova atualização)
+    if (filtro === 'elegiveis') q = q.eq('elegivel', true).in('situacao_promo', SITUACOES_SEM_CONFLITO)
+    if (filtro === 'inelegiveis') q = q.or(['elegivel.eq.false', ...SITUACOES_CONFLITO.map((x) => `situacao_promo.eq.${x}`)].join(','))
     if (filtro === 'encerradas') q = q.eq('teve_encerrada', true).eq('situacao_promo', 'sem_promocao')
+    // estoque = quantidade DISPONÍVEL do anúncio no ML (available_quantity), gravada na atualização da conta.
+    // Sem informação confiável (null) não conta como "com estoque" nem como "sem estoque".
+    const estoque = FILTROS_ESTOQUE.includes(f.estoque) ? f.estoque : 'todos'
+    if (estoque === 'com_estoque') q = q.gt('estoque', 0)
+    if (estoque === 'sem_estoque') q = q.eq('estoque', 0)
     const t = textoBusca(f.q)
     if (t) q = q.or(['titulo', 'sku', 'item_id', 'categoria_id', 'marca'].map((c) => `${c}.ilike.%${t}%`).join(','))
     if (f.categoria) q = q.eq('categoria_id', String(f.categoria).slice(0, 40))
@@ -246,7 +265,14 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
   function publicoRascunho(r) { return r ? { desconto_geral: num(r.desconto_geral), inicio: r.inicio, fim: r.fim, margem_minima: num(r.margem_minima) } : null }
 
   // ── 3) SELEÇÃO (no servidor) ────────────────────────────────────────────────────────────────────────
-  async function selecionar(empresaId, usuario, contaId, { acao, ids, filtro } = {}) {
+  // SELEÇÃO. Regras:
+  //   • seleção AUTOMÁTICA — por filtro ("todos do filtro", "sem promoção", "só elegíveis") e por página
+  //     (modo 'pagina') — só acrescenta anúncios APROVADOS pela regra única, calculada aqui no servidor com o desconto
+  //     que vale para cada um. Bloqueados são ignorados e contados por motivo;
+  //   • seleção INDIVIDUAL (modo 'individual', padrão para lista de IDs) pode marcar um bloqueado — ele continua
+  //     impedido de entrar no lote (validação definitiva no lote e antes da Central);
+  //   • nada que já estava selecionado é removido por uma seleção automática (seleções manuais preservadas).
+  async function selecionar(empresaId, usuario, contaId, { acao, ids, filtro, modo } = {}) {
     const conta = await contaML(empresaId, contaId)
     const rasc = await rascunho(empresaId, conta, usuario)
     if (acao === 'limpar') {
@@ -277,6 +303,27 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
       }
     } else throw erro('Informe os anúncios ou o filtro.')
 
+    let ignorados = 0, ignoradosPorMotivo = {}, aviso = null
+    const automatica = acao === 'adicionar' && (!Array.isArray(ids) || modo === 'pagina')
+    if (automatica) {
+      if (num(rasc.desconto_geral) === null) aviso = 'Defina o desconto geral antes de selecionar automaticamente: sem desconto não há como aprovar nenhum anúncio.'
+      // o que já está selecionado fica como está (não é recalculado nem contado como ignorado)
+      const jaSel = new Set()
+      for (let i = 0; i < alvos.length; i += BLOCO) {
+        const { data, error } = await sb.from('promocoes_selecao').select('item_id').eq('rascunho_id', rasc.id).eq('empresa_id', empresaId).in('item_id', alvos.slice(i, i + BLOCO))
+        if (error) throw falhaBanco(error, 'ler a seleção')
+        for (const x of data || []) jaSel.add(x.item_id)
+      }
+      alvos = alvos.filter((x) => !jaSel.has(x))
+      const aprov = await aprovacaoDe(empresaId, usuario, conta, rasc, alvos)
+      const aprovados = []
+      for (const id of alvos) {
+        const a = aprov.get(id)
+        if (a && a.aprovado) aprovados.push(id)
+        else { ignorados++; const m = a ? a.bloqueio : 'dados'; ignoradosPorMotivo[m] = (ignoradosPorMotivo[m] || 0) + 1 }
+      }
+      alvos = aprovados
+    }
     if (acao === 'adicionar') {
       for (let i = 0; i < alvos.length; i += BLOCO) {
         const linhas = alvos.slice(i, i + BLOCO).map((item_id) => ({ rascunho_id: rasc.id, empresa_id: empresaId, conta_id: conta.id, item_id }))
@@ -290,7 +337,49 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
         if (error) throw falhaBanco(error, 'remover da seleção')
       }
     } else throw erro('Ação de seleção inválida.')
-    return { afetados: alvos.length, selecionados: await totalSelecionados(rasc), validacao: await validacaoDaSelecao(empresaId, conta, rasc) }
+    const resumo = await resumoDaSelecao(empresaId, usuario, conta, rasc)
+    return { afetados: alvos.length, ignorados, ignorados_por_motivo: ignoradosPorMotivo, aviso, selecionados: resumo.selecionados, resumo,
+      validacao: await validacaoDaSelecao(empresaId, conta, rasc) }
+  }
+
+  // Aprovação (regra única do servidor) de uma lista de anúncios, com o desconto que vale para cada um.
+  // Map item_id → { aprovado, bloqueio, motivo }. Sem desconto definido → bloqueio 'sem_desconto'.
+  async function aprovacaoDe(empresaId, usuario, conta, rasc, ids) {
+    const mapa = new Map()
+    for (let i = 0; i < ids.length; i += 200) {
+      const calcs = await calcular(empresaId, usuario, conta.id, ids.slice(i, i + 200), { contaCarregada: conta, rascunhoCarregado: rasc })
+      for (const c of calcs) {
+        if (!c.calculo && !c.erro) mapa.set(c.item_id, { aprovado: false, bloqueio: 'sem_desconto', motivo: 'Bloqueado: defina o desconto.' })
+        else mapa.set(c.item_id, { aprovado: !!c.aprovado, bloqueio: c.aprovado ? null : (c.bloqueio || 'dados'), motivo: c.motivo_bloqueio || c.erro || null })
+      }
+    }
+    return mapa
+  }
+
+  // Totais da seleção inteira desta conta: selecionados, aprovados e bloqueados (por motivo) — calculados no servidor.
+  async function resumoDaSelecao(empresaId, usuario, conta, rasc) {
+    const r = { selecionados: 0, aprovados: 0, bloqueados: 0, por_motivo: {} }
+    for (let pagina = 0; ; pagina++) {
+      const { data, error } = await sb.from('promocoes_selecao').select('item_id').eq('rascunho_id', rasc.id).eq('empresa_id', empresaId).order('item_id', { ascending: true }).range(pagina * 1000, pagina * 1000 + 999)
+      if (error) throw falhaBanco(error, 'resumir a seleção')
+      const ids = (data || []).map((x) => x.item_id)
+      if (ids.length) {
+        const aprov = await aprovacaoDe(empresaId, usuario, conta, rasc, ids)
+        for (const id of ids) {
+          r.selecionados++
+          const a = aprov.get(id)
+          if (a && a.aprovado) r.aprovados++
+          else { r.bloqueados++; const m = a ? a.bloqueio : 'dados'; r.por_motivo[m] = (r.por_motivo[m] || 0) + 1 }
+        }
+      }
+      if (!data || data.length < 1000) break
+    }
+    return r
+  }
+
+  async function resumoSelecao(empresaId, usuario, contaId) {
+    const conta = await contaML(empresaId, contaId)
+    return resumoDaSelecao(empresaId, usuario, conta, await rascunho(empresaId, conta, usuario))
   }
 
   // Já NA SELEÇÃO: quantos anúncios selecionados estão sem custo cadastrado (bloqueados de qualquer jeito).
@@ -699,7 +788,7 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
   }
 
   return { contas, contaML, iniciarSincronizacao, situacaoSincronizacao, pesquisar, selecionar, gravarRascunho, ajustarItem, calcular,
-    prepararLote, situacaoLote, itensDoLote, historico, campanhas, vincularComando, lerLote, cancelarLote, hashDoLote, conferirLoteParaEnvio, FILTROS }
+    prepararLote, situacaoLote, itensDoLote, historico, campanhas, vincularComando, lerLote, cancelarLote, hashDoLote, conferirLoteParaEnvio, resumoSelecao, FILTROS }
 }
 
-module.exports = { criarServicoPromocoes, textoBusca, validarDesconto, FILTROS, DIAS_MAX_DESCONTO_PROPRIO }
+module.exports = { criarServicoPromocoes, textoBusca, validarDesconto, estoqueDisponivel, FILTROS, FILTROS_ESTOQUE, DIAS_MAX_DESCONTO_PROPRIO }

@@ -81,6 +81,7 @@ function criarRotasPromocoes({ sb, env = process.env, http, getToken, urlItensML
   router.get('/api/promocoes/contas/:conta/campanhas', ...base, responder(async (req) => ({ campanhas: await servico.campanhas(req.empresaId, req.params.conta) })))
   router.get('/api/promocoes/contas/:conta/anuncios', ...base, responder(async (req) => servico.pesquisar(req.empresaId, req.usuario, req.params.conta, req.query || {})))
   router.post('/api/promocoes/contas/:conta/selecao', ...base, responder(async (req) => servico.selecionar(req.empresaId, req.usuario, req.params.conta, b(req))))
+  router.get('/api/promocoes/contas/:conta/selecao/resumo', ...base, responder(async (req) => ({ resumo: await servico.resumoSelecao(req.empresaId, req.usuario, req.params.conta) })))
   router.put('/api/promocoes/contas/:conta/rascunho', ...base, responder(async (req) => ({ rascunho: await servico.gravarRascunho(req.empresaId, req.usuario, req.params.conta, b(req)) })))
   router.put('/api/promocoes/contas/:conta/anuncios/:item', ...base, responder(async (req) => ({ item: await servico.ajustarItem(req.empresaId, req.usuario, req.params.conta, req.params.item, b(req)) })))
   router.post('/api/promocoes/contas/:conta/calcular', ...base, responder(async (req) => ({ itens: await servico.calcular(req.empresaId, req.usuario, req.params.conta, b(req).item_ids) })))

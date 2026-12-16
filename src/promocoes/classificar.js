@@ -63,7 +63,10 @@ function classificarPromocoes(resposta) {
 // (ex.: "preço não crível"); por isso a tela diz "elegível" e a confirmação final é a resposta da API no envio.
 function elegibilidade(item, cls) {
   if (!item || item.status_ml !== 'active') return { elegivel: false, motivo: `anúncio ${item && item.status_ml ? item.status_ml : 'sem status'} no Mercado Livre` }
-  if (cls.ativas.some((a) => a.tipo !== 'desconto_proprio')) return { elegivel: cls.candidatas.length > 0, motivo: cls.candidatas.length ? null : 'já está em campanha do marketplace' }
+  // Já em campanha/benefício do marketplace (ou do vendedor) = conflito com o desconto próprio, MESMO que o ML tenha
+  // convidado o anúncio para outra campanha. (Antes, um convite tornava o anúncio "elegível" — era o defeito.)
+  const conflito = cls.ativas.find((a) => a.tipo !== 'desconto_proprio')
+  if (conflito) return { elegivel: false, motivo: `já está em ${ROTULO[conflito.tipo] || 'outra promoção'}` }
   return { elegivel: true, motivo: null }
 }
 

@@ -57,13 +57,14 @@ ${habilitada ? '' : '<section><div class="aviso">A Central de Promoções está 
 <div class="linha"><input id="q" placeholder="nome, SKU, código do anúncio, categoria ou marca" style="flex:1;min-width:220px">
 <select id="filtro"><option value="todos">Todos os anúncios</option><option value="sem_promocao">Sem promoção</option><option value="em_promocao">Já em promoção</option>
 <option value="com_campanhas">Com campanhas disponíveis</option><option value="elegiveis">Elegíveis</option><option value="inelegiveis">Inelegíveis</option><option value="encerradas">Promoção encerrada/inativa</option></select>
+<select id="fEstoque" title="estoque disponível no Mercado Livre"><option value="todos">Todos os produtos</option><option value="com_estoque">Somente com estoque</option><option value="sem_estoque">Somente sem estoque</option></select>
 <button id="bPesq">Pesquisar</button><button class="sec" id="bMais">Mais filtros</button></div>
 <div id="maisFiltros" class="linha oculto"><input id="fCat" placeholder="categoria (ID)" size="12"><input id="fMarca" placeholder="marca" size="12"><input id="fSku" placeholder="SKU" size="10">
 preço <input id="fPmin" type="number" placeholder="mín"><input id="fPmax" type="number" placeholder="máx"> estoque <input id="fEmin" type="number" placeholder="mín"><input id="fEmax" type="number" placeholder="máx">
 margem atual % <input id="fMmin" type="number" placeholder="mín"><input id="fMmax" type="number" placeholder="máx"></div>
-<div class="linha"><span class="cont"><span id="nSel">0</span> selecionado(s)</span> ·
+<div class="linha"><span class="cont"><span id="nSel">0</span> selecionado(s)</span> <span id="nAprov" class="muted"></span> ·
 <button class="sec" id="sPag">Selecionar a página</button><button class="sec" id="sFiltro">Selecionar todos do filtro (<span id="nFiltro">0</span>)</button>
-<button class="sec" id="sSem">Selecionar todos sem promoção</button><button class="sec" id="sEleg">Selecionar só elegíveis</button>
+<button class="sec" id="sSem">Selecionar todos sem promoção</button><button class="sec" id="sEleg" title="só anúncios APROVADOS pela regra (sem campanha, margem e custo ok)">Selecionar só elegíveis</button>
 <button class="sec" id="rFiltro">Tirar os do filtro</button><button class="sec" id="sLimpar">Limpar seleção</button></div>
 <div id="resumoPag" class="linha muted"></div>
 <div class="tabela"><table><thead><tr><th class="t"><input type="checkbox" id="chkPag" title="página"></th><th class="t">Produto</th><th class="t">SKU</th><th class="t">Promoção atual</th>
@@ -93,7 +94,7 @@ function modal(texto,botoes,campo){var t=$('mTxt');t.textContent='';String(texto
   if(campo){inp=el('input');inp.placeholder=campo;inp.style.width='100%';t.appendChild(inp)}
   var a=$('mAcoes');a.textContent='';botoes.forEach(function(b){var x=el('button',b[0],b[2]||'');x.onclick=function(){$('modal').classList.add('oculto');if(b[1])b[1](inp?inp.value:null)};a.appendChild(x)});$('modal').classList.remove('oculto');if(inp)inp.focus()}
 function u(p){return '/api/promocoes/contas/'+encodeURIComponent(conta)+p}
-function filtros(){var f={q:$('q').value,filtro:$('filtro').value,categoria:$('fCat').value,marca:$('fMarca').value,sku:$('fSku').value,preco_min:$('fPmin').value,preco_max:$('fPmax').value,estoque_min:$('fEmin').value,estoque_max:$('fEmax').value,margem_min:$('fMmin').value,margem_max:$('fMmax').value};
+function filtros(){var f={q:$('q').value,filtro:$('filtro').value,estoque:$('fEstoque').value,categoria:$('fCat').value,marca:$('fMarca').value,sku:$('fSku').value,preco_min:$('fPmin').value,preco_max:$('fPmax').value,estoque_min:$('fEmin').value,estoque_max:$('fEmax').value,margem_min:$('fMmin').value,margem_max:$('fMmax').value};
   Object.keys(f).forEach(function(k){if(f[k]===''||f[k]===null)delete f[k]});return f}
 function qs(o){return Object.keys(o).map(function(k){return encodeURIComponent(k)+'='+encodeURIComponent(o[k])}).join('&')}
 
@@ -107,7 +108,7 @@ $('bEntrar').onclick=function(){var us=$('lu').value.trim(),s=$('ls').value;if(!
       trocarConta()})})};
 $('conta').onchange=trocarConta;
 function trocarConta(){var o=$('conta').selectedOptions[0];if(!o)return;conta=o.value;$('contaAviso').textContent=o.dataset.aviso;$('contaAviso').classList.toggle('oculto',!o.dataset.aviso);
-  if(!o.dataset.ok){$('lista').textContent='';return}pagina=1;verSinc();carregar();historico()}
+  if(!o.dataset.ok){$('lista').textContent='';return}pagina=1;verSinc();carregar();historico();atualizarResumo()}
 
 // sincronização
 $('bSinc').onclick=function(){api('POST',u('/sincronizar')).then(function(j){if(!j.ok)return msg(j.error);msg(j.ja_em_andamento?'A atualização já está em andamento.':'Atualização iniciada.',true);verSinc()})};
@@ -120,10 +121,10 @@ $('bGeral').onclick=function(){gravarGeral(undefined)};
 function gravarGeral(substituir){var b={desconto_geral:$('dGeral').value===''?null:Number($('dGeral').value),inicio:$('dIni').value,fim:$('dFim').value,margem_minima:$('dMin').value===''?null:Number($('dMin').value)};
   if(substituir!==undefined)b.substituir_individuais=substituir;
   api('PUT',u('/rascunho'),b).then(function(j){if(j.pede_confirmacao)return modal(j.error,[['Substituir os ajustes individuais',function(){gravarGeral(true)},'perigo'],['Manter os individuais',function(){gravarGeral(false)}],['Cancelar',null,'sec']]);
-    if(!j.ok)return msg(j.error);msg('Desconto geral gravado.',true);carregar()})}
+    if(!j.ok)return msg(j.error);msg('Desconto geral gravado.',true);carregar();atualizarResumo()})}
 
 // pesquisa
-$('bPesq').onclick=function(){pagina=1;carregar()};$('q').onkeydown=function(e){if(e.key==='Enter'){pagina=1;carregar()}};
+$('bPesq').onclick=function(){pagina=1;carregar()};$('fEstoque').onchange=function(){pagina=1;carregar()};$('q').onkeydown=function(e){if(e.key==='Enter'){pagina=1;carregar()}};
 $('bMais').onclick=function(){$('maisFiltros').classList.toggle('oculto')};
 $('pAnt').onclick=function(){if(pagina>1){pagina--;carregar()}};$('pProx').onclick=function(){if(pagina*porPagina<totalFiltro){pagina++;carregar()}};
 function carregar(){if(!conta)return;var f=filtros();f.pagina=pagina;f.por_pagina=porPagina;
@@ -134,7 +135,7 @@ function carregar(){if(!conta)return;var f=filtros();f.pagina=pagina;f.por_pagin
 function tagPromo(a){var cls=a.situacao_promo==='sem_promocao'?'sem':(a.situacao_promo==='compartilhado'||a.situacao_promo==='financiada_marketplace'?'cof':'camp');var s=el('span',a.rotulo_promo||'não consultado','tag '+cls);return s}
 function desenhar(calcs){var tb=$('lista');tb.textContent='';if(!linhas.length){var tr=el('tr');var td=el('td','Nenhum anúncio. Atualize os anúncios ou mude o filtro.','t');td.colSpan=18;tr.appendChild(td);tb.appendChild(tr);return}
   linhas.forEach(function(a){var c=calcs[a.item_id],k=c&&c.calculo,tr=el('tr',null,k?k.situacao:'indisponivel');
-    var tdc=el('td',null,'t'),chk=el('input');chk.type='checkbox';chk.checked=a.selecionado;chk.onchange=function(){selecionar(chk.checked?'adicionar':'remover',{ids:[a.item_id]})};tdc.appendChild(chk);tr.appendChild(tdc);
+    var tdc=el('td',null,'t'),chk=el('input');chk.type='checkbox';chk.checked=a.selecionado;chk.onchange=function(){selecionar(chk.checked?'adicionar':'remover',{ids:[a.item_id],modo:'individual'})};tdc.appendChild(chk);tr.appendChild(tdc);
     var tdp=el('td',null,'t');tdp.appendChild(el('div',a.titulo));tdp.appendChild(el('div',a.item_id+(a.elegivel===false?' · inelegível: '+(a.motivo_inelegivel||''):'')+(a.qtd_candidatas?' · '+a.qtd_candidatas+' campanha(s) disponível(is)':''),'muted'));tr.appendChild(tdp);
     tr.appendChild(el('td',a.sku||'—','t'));var tdt=el('td',null,'t');tdt.appendChild(tagPromo(a));
     if(c&&c.calculo!==undefined&&c.aprovado!==undefined){tdt.appendChild(el('div'));tdt.appendChild(el('span',c.aprovado?'APROVADO':'BLOQUEADO','tag '+(c.aprovado?'ok':'bl')))}tr.appendChild(tdt);
@@ -160,13 +161,21 @@ function desenhar(calcs){var tb=$('lista');tb.textContent='';if(!linhas.length){
   $('resumoPag').textContent=tot?('Nesta página: '+ap+' aprovado(s) · '+(tot-ap)+' bloqueado(s) — margem abaixo da mínima: '+bm+' · sem custo cadastrado: '+bc+' · prejuízo sem autorização: '+bp+' · inelegível/em campanha: '+bi+' · outros dados: '+bd):''}
 function ajustar(item,b){api('PUT',u('/anuncios/'+encodeURIComponent(item)),b).then(function(j){if(!j.ok)return msg(j.error);
   var a=linhas.filter(function(x){return x.item_id===item})[0];if(a&&'desconto' in b)a.desconto_individual=b.desconto;if(a)a.selecionado=true;
-  var m={};var calc=j.item;api('POST',u('/calcular'),{item_ids:linhas.map(function(x){return x.item_id})}).then(function(c){if(c.ok)c.itens.forEach(function(i){m[i.item_id]=i});if(calc)m[item]=calc;desenhar(m)})})}
+  atualizarResumo();var m={};var calc=j.item;api('POST',u('/calcular'),{item_ids:linhas.map(function(x){return x.item_id})}).then(function(c){if(c.ok)c.itens.forEach(function(i){m[i.item_id]=i});if(calc)m[item]=calc;desenhar(m)})})}
 
 // seleção
-function selecionar(acao,extra){var b={acao:acao};if(extra.ids)b.ids=extra.ids;if(extra.filtro)b.filtro=extra.filtro;
-  api('POST',u('/selecao'),b).then(function(j){if(!j.ok)return msg(j.error);$('nSel').textContent=j.selecionados;if(j.validacao&&j.validacao.aviso)msg(j.validacao.aviso);if(extra.filtro||acao==='limpar')msg((acao==='remover'?'Retirados: ':(acao==='limpar'?'Seleção limpa':'Selecionados: '))+(j.afetados!==undefined?j.afetados:''),true);carregar()})}
-$('chkPag').onchange=function(){selecionar($('chkPag').checked?'adicionar':'remover',{ids:linhas.map(function(a){return a.item_id})})};
-$('sPag').onclick=function(){selecionar('adicionar',{ids:linhas.map(function(a){return a.item_id})})};
+var MOTIVOS={inelegivel:'em campanha/promoção do ML ou inelegível',margem_minima:'margem abaixo da mínima',sem_custo:'sem custo cadastrado',prejuizo:'prejuízo sem autorização',dados:'dados insuficientes',sem_desconto:'sem desconto definido'};
+function txtMotivos(m){return Object.keys(m||{}).map(function(k){return (MOTIVOS[k]||k)+': '+m[k]}).join(' · ')}
+function mostrarResumo(r){if(!r)return;$('nSel').textContent=r.selecionados;$('nAprov').textContent='('+r.aprovados+' aprovado(s) · '+r.bloqueados+' bloqueado(s)'+(r.bloqueados?' — '+txtMotivos(r.por_motivo):'')+')'}
+function atualizarResumo(){if(!conta)return;api('GET',u('/selecao/resumo')).then(function(j){if(j.ok)mostrarResumo(j.resumo)})}
+function selecionar(acao,extra){var b={acao:acao};if(extra.ids)b.ids=extra.ids;if(extra.filtro)b.filtro=extra.filtro;if(extra.modo)b.modo=extra.modo;
+  api('POST',u('/selecao'),b).then(function(j){if(!j.ok)return msg(j.error);mostrarResumo(j.resumo||{selecionados:j.selecionados,aprovados:0,bloqueados:0});
+    if(j.aviso)msg(j.aviso);
+    else if(acao==='adicionar'&&(extra.filtro||extra.modo==='pagina'))msg('Selecionados (só aprovados): '+j.afetados+(j.ignorados?' · ignorados por estarem bloqueados: '+j.ignorados+' — '+txtMotivos(j.ignorados_por_motivo):''),!j.ignorados);
+    else if(acao==='remover'&&extra.filtro)msg('Retirados: '+j.afetados,true);else if(acao==='limpar')msg('Seleção limpa',true);
+    else if(j.validacao&&j.validacao.aviso)msg(j.validacao.aviso);carregar()})}
+$('chkPag').onchange=function(){selecionar($('chkPag').checked?'adicionar':'remover',{ids:linhas.map(function(a){return a.item_id}),modo:'pagina'})};
+$('sPag').onclick=function(){selecionar('adicionar',{ids:linhas.map(function(a){return a.item_id}),modo:'pagina'})};
 $('sFiltro').onclick=function(){selecionar('adicionar',{filtro:filtros()})};
 $('sSem').onclick=function(){var f=filtros();f.filtro='sem_promocao';selecionar('adicionar',{filtro:f})};
 $('sEleg').onclick=function(){var f=filtros();f.filtro='elegiveis';selecionar('adicionar',{filtro:f})};
