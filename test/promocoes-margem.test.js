@@ -100,6 +100,11 @@ async function preparar() {
 async function limparLoteAberto() {
   for (const l of registro.db.promocoes_lotes) if (['pronto', 'sem_itens', 'preparando', 'aguardando_aprovacao', 'executando'].includes(l.estado)) l.estado = 'cancelado'
 }
+// CONFIRMAR (o clique do usuário): manda a impressão digital do lote que a tela mostrou
+async function confirmar(lote, extra = {}) {
+  const s = await api(ADM, 'GET', `/api/promocoes/lotes/${lote}`)
+  return api(ADM, 'POST', `/api/promocoes/lotes/${lote}/confirmar`, { confirmar: true, itens_hash: s.j && s.j.lote ? s.j.lote.itens_hash : 'x', aceito_prejuizo: false, ...extra })
+}
 async function selecionarSo(ids) {
   await api(ADM, 'POST', P + '/selecao', { acao: 'limpar' })
   return api(ADM, 'POST', P + '/selecao', { acao: 'adicionar', ids })
@@ -141,13 +146,10 @@ test('recalcular com custos atuais usa a MESMA fórmula (sem divergência tela �
 })
 
 // ═════════ servidor ═════════
-test('preparação: sincroniza a conta, permissões e PIN pela Central (mecanismo existente), mínima 10% e desconto 10%', async () => {
+test('preparação: sincroniza a conta (SEM cadastrar PIN e SEM permissões pela Central), mínima 10% e desconto 10%', async () => {
   await api(ADM, 'POST', P + '/sincronizar')
   await esperarAte(async () => { const r = await api(ADM, 'GET', P + '/sincronizacao'); return r.j.sincronizacao && r.j.sincronizacao.estado === 'concluida' })
   assert.equal(registro.db.promocoes_anuncios.length, N)
-  await api(ADM, 'PUT', '/api/comandos/pin', { senha: SENHA, pin: PIN_ADM })
-  await api(FUN, 'PUT', '/api/comandos/pin', { senha: SENHA, pin: PIN_FUN })
-  for (const [quem, perm] of [[ADM, 'promocoes.ativar'], [FUN, 'promocoes.aprovar']]) assert.equal((await api(ADM, 'PUT', '/api/comandos/permissoes', { usuario_id: quem, permissao: perm, permitido: true, pin: PIN_ADM })).status, 200)
   const r = await api(ADM, 'PUT', P + '/rascunho', { desconto_geral: 10, margem_minima: 10 })
   assert.equal(r.j.rascunho.margem_minima, 10)
 })
@@ -244,7 +246,7 @@ test('9b — CUSTO mudou depois de preparar: a revalidação final no servidor r
   await limparLoteAberto(); await selecionarSo([id(1), id(3)])
   const l = await preparar(); assert.equal(l.lote.estado, 'pronto'); assert.equal(l.lote.totais.incluidos, 2)
   registro.db.products.find((p) => p.sku === 'S-3').custo_produto = 80 // 10% → abaixo da mínima
-  const env = await api(ADM, 'POST', `/api/promocoes/lotes/${l.lote.id}/enviar`)
+  const env = await confirmar(l.lote.id)
   assert.equal(env.status, 409); assert.match(env.j.error, /Lote desatualizado/)
   assert.ok(env.j.problemas.some((p) => p.startsWith(id(3)) && /abaixo da mínima/.test(p)))
   assert.equal(registro.db.promocoes_lotes.find((x) => x.id === l.lote.id).estado, 'cancelado')
@@ -254,7 +256,7 @@ test('9b — CUSTO mudou depois de preparar: a revalidação final no servidor r
   // custo APAGADO depois de preparar também é pego
   const l2 = await preparar()
   registro.db.products.find((p) => p.sku === 'S-1').custo_produto = 0
-  const env2 = await api(ADM, 'POST', `/api/promocoes/lotes/${l2.lote.id}/enviar`)
+  const env2 = await confirmar(l2.lote.id)
   assert.equal(env2.status, 409); assert.ok(env2.j.problemas.some((p) => p.includes(SEM_CUSTO)))
   registro.db.products.find((p) => p.sku === 'S-1').custo_produto = 67.5
 })
@@ -263,28 +265,25 @@ test('9c — MARGEM MÍNIMA mudou depois de preparar: envio recusado até prepar
   await limparLoteAberto(); await selecionarSo([id(1), id(3)])
   const l = await preparar(); assert.equal(l.lote.estado, 'pronto')
   await api(ADM, 'PUT', P + '/rascunho', { margem_minima: 12 })
-  const env = await api(ADM, 'POST', `/api/promocoes/lotes/${l.lote.id}/enviar`)
+  const env = await confirmar(l.lote.id)
   assert.equal(env.status, 409); assert.ok(env.j.problemas.some((p) => /margem mínima mudou/.test(p)))
   await api(ADM, 'PUT', P + '/rascunho', { margem_minima: 10 })
 })
 
 let LOTE_OK = null, CMD = null
-test('11 e 12 — sem duplicar lote nem aprovação; fluxo da Central intacto (PIN de outra pessoa, SIMULADO)', async () => {
+test('11 e 12 — sem duplicar lote nem pedido; confirmação SEM PIN e SEM segunda pessoa; modo simulação → SIMULADO', async () => {
   await limparLoteAberto(); await selecionarSo([id(1), id(2), id(3), id(4)])
   const l = await preparar(); LOTE_OK = l.lote.id
   assert.equal(l.lote.totais.incluidos, 2)
   const dup = await api(ADM, 'POST', P + '/lotes'); assert.equal(dup.status, 409); assert.equal(dup.j.lote_id, LOTE_OK)
-  const e1 = await api(ADM, 'POST', `/api/promocoes/lotes/${LOTE_OK}/enviar`)
-  assert.equal(e1.status, 202); CMD = e1.j.comando; assert.equal(CMD.estado, 'aguardando_aprovacao')
+  assert.equal(registro.db.comandos.filter((c) => c.parametros && c.parametros.lote_id === LOTE_OK).length, 0, 'nada vai à Central antes da confirmação')
+  const e1 = await confirmar(LOTE_OK)
+  assert.equal(e1.status, 200, JSON.stringify(e1.j)); CMD = e1.j.comando; assert.equal(CMD.estado, 'simulado')
   assert.match(CMD.previa.resumo, /Desconto próprio em 2 anúncio/); assert.match(CMD.previa.resumo, /1 abaixo da margem mínima/); assert.match(CMD.previa.resumo, /1 sem custo cadastrado/)
-  const e2 = await api(ADM, 'POST', `/api/promocoes/lotes/${LOTE_OK}/enviar`)
+  const e2 = await confirmar(LOTE_OK)
   assert.equal(e2.j.comando.id, CMD.id, 'mesmo pedido'); assert.equal(registro.db.comandos.filter((c) => c.parametros && c.parametros.lote_id === LOTE_OK).length, 1)
-  assert.equal((await api(ADM, 'POST', `/api/comandos/${CMD.id}/aprovar`, { pin: PIN_ADM, previa_hash: CMD.previa_hash })).status, 403, 'quem pediu não aprova')
-  const ap = await api(FUN, 'POST', `/api/comandos/${CMD.id}/aprovar`, { pin: PIN_FUN, previa_hash: CMD.previa_hash })
-  assert.equal(ap.status, 200); assert.equal(ap.j.comando.estado, 'simulado')
-  const ap2 = await api(FUN, 'POST', `/api/comandos/${CMD.id}/aprovar`, { pin: PIN_FUN, previa_hash: CMD.previa_hash })
-  assert.notEqual(ap2.status, 200, 'segunda aprovação recusada')
-  assert.equal(registro.db.comandos_aprovacoes.filter((a) => a.comando_id === CMD.id).length, 1)
+  assert.equal(registro.db.comandos_aprovacoes.filter((a) => a.comando_id === CMD.id).length, 0, 'nenhuma aprovação por PIN')
+  assert.equal(registro.db.aprovacao_pins.length, 0, 'ninguém precisou cadastrar PIN')
   const s = await api(ADM, 'GET', `/api/promocoes/lotes/${LOTE_OK}`)
   assert.equal(s.j.lote.estado, 'simulado'); assert.equal(s.j.contagem.simulado, 2)
   assert.equal(postsML.length, 0, 'nada enviado ao Mercado Livre')
@@ -299,8 +298,8 @@ test('defesa em profundidade: item bloqueado gravado direto no banco é recusado
   registro.db.promocoes_lotes.push(L)
   const ruim = calc(75.06, 10)
   registro.db.promocoes_lote_itens.push({ lote_id: L.id, empresa_id: EA, conta_id: CONTA, item_id: id(2), preco_original: 100, desconto_pct: 10, preco_promocional: 90, calculo: ruim, prejuizo_autorizado: true, estado: 'incluido' })
-  await assert.rejects(ACOES['promocoes.ativar'].previa({ sb, empresaId: EA, parametros: { lote_id: L.id } }), /não passa na validação final .*abaixo da mínima/)
-  const env = await api(ADM, 'POST', `/api/promocoes/lotes/${L.id}/enviar`)
+  await assert.rejects(ACOES['promocoes.ativar'].previa({ sb, empresaId: EA, parametros: { lote_id: L.id, itens_hash: 'x', aceito_prejuizo: 'sim' } }), /não passa na validação final .*abaixo da mínima/)
+  const env = await confirmar(L.id)
   assert.equal(env.status, 409)
   // executor: mesmo que o item estivesse "pendente", não é enviado
   const { criarExecutor } = require('../src/promocoes/execucao')
@@ -326,7 +325,7 @@ async function loteBomPronto() {
 function desfazerML() { for (const m of [precoML, statusML, freteML, promosML, estoqueML]) for (const k of Object.keys(m)) delete m[k]; falharDetalhes = false }
 async function enviarEsperandoCancelamento(lote, regex) {
   const antes = registro.db.comandos.length
-  const env = await api(ADM, 'POST', `/api/promocoes/lotes/${lote}/enviar`)
+  const env = await confirmar(lote)
   assert.equal(env.status, 409, JSON.stringify(env.j)); assert.match(env.j.error, /Lote desatualizado/)
   assert.ok(env.j.problemas.some((p) => regex.test(p)), env.j.problemas.join(' || '))
   assert.equal(registro.db.promocoes_lotes.find((x) => x.id === lote).estado, 'cancelado')
@@ -375,13 +374,13 @@ test('9i — ML fora do ar na hora do envio: nada vai para a Central e o lote N�
   const lote = await loteBomPronto()
   falharDetalhes = true
   const antes = registro.db.comandos.length
-  const env = await api(ADM, 'POST', `/api/promocoes/lotes/${lote}/enviar`)
+  const env = await confirmar(lote)
   falharDetalhes = false
   assert.equal(env.status, 503); assert.match(env.j.error, /Não foi possível conferir os anúncios no Mercado Livre agora/)
   assert.equal(registro.db.promocoes_lotes.find((x) => x.id === lote).estado, 'pronto'); assert.equal(registro.db.comandos.length, antes)
   // ML de volta e nada mudou: segue para a Central normalmente
-  const ok = await api(ADM, 'POST', `/api/promocoes/lotes/${lote}/enviar`)
-  assert.equal(ok.status, 202); assert.equal(ok.j.comando.estado, 'aguardando_aprovacao')
+  const ok = await confirmar(lote)
+  assert.equal(ok.status, 200); assert.equal(ok.j.comando.estado, 'simulado')
   assert.equal(postsML.length, 0, 'nada enviado ao Mercado Livre (simulação)')
 })
 

@@ -335,67 +335,71 @@ test('TESTE 6 — Prejuízo: alerta na linha, corrige no próprio campo, autoriz
 })
 
 let LOTE = null, CMD = null
-test('TESTE 7 — ATIVAR: revalida, separa, envia para a Central; aprovação por OUTRA pessoa com PIN; SIMULADO (nada vai ao ML)', async () => {
+const confirmar = async (quem, lote, extra = {}) => {
+  const s = await api(U.admA, 'GET', `/api/promocoes/lotes/${lote}`)
+  return api(quem, 'POST', `/api/promocoes/lotes/${lote}/confirmar`, { confirmar: true, itens_hash: s.j.lote.itens_hash, aceito_prejuizo: false, ...extra })
+}
+test('TESTE 7 — ATIVAR: revalida, limite de prejuízo, ALERTA com valores, confirmação EXPLÍCITA sem PIN e sem 2ª pessoa; SIMULADO (nada vai ao ML)', async () => {
   const antes = postsML.length
-  const semCentral = await api(U.admA, 'POST', P(CONTA_A) + '/lotes')
-  assert.equal(semCentral.status, 202)
-  LOTE = semCentral.j.lote.id
+  // anúncio 10: prejuízo PEQUENO (R$ 4,50 = 5% do preço, dentro do limite de 10%); 7 e 9: prejuízo GRANDE (acima do limite)
+  registro.db.products.find((p) => p.sku === 'SKU-10').custo_produto = 74.8
+  const r1 = await api(U.admA, 'POST', P(CONTA_A) + '/lotes'); assert.equal(r1.status, 202)
+  LOTE = r1.j.lote.id
   const pronto = await esperarAte(async () => { const s = await api(U.admA, 'GET', `/api/promocoes/lotes/${LOTE}`); return s.j.lote.estado !== 'preparando' ? s.j : null }, 30000)
   assert.equal(pronto.lote.estado, 'pronto')
   const t = pronto.lote.totais
   assert.equal(t.selecionados, 50)
-  // anúncio 10 (custo subiu) e anúncio 7 (R$ 50: com 10%, taxa fixa abaixo de R$ 79 e frete grátis dá prejuízo) — sem autorização, ficam fora
-  assert.equal(t.fora_prejuizo, 2, 'prejuízo sem autorização fica fora')
-  assert.equal(t.prejuizo_autorizado, 1, 'anúncio 9 entrou com prejuízo AUTORIZADO')
   const it = (n) => registro.db.promocoes_lote_itens.find((x) => x.lote_id === LOTE && x.item_id === id(n))
-  assert.equal(it(10).estado, 'fora_prejuizo'); assert.equal(it(7).estado, 'fora_prejuizo'); assert.equal(it(7).calculo.taxas, 6.5); assert.equal(it(9).estado, 'incluido')
+  // acima do limite máximo: fora SEMPRE (o 9 tinha até a autorização "ASSUMO O PREJUIZO" — não libera acima do limite)
+  assert.equal(t.fora_limite, 2); assert.equal(it(7).estado, 'fora_prejuizo'); assert.equal(it(9).estado, 'fora_prejuizo')
+  assert.match(it(7).motivo, /acima do limite máximo de 10% por anúncio/); assert.match(it(9).motivo, /prejuízo de R\$ 34,70 \(38,56% do preço\) acima do limite máximo/)
+  assert.equal(it(7).calculo.taxas, 6.5)
+  // dentro do limite: entra, marcado para a confirmação do prejuízo
+  assert.equal(it(10).estado, 'incluido'); assert.equal(it(10).prejuizo_autorizado, true); assert.equal(it(10).calculo.lucro, -4.5)
+  assert.equal(t.prejuizo_autorizado, 1); assert.equal(t.prejuizo_total, 4.5); assert.equal(t.bloqueio_lote, null); assert.equal(t.incluidos, 34)
   assert.equal(it(3).estado, 'inelegivel', 'em campanha cofinanciada: conflito'); assert.match(it(3).motivo, /já está em Desconto compartilhado \(loja \+ ML\)/)
-  assert.equal(it(41).estado, 'fora_dados', 'sem custo: fora')
-  assert.equal(it(17).estado, 'inelegivel', 'pausado no ML')
+  assert.equal(it(41).estado, 'fora_dados', 'sem custo: fora'); assert.equal(it(17).estado, 'inelegivel', 'pausado no ML')
   assert.equal(it(2).desconto_pct, 20); assert.equal(it(6).desconto_pct, 5); assert.equal(it(1).desconto_pct, 10)
   // segundo ATIVAR na mesma conta enquanto este está aberto → recusado (sem duplicidade)
-  const dup = await api(U.admA, 'POST', P(CONTA_A) + '/lotes')
-  assert.equal(dup.status, 409); assert.equal(dup.j.lote_id, LOTE)
-  // enviar para a Central sem a permissão 'promocoes.ativar' → recusado pela Central
-  const semPerm = await api(U.admA, 'POST', `/api/promocoes/lotes/${LOTE}/enviar`)
-  assert.equal(semPerm.status, 403); assert.equal(semPerm.j.comando.estado, 'recusado')
-  // permissões dadas pelo admin, com o PIN dele, pela Central (mecanismo existente)
-  await api(U.admA, 'PUT', '/api/comandos/pin', { senha: SENHA, pin: PIN_ADM })
-  await api(U.funA, 'PUT', '/api/comandos/pin', { senha: SENHA, pin: PIN_FUN })
-  for (const [quem, perm] of [[U.admA, 'promocoes.ativar'], [U.funA, 'promocoes.aprovar']]) {
-    const r = await api(U.admA, 'PUT', '/api/comandos/permissoes', { usuario_id: quem, permissao: perm, permitido: true, pin: PIN_ADM })
-    assert.equal(r.status, 200, perm)
-  }
-  // o pedido recusado acima usou a chave do lote: o lote volta a ser enviável com a mesma chave? Não — a Central devolve
-  // o MESMO pedido (idempotência). Para ativar, é preciso preparar outro lote: cancela este e prepara de novo.
-  await api(U.admA, 'POST', `/api/promocoes/lotes/${LOTE}/cancelar`)
-  const novo = await api(U.admA, 'POST', P(CONTA_A) + '/lotes'); assert.equal(novo.status, 202)
-  LOTE = novo.j.lote.id
+  const dup = await api(U.admA, 'POST', P(CONTA_A) + '/lotes'); assert.equal(dup.status, 409); assert.equal(dup.j.lote_id, LOTE)
+  // NADA vai à Central nem ao ML sem a confirmação explícita
+  assert.equal(registro.db.comandos.filter((c) => c.parametros && c.parametros.lote_id === LOTE).length, 0)
+  const velha = await api(U.admA, 'POST', `/api/promocoes/lotes/${LOTE}/enviar`); assert.equal(velha.status, 410, 'a rota antiga não envia mais')
+  const semClique = await api(U.admA, 'POST', `/api/promocoes/lotes/${LOTE}/confirmar`, {}); assert.equal(semClique.status, 400)
+  const outroLote = await confirmar(U.admA, LOTE, { itens_hash: 'f'.repeat(64) }); assert.equal(outroLote.status, 409); assert.match(outroLote.j.error, /O lote mudou/)
+  // há prejuízo → ALERTA com valores e motivo; sem confirmar o prejuízo, nada acontece
+  const alerta = await confirmar(U.admA, LOTE)
+  assert.equal(alerta.status, 409); assert.equal(alerta.j.pede_confirmacao_prejuizo, true)
+  assert.equal(alerta.j.prejuizo.quantidade, 1); assert.equal(alerta.j.prejuizo.total, 4.5)
+  const a10 = alerta.j.prejuizo.itens[0]; assert.equal(a10.anuncio, id(10)); assert.equal(a10.lucro, -4.5); assert.equal(a10.preco_promocional, 90); assert.equal(a10.custo, 74.8); assert.match(a10.motivo, /não cobre custo, taxas, frete e impostos/)
+  assert.match(alerta.j.error, /1 anúncio\(s\) deste lote terão PREJUÍZO \(total R\$ 4,50\)/)
+  const lista = await api(U.admA, 'GET', `/api/promocoes/lotes/${LOTE}/itens?prejuizo=1`); assert.deepEqual(lista.j.itens.map((x) => x.item_id), [id(10)])
+  assert.equal(registro.db.comandos.filter((c) => c.parametros && c.parametros.lote_id === LOTE).length, 0, 'nada registrado sem confirmar')
+  // funcionário sem a permissão de ATIVAR (dada pelo admin) não envia — é a única permissão que continua existindo
+  const fun = await confirmar(U.funA, LOTE, { aceito_prejuizo: true })
+  assert.equal(fun.status, 403); assert.equal(fun.j.comando.estado, 'recusado')
+  assert.equal((await api(U.admA, 'GET', `/api/promocoes/lotes/${LOTE}`)).j.lote.estado, 'recusado')
+  // prepara de novo e o ADMIN confirma — SEM cadastrar PIN, SEM permissão dada por PIN, SEM segunda pessoa
+  const r2 = await api(U.admA, 'POST', P(CONTA_A) + '/lotes'); assert.equal(r2.status, 202); LOTE = r2.j.lote.id
   await esperarAte(async () => (await api(U.admA, 'GET', `/api/promocoes/lotes/${LOTE}`)).j.lote.estado === 'pronto')
-  const env = await api(U.admA, 'POST', `/api/promocoes/lotes/${LOTE}/enviar`)
-  assert.equal(env.status, 202); assert.equal(env.j.comando.estado, 'aguardando_aprovacao'); CMD = env.j.comando
-  assert.match(CMD.previa.resumo, /Desconto próprio em 34 anúncio\(s\) da conta TARCISIO/); assert.match(CMD.previa.resumo, /1 com PREJUÍZO autorizado/)
-  assert.equal(CMD.previa.lote.itens_hash.length, 64)
-  // repetir o envio devolve o MESMO pedido (idempotência)
-  const rep = await api(U.admA, 'POST', `/api/promocoes/lotes/${LOTE}/enviar`)
-  assert.equal(rep.j.comando.id, CMD.id)
-  assert.equal((await api(U.admA, 'GET', `/api/promocoes/lotes/${LOTE}`)).j.lote.estado, 'aguardando_aprovacao')
-  // quem pediu não aprova
-  const auto = await api(U.admA, 'POST', `/api/comandos/${CMD.id}/aprovar`, { pin: PIN_ADM, previa_hash: CMD.previa_hash })
-  assert.equal(auto.status, 403)
-  // outra pessoa aprova com PIN → SIMULADO
-  const ap = await api(U.funA, 'POST', `/api/comandos/${CMD.id}/aprovar`, { pin: PIN_FUN, previa_hash: CMD.previa_hash })
-  assert.equal(ap.status, 200); assert.equal(ap.j.comando.estado, 'simulado'); assert.equal(ap.j.comando.resultado.enviado_ao_marketplace, false)
+  const env = await confirmar(U.admA, LOTE, { aceito_prejuizo: true })
+  assert.equal(env.status, 200, env.texto); CMD = env.j.comando; assert.equal(CMD.estado, 'simulado'); assert.equal(CMD.resultado.enviado_ao_marketplace, false)
+  assert.match(CMD.previa.resumo, /Desconto próprio em 34 anúncio\(s\) da conta TARCISIO/); assert.match(CMD.previa.resumo, /1 com PREJUÍZO confirmado \(R\$ 4,50\)/)
+  assert.equal(CMD.previa.confirmacao.prejuizo_confirmado, true); assert.equal(CMD.previa.lote.itens_hash.length, 64)
+  // repetir o clique devolve o MESMO pedido (idempotência)
+  const rep = await confirmar(U.admA, LOTE, { aceito_prejuizo: true }); assert.equal(rep.j.comando.id, CMD.id)
   const fim = await api(U.admA, 'GET', `/api/promocoes/lotes/${LOTE}`)
   assert.equal(fim.j.lote.estado, 'simulado'); assert.equal(fim.j.contagem.simulado, 34); assert.equal(fim.j.contagem.ativado, 0)
   assert.equal(postsML.length, antes, 'NENHUM envio ao Mercado Livre')
+  // auditoria: quem confirmou, o que confirmou (lote, impressão digital, prejuízo aceito), sem aprovação por PIN
+  const c = registro.db.comandos.find((x) => x.id === CMD.id)
+  assert.equal(c.usuario_id, U.admA); assert.equal(c.exige_aprovacao, false); assert.deepEqual(c.parametros, { lote_id: LOTE, itens_hash: CMD.previa.lote.itens_hash, aceito_prejuizo: 'sim' })
   const eventos = registro.db.comandos_eventos.filter((e) => e.comando_id === CMD.id).map((e) => e.tipo)
-  assert.deepEqual(eventos.filter((e) => e !== 'duplicado' && e !== 'aprovacao_negada'), ['criado', 'validado', 'previa', 'aprovacao_pedida', 'aprovado', 'simulado'])
-  // histórico com quem aprovou e quando
+  assert.deepEqual(eventos.filter((e) => e !== 'duplicado'), ['criado', 'validado', 'previa', 'simulado'])
+  assert.equal(registro.db.comandos_aprovacoes.length, 0, 'nenhuma aprovação'); assert.equal(registro.db.aprovacao_pins.length, 0, 'ninguém cadastrou PIN')
   const h = await api(U.admA, 'GET', P(CONTA_A) + '/historico')
   const l = h.j.lotes.find((x) => x.id === LOTE)
-  assert.equal(l.comando.estado, 'simulado'); assert.equal(l.comando.aprovado_por, U.funA); assert.equal(l.criado_por, U.admA)
-  // preço-base nunca foi alterado (nenhuma escrita em /items)
+  assert.equal(l.comando.estado, 'simulado'); assert.equal(l.criado_por, U.admA)
   assert.equal(putsML.length, 0, 'nenhum PUT ao Mercado Livre')
   assert.ok(!chamadasML.some((x) => new URL(x.url).pathname.startsWith('/items/MLB')), 'nenhum acesso a /items/{id} (preço-base)')
 })
@@ -437,7 +441,7 @@ test('TESTE 9 — Isolamento: cada conta só nos próprios anúncios; tokens nun
     const rr = await api(U.admB, m, c, m === 'GET' ? undefined : {}); assert.equal(rr.status, 404, `${m} ${c} ${rr.texto}`)
   }
   assert.equal((await api(U.admB, 'GET', `/api/promocoes/lotes/${LOTE}`)).status, 404)
-  assert.equal((await api(U.admB, 'POST', `/api/promocoes/lotes/${LOTE}/enviar`)).status, 404)
+  assert.equal((await api(U.admB, 'POST', `/api/promocoes/lotes/${LOTE}/confirmar`, { confirmar: true, itens_hash: 'a'.repeat(64) })).status, 404)
   // B sincroniza a própria conta: só o anúncio dela, com o token dela
   await api(U.admB, 'POST', P(CONTA_B) + '/sincronizar')
   await esperarAte(async () => { const r = await api(U.admB, 'GET', P(CONTA_B) + '/sincronizacao'); return r.j.sincronizacao && r.j.sincronizacao.estado === 'concluida' })
