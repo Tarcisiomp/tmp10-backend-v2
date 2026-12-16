@@ -24,7 +24,9 @@ table{border-collapse:collapse;width:100%;font-size:12.5px}th{position:sticky;to
 td,th{border-bottom:1px solid var(--b);padding:5px 6px}td{text-align:right;white-space:nowrap}td.t,th.t{text-align:left;white-space:normal;min-width:200px}
 tr.lucro td.res{color:var(--ok);font-weight:700}tr.prejuizo{background:#fef2f2}tr.prejuizo td.res{color:var(--er);font-weight:700}
 tr.abaixo_minimo{background:#fefce8}tr.abaixo_minimo td.res{color:var(--av);font-weight:700}tr.indisponivel td.res{color:#94a3b8}
-tr.bloq td{background:#fff7ed;color:#9a3412;text-align:left;white-space:normal}.tag.ok{background:#dcfce7;color:#166534}.tag.bl{background:#fee2e2;color:#991b1b}
+tr.bloq td{background:#fff7ed;color:#9a3412;text-align:left;white-space:normal}.tag.ok{background:#dcfce7;color:#166534}
+.tag.av{background:#fef3c7;color:#92400e}
+.caixaPrej{border:2px solid #f59e0b;background:#fffbeb;border-radius:10px;padding:10px;margin:8px 0}.caixaBloq{border:2px solid #dc2626;background:#fef2f2;color:#991b1b;border-radius:10px;padding:10px;margin:8px 0}.tag.bl{background:#fee2e2;color:#991b1b}
 tr.alerta td{background:#fee2e2;color:#7f1d1d;text-align:left;white-space:normal}
 .tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:999px;background:#eef2ff;color:#3730a3}.tag.sem{background:#f1f5f9;color:#475569}
 .tag.cof{background:#dcfce7;color:#166534}.tag.camp{background:#fef3c7;color:#92400e}
@@ -76,7 +78,7 @@ margem atual % <input id="fMmin" type="number" placeholder="mín"><input id="fMm
 <th>Líquido a receber</th></tr></thead><tbody id="lista"><tr><td class="t" colspan="18">—</td></tr></tbody></table></div>
 <div class="linha"><button class="sec" id="pAnt">‹ Anterior</button><span id="pInfo" class="muted"></span><button class="sec" id="pProx">Próxima ›</button></div></section>
 
-<section><div class="linha"><button class="grande" id="bAtivar">ATIVAR PROMOÇÕES</button><span class="muted">revalida cada anúncio no Mercado Livre, separa quem ficou fora e envia para aprovação na Central de Comandos</span></div>
+<section><div class="linha"><button class="grande" id="bAtivar">ATIVAR PROMOÇÕES</button><span class="muted">revalida cada anúncio no Mercado Livre, mostra o resumo e os alertas de prejuízo, e só envia depois que você confirmar</span></div>
 <div id="painel" class="oculto"><div class="barra"><div id="barra"></div></div><div id="pTxt" class="muted" style="margin:6px 0"></div><div class="grade" id="grade"></div><div class="linha" id="pAcoes"></div></div></section>
 
 <section><h2>Campanhas do Mercado Livre para esta conta</h2><div class="linha"><button class="sec" id="bCamp">Consultar campanhas</button><span class="muted">só leitura nesta etapa — a adesão a campanhas ainda não foi implementada</span></div><div id="camp" class="muted"></div></section>
@@ -117,10 +119,11 @@ window.addEventListener('message',function(e){
 if(pedirSessaoAoErp()){$('secEntrando').classList.remove('oculto');$('secLogin').classList.add('oculto');
   setTimeout(function(){if(!entrou){$('secEntrando').classList.add('oculto');$('secLogin').classList.remove('oculto')}},6000)}
 setInterval(function(){if(entrou)pedirSessaoAoErp()},20*60*1000); // pede a sessão renovada ao ERP a cada 20 min
-function mostrarModo(){api('GET','/api/promocoes/execucao').then(function(j){if(!j.ok)return;var a=$('avisoModo');a.textContent='';
-  var t={real:['ATIVAÇÃO REAL: ','depois que outra pessoa autorizada aprovar com o PIN na Central de Comandos, os descontos são ENVIADOS ao Mercado Livre.'],
-    simulacao:['Modo SIMULAÇÃO: ','a aprovação na Central não envia nada ao Mercado Livre. Para ativar de verdade, o administrador põe "Ativar promoções" em modo ativo na Central de Comandos.'],
-    bloqueada_servidor:['Envio real bloqueado no servidor: ','a ação está em modo ativo, mas o servidor ainda não permite execução real. A aprovação será recusada sem enviar nada.'],
+var modoAtual='simulacao';
+function mostrarModo(){api('GET','/api/promocoes/execucao').then(function(j){if(!j.ok)return;modoAtual=j.execucao;var a=$('avisoModo');a.textContent='';
+  var t={real:['ATIVAÇÃO REAL: ','ao clicar em Confirmar, os descontos são ENVIADOS ao Mercado Livre (sem PIN e sem aprovação de outra pessoa). As travas de custo, margem mínima e limite de prejuízo continuam valendo.'],
+    simulacao:['Modo SIMULAÇÃO: ','confirmar não envia nada ao Mercado Livre. Para ativar de verdade, o administrador põe "Ativar promoções" em modo ativo na Central de Comandos.'],
+    bloqueada_servidor:['Envio real bloqueado no servidor: ','a ação está em modo ativo, mas o servidor ainda não permite execução real. A confirmação será recusada sem enviar nada.'],
     desligada:['Ativação desligada: ','a Central de Comandos ou a ação "Ativar promoções" está desligada.']}[j.execucao];
   if(!t)return;a.appendChild(el('b',t[0]));a.appendChild(document.createTextNode(t[1]));a.className='aviso'+(j.execucao==='real'?' real':'');$('secModo').classList.remove('oculto')})}
 function entrarComToken(tk){token=tk;entrou=true;$('secEntrando').classList.add('oculto');
@@ -161,7 +164,7 @@ function desenhar(calcs){var tb=$('lista');tb.textContent='';if(!linhas.length){
     var tdc=el('td',null,'t'),chk=el('input');chk.type='checkbox';chk.checked=a.selecionado;chk.onchange=function(){selecionar(chk.checked?'adicionar':'remover',{ids:[a.item_id],modo:'individual'})};tdc.appendChild(chk);tr.appendChild(tdc);
     var tdp=el('td',null,'t');tdp.appendChild(el('div',a.titulo));tdp.appendChild(el('div',a.item_id+(a.elegivel===false?' · inelegível: '+(a.motivo_inelegivel||''):'')+(a.qtd_candidatas?' · '+a.qtd_candidatas+' campanha(s) disponível(is)':''),'muted'));tr.appendChild(tdp);
     tr.appendChild(el('td',a.sku||'—','t'));var tdt=el('td',null,'t');tdt.appendChild(tagPromo(a));
-    if(c&&c.calculo!==undefined&&c.aprovado!==undefined){tdt.appendChild(el('div'));tdt.appendChild(el('span',c.aprovado?'APROVADO':'BLOQUEADO','tag '+(c.aprovado?'ok':'bl')))}tr.appendChild(tdt);
+    if(c&&c.calculo!==undefined&&c.aprovado!==undefined){tdt.appendChild(el('div'));tdt.appendChild(el('span',c.aprovado?'APROVADO':(c.bloqueio==='prejuizo'?'PREJUÍZO — confirma no envio':'BLOQUEADO'),'tag '+(c.aprovado?'ok':(c.bloqueio==='prejuizo'?'av':'bl'))))}tr.appendChild(tdt);
     tr.appendChild(el('td',brl(a.preco)));
     var tdd=el('td'),inp=el('input');inp.type='number';inp.step='0.01';inp.min='0.01';inp.max='99.99';inp.style.width='72px';
     inp.value=a.desconto_individual!==null&&a.desconto_individual!==undefined?a.desconto_individual:(k?k.desconto_pct:'');inp.title=a.desconto_individual!==null?'desconto individual':'desconto geral';
@@ -174,9 +177,9 @@ function desenhar(calcs){var tb=$('lista');tb.textContent='';if(!linhas.length){
     if(c&&c.bloqueio==='margem_minima'&&k&&k.situacao!=='prejuizo'){var tm=el('tr',null,'bloq');var dm=el('td',c.motivo_bloqueio+' Reduza o desconto no campo da linha ou ajuste a margem mínima.','t');dm.colSpan=18;tm.appendChild(dm);tb.appendChild(tm)}
     if(k&&k.situacao==='prejuizo'){var ta=el('tr',null,'alerta');var d=el('td');d.colSpan=18;d.appendChild(el('b','ATENÇÃO — ESTE PRODUTO TERÁ PREJUÍZO'));
       d.appendChild(el('span',' · Desconto atual: '+pct(k.desconto_pct)+' · Resultado previsto: '+pct(k.margem_pct)+' de margem líquida (R$ '+brl(k.lucro)+'). Altere o desconto no campo da linha acima'+(a.selecionado&&c.bloqueio!=='margem_minima'?' ou ':'.')));
-      if(c.bloqueio==='margem_minima'){d.appendChild(el('b',' '+c.motivo_bloqueio+' A margem mínima configurada bloqueia este anúncio mesmo com autorização de prejuízo.'))}
-      else if(a.selecionado){if(c.prejuizo_autorizado){d.appendChild(el('b',' Prejuízo autorizado. '));var x=el('button','Retirar autorização','sec');x.onclick=function(){ajustar(a.item_id,{autorizar_prejuizo:false})};d.appendChild(x)}
-        else{var bt=el('button','Manter com prejuízo','perigo');bt.onclick=function(){modal('Manter '+a.item_id+' com desconto de '+pct(k.desconto_pct)+' e prejuízo previsto de R$ '+brl(k.lucro)+'?\\nPara confirmar, digite: ASSUMO O PREJUIZO',[['Confirmar',function(v){ajustar(a.item_id,{autorizar_prejuizo:true,confirmacao:v})},'perigo'],['Cancelar',null,'sec']],'ASSUMO O PREJUIZO')};d.appendChild(bt)}}
+      if(c.bloqueio==='margem_minima'){d.appendChild(el('b',' '+c.motivo_bloqueio+' A margem mínima configurada bloqueia este anúncio mesmo confirmando o prejuízo.'))}
+      else if(c.bloqueio==='prejuizo_limite'){d.appendChild(el('b',' '+c.motivo_bloqueio+' Nenhuma confirmação libera: reduza o desconto.'))}
+      else if(a.selecionado){d.appendChild(el('b',' Dentro do limite: entra no lote, e você vê este valor no alerta e confirma (ou não) na hora de enviar.'))}
       ta.appendChild(d);tb.appendChild(ta)}
     if(c&&c.avisos&&c.avisos.length&&k&&k.situacao!=='indisponivel'){var tw=el('tr');var dw=el('td',c.avisos.join(' · '),'t');dw.colSpan=18;dw.className='t muted';tw.appendChild(dw);tb.appendChild(tw)}
   });$('chkPag').checked=linhas.length&&linhas.every(function(a){return a.selecionado});
@@ -187,7 +190,7 @@ function ajustar(item,b){api('PUT',u('/anuncios/'+encodeURIComponent(item)),b).t
   atualizarResumo();var m={};var calc=j.item;api('POST',u('/calcular'),{item_ids:linhas.map(function(x){return x.item_id})}).then(function(c){if(c.ok)c.itens.forEach(function(i){m[i.item_id]=i});if(calc)m[item]=calc;desenhar(m)})})}
 
 // seleção
-var MOTIVOS={inelegivel:'em campanha/promoção do ML ou inelegível',margem_minima:'margem abaixo da mínima',sem_custo:'sem custo cadastrado',prejuizo:'prejuízo sem autorização',dados:'dados insuficientes',sem_desconto:'sem desconto definido'};
+var MOTIVOS={inelegivel:'em campanha/promoção do ML ou inelegível',margem_minima:'margem abaixo da mínima',sem_custo:'sem custo cadastrado',prejuizo:'prejuízo (você confirma no envio)',prejuizo_limite:'prejuízo acima do limite máximo',dados:'dados insuficientes',sem_desconto:'sem desconto definido'};
 function txtMotivos(m){return Object.keys(m||{}).map(function(k){return (MOTIVOS[k]||k)+': '+m[k]}).join(' · ')}
 function mostrarResumo(r){if(!r)return;$('nSel').textContent=r.selecionados;$('nAprov').textContent='('+r.aprovados+' aprovado(s) · '+r.bloqueados+' bloqueado(s)'+(r.bloqueados?' — '+txtMotivos(r.por_motivo):'')+')'}
 function atualizarResumo(){if(!conta)return;api('GET',u('/selecao/resumo')).then(function(j){if(j.ok)mostrarResumo(j.resumo)})}
@@ -206,28 +209,52 @@ $('rFiltro').onclick=function(){selecionar('remover',{filtro:filtros()})};
 $('sLimpar').onclick=function(){modal('Limpar toda a seleção desta conta (inclusive descontos individuais)?',[['Limpar',function(){selecionar('limpar',{})},'perigo'],['Cancelar',null,'sec']])};
 
 // ATIVAR
-$('bAtivar').onclick=function(){modal('Ativar promoções nos anúncios selecionados?\\nO TMP10 vai revalidar cada anúncio no Mercado Livre, deixar de fora quem tem prejuízo sem autorização ou dados insuficientes, e mandar o lote para aprovação na Central de Comandos.',
-  [['Preparar e enviar para aprovação',function(){api('POST',u('/lotes')).then(function(j){if(!j.ok){if(j.lote_id){acompanhar(j.lote_id)}return msg(j.error)}acompanhar(j.lote.id)})},''],['Cancelar',null,'sec']])};
+$('bAtivar').onclick=function(){modal('Preparar as promoções dos anúncios selecionados?\\nO TMP10 vai revalidar cada anúncio no Mercado Livre, deixar de fora o que não passa nas travas (custo, margem mínima, limite máximo de prejuízo, campanhas) e mostrar o resumo. NADA é enviado sem a sua confirmação.',
+  [['Preparar e conferir',function(){api('POST',u('/lotes')).then(function(j){if(!j.ok){if(j.lote_id){acompanhar(j.lote_id)}return msg(j.error)}acompanhar(j.lote.id)})},''],['Cancelar',null,'sec']])};
 function acompanhar(id){loteAtual=id;$('painel').classList.remove('oculto');clearTimeout(timerLote);
   api('GET','/api/promocoes/lotes/'+id).then(function(j){if(!j.ok)return msg(j.error);var l=j.lote,t=l.totais||{},c=j.contagem;
     $('barra').style.width=(l.estado==='preparando'?Math.round((t.selecionados||0)/Math.max(1,t.selecionados||1)*50):j.percentual)+'%';
-    var txt={preparando:'Preparando: revalidando no Mercado Livre ('+(t.selecionados||0)+' conferidos)…',pronto:'Lote pronto: enviando para aprovação…',sem_itens:'Nenhum anúncio ficou apto: veja os motivos.',
-      aguardando_aprovacao:'Aguardando aprovação na Central de Comandos: outra pessoa autorizada aprova com o PIN em /central.',simulado:'Aprovado e SIMULADO: nada foi enviado ao Mercado Livre (modo simulação).',
-      executando:'Enviando ao Mercado Livre: '+(c.ativado+c.rejeitado+c.erro)+' de '+(c.pendente+c.enviando+c.ativado+c.rejeitado+c.erro)+' anúncio(s) processado(s)…',
+    var txt={preparando:'Preparando: revalidando no Mercado Livre ('+(t.selecionados||0)+' conferidos)…',pronto:'Lote pronto: confira o resumo abaixo e confirme o envio.',sem_itens:'Nenhum anúncio ficou apto: veja os motivos.',
+      aguardando_aprovacao:'Aguardando aprovação na Central de Comandos: outra pessoa autorizada aprova com o PIN em /central.',simulado:'Confirmado e SIMULADO: nada foi enviado ao Mercado Livre (modo simulação).',
+      executando:(l.pausado?'PAUSADO — ':'')+'Enviando ao Mercado Livre: '+(c.ativado+c.rejeitado+c.erro)+' de '+(c.pendente+c.enviando+c.ativado+c.rejeitado+c.erro)+' anúncio(s) processado(s)…',
       concluido:'Concluído: '+c.ativado+' anúncio(s) com desconto ATIVADO no Mercado Livre.',
       parcial:'Concluído em parte: '+c.ativado+' ativado(s), '+c.rejeitado+' recusado(s) pelo Mercado Livre, '+c.erro+' com erro. Veja os motivos na lista.',
-      recusado:'Recusado na Central de Comandos.',cancelado:'Cancelado.'+(l.erro?' '+l.erro:''),falhou:(l.comando_id?'Nenhum anúncio foi ativado: ':'A preparação falhou: ')+(l.erro||(j.comando&&j.comando.erro)||'veja os motivos na lista.')}[l.estado]||l.estado;
+      recusado:'Recusado'+(j.comando&&j.comando.erro?': '+j.comando.erro:(l.erro?': '+l.erro:'.')),cancelado:'Cancelado.'+(l.erro?' '+l.erro:''),falhou:(l.comando_id?'Nenhum anúncio foi ativado: ':'A preparação falhou: ')+(l.erro||(j.comando&&j.comando.erro)||'veja os motivos na lista.')}[l.estado]||l.estado;
     $('pTxt').textContent=txt;var g=$('grade');g.textContent='';
     [['Selecionados',t.selecionados],['Incluídos no lote',c.incluido+c.simulado+c.pendente+c.enviando+c.ativado+c.rejeitado+c.erro],['Ativados no ML',c.ativado],['Rejeitados pelo ML',c.rejeitado],['Inelegíveis',c.inelegivel],
-     ['Bloqueados: margem mínima',t.fora_margem||0],['Bloqueados: sem custo',t.fora_custo||0],['Bloqueados: prejuízo',t.fora_prejuizo||0],['Fora: outros dados',t.fora_dados||0],['Com erro',c.erro],['Pendentes',c.pendente+c.enviando],['Simulados',c.simulado],['Prejuízo autorizado',t.prejuizo_autorizado||0],['Lucro previsto R$',brl(t.lucro_previsto)],['Conclusão',j.percentual+'%']]
+     ['Bloqueados: margem mínima',t.fora_margem||0],['Bloqueados: sem custo',t.fora_custo||0],['Bloqueados: limite de prejuízo',(t.fora_limite||0)+(t.fora_prejuizo||0)],['Fora: outros dados',t.fora_dados||0],['Com erro',c.erro],['Pendentes',c.pendente+c.enviando],['Simulados',c.simulado],['Com prejuízo (a confirmar)',(t.prejuizo_autorizado||0)+(t.prejuizo_total?' · R$ '+brl(t.prejuizo_total):'')],['Lucro previsto R$',brl(t.lucro_previsto)],['Conclusão',j.percentual+'%']]
       .forEach(function(x){var d=el('div');d.appendChild(el('span',x[0],'muted'));d.appendChild(el('b',x[1]===undefined?0:x[1]));g.appendChild(d)});
     var ac=$('pAcoes');ac.textContent='';
-    if(l.estado==='pronto'){api('POST','/api/promocoes/lotes/'+id+'/enviar').then(function(r){if(!r.ok){msg(r.error);if(r.problemas)$('pTxt').textContent=r.error+' '+r.problemas.slice(0,10).join(' | ')}acompanhar(id)});return}
+    if(l.estado==='pronto'){painelConfirmacao(l,t,ac)}
     if(l.estado==='aguardando_aprovacao'){var a=el('a','Abrir a Central de Comandos');a.href='/central';a.target='_blank';ac.appendChild(a)}
+    if(l.estado==='executando'&&!l.pausado){var pz=el('button','Pausar envio','perigo');pz.onclick=function(){api('POST','/api/promocoes/lotes/'+id+'/pausar').then(function(r){msg(r.ok?'Envio pausado: o que falta fica pendente até você retomar.':r.error,r.ok);acompanhar(id)})};ac.appendChild(pz)}
+    if(l.estado==='executando'&&l.pausado){var rp=el('button','Retomar envio','');rp.onclick=function(){api('POST','/api/promocoes/lotes/'+id+'/retomar').then(function(r){msg(r.ok?'Retomando (o que já foi ativado não é reenviado).':r.error,r.ok);acompanhar(id)})};ac.appendChild(rp)}
     if(l.estado==='executando'){var nProc=c.ativado+c.rejeitado+c.erro;if(!progresso||progresso.id!==id||progresso.n!==nProc)progresso={id:id,n:nProc,t:Date.now()}}
-    if(l.estado==='executando'&&progresso&&Date.now()-progresso.t>3*60*1000){var rt=el('button','Retomar envio interrompido','sec');rt.onclick=function(){api('POST','/api/promocoes/lotes/'+id+'/retomar').then(function(r){msg(r.ok?'Retomando o envio (o que já foi ativado não é reenviado).':r.error,r.ok);acompanhar(id)})};ac.appendChild(rt)}
+    if(l.estado==='executando'&&!l.pausado&&progresso&&Date.now()-progresso.t>3*60*1000){var rt=el('button','Retomar envio interrompido','sec');rt.onclick=function(){api('POST','/api/promocoes/lotes/'+id+'/retomar').then(function(r){msg(r.ok?'Retomando o envio (o que já foi ativado não é reenviado).':r.error,r.ok);acompanhar(id)})};ac.appendChild(rt)}
     if(['sem_itens','pronto','falhou'].indexOf(l.estado)>=0){var cx=el('button','Cancelar lote','sec');cx.onclick=function(){api('POST','/api/promocoes/lotes/'+id+'/cancelar').then(function(){acompanhar(id)})};ac.appendChild(cx)}
     if(['preparando','aguardando_aprovacao','executando'].indexOf(l.estado)>=0)timerLote=setTimeout(function(){acompanhar(id)},4000);else historico()})}
+
+// CONFIRMAÇÃO EXPLÍCITA (sem PIN, sem segunda pessoa). O servidor confere tudo de novo.
+function painelConfirmacao(l,t,ac){
+  var caixa=el('div');caixa.style.flex='1 1 100%';caixa.style.minWidth='0';ac.appendChild(caixa);
+  caixa.appendChild(el('p',t.incluidos+' anúncio(s) no lote · período '+l.inicio+' a '+l.fim+' · lucro previsto total R$ '+brl(t.lucro_previsto)+' · limite de prejuízo: '+pct(t.limite_prejuizo_item_pct)+' por anúncio e R$ '+brl(t.limite_prejuizo_lote)+' no lote'));
+  if(t.bloqueio_lote){var bq=el('div',null,'caixaBloq');bq.appendChild(el('b','ENVIO BLOQUEADO. '));bq.appendChild(document.createTextNode(t.bloqueio_lote));caixa.appendChild(bq);
+    return}
+  var temPrej=(t.prejuizo_autorizado||0)>0,ciente=null;
+  function botoes(){var bt=el('button',modoAtual==='real'?'CONFIRMAR E ENVIAR AO MERCADO LIVRE':'Confirmar (SIMULAÇÃO — nada é enviado)',temPrej?'perigo':'grande');
+    if(temPrej){bt.disabled=true;ciente.onchange=function(){bt.disabled=!ciente.checked}}
+    bt.onclick=function(){bt.disabled=true;api('POST','/api/promocoes/lotes/'+l.id+'/confirmar',{confirmar:true,itens_hash:l.itens_hash,aceito_prejuizo:!!(ciente&&ciente.checked)}).then(function(r){
+      if(!r.ok){msg(r.error);if(r.problemas)$('pTxt').textContent=r.error+' '+r.problemas.slice(0,10).join(' | ');bt.disabled=false}else msg(r.comando&&r.comando.estado==='executando'?'Confirmado: enviando ao Mercado Livre.':'Confirmado.',true);acompanhar(l.id)})};
+    caixa.appendChild(bt)}
+  if(!temPrej)return botoes();
+  api('GET','/api/promocoes/lotes/'+l.id+'/itens?prejuizo=1').then(function(j){var pz=el('div',null,'caixaPrej');
+    pz.appendChild(el('b','ATENÇÃO: '+t.prejuizo_autorizado+' anúncio(s) com PREJUÍZO — total R$ '+brl(t.prejuizo_total)+' (dentro do limite máximo de R$ '+brl(t.limite_prejuizo_lote)+').'));
+    pz.appendChild(el('p','Motivo: com o desconto escolhido, o preço promocional não cobre custo do produto, comissão, taxas, frete e impostos.','muted'));
+    var tab=el('table'),h=el('tr');['Anúncio','Preço','Desconto','Preço promocional','Custo','Resultado','Margem'].forEach(function(x){h.appendChild(el('th',x,'t'))});tab.appendChild(h);
+    ((j&&j.itens)||[]).forEach(function(i){var k=i.calculo||{},r=el('tr');[i.item_id+' '+(i.titulo||''),'R$ '+brl(i.preco_original),pct(i.desconto_pct),'R$ '+brl(i.preco_promocional),'R$ '+brl(k.custo_produto),'R$ '+brl(k.lucro),pct(k.margem_pct)].forEach(function(v,n){r.appendChild(el('td',v,n===0?'t':''))});tab.appendChild(r)});
+    var w=el('div');w.style.overflowX='auto';w.appendChild(tab);pz.appendChild(w);
+    var lb=el('label');ciente=el('input');ciente.type='checkbox';lb.appendChild(ciente);lb.appendChild(document.createTextNode(' Estou ciente do prejuízo de R$ '+brl(t.prejuizo_total)+' e quero continuar.'));pz.appendChild(lb);
+    caixa.appendChild(pz);botoes()})}
 
 $('bCamp').onclick=function(){api('GET',u('/campanhas')).then(function(j){var d=$('camp');d.textContent='';if(!j.ok)return d.textContent=j.error;if(!j.campanhas.length)return d.textContent='Nenhuma campanha disponível para esta conta agora.';
   var t=el('table'),h=el('tr');['Campanha','Tipo','Situação','Período','Prazo de adesão','Participação ML / loja','Anúncios convidados'].forEach(function(x){h.appendChild(el('th',x,'t'))});t.appendChild(h);

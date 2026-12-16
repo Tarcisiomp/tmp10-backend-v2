@@ -4,10 +4,13 @@
 // Empresas: as MESMAS da Central de Comandos (COMANDOS_EMPRESAS_PILOTO), porque a ativação passa por ela.
 // Segurança reaproveitada da Central: sessão Supabase → usuário ativo → empresa DA SESSÃO → empresa com acesso →
 // empresa piloto → papel admin/funcionário (vendedor externo não entra). Conta sempre conferida como da empresa.
-// ATIVAR = criar o pedido 'promocoes.ativar' NA CENTRAL (permissão 'promocoes.ativar'; aprovação por OUTRA pessoa
-// com PIN — 'promocoes.aprovar'; Testemunha acompanha). Depois da aprovação:
-//   • PROMOCOES_EXECUCAO_REAL=1 + ação em modo "ativo" na Central → o lote é ENVIADO ao Mercado Livre;
+// ATIVAR (sem PIN e sem segunda pessoa): prepara e revalida o lote → a tela mostra o resumo e, havendo prejuízo dentro
+// do limite máximo, um ALERTA com os valores → o usuário CONFIRMA (POST /lotes/:id/confirmar) → o servidor confere tudo
+// de novo (lote igual ao que ele viu, limites de prejuízo, conferência ao vivo no ML) → registra o pedido
+// 'promocoes.ativar' na Central (auditoria: quem confirmou) e:
+//   • PROMOCOES_EXECUCAO_REAL=1 + ação em modo "ativo" → ENVIA ao Mercado Livre;
 //   • caso contrário → SIMULAÇÃO (nada é enviado).
+// Nada é enviado sem a confirmação explícita. Acima do limite máximo de prejuízo, a confirmação é recusada.
 // Entrada direta pelo ERP: a página recebe a sessão do ERP por postMessage, só das origens PROMOCOES_ORIGENS_ERP.
 const express = require('express')
 const { criarAutenticar } = require('../auth/sessao')
@@ -72,7 +75,8 @@ function criarRotasPromocoes({ sb, env = process.env, http, getToken, urlItensML
     const status = e.status || 500
     if (status >= 500 && status !== 501) log(`[PROMOCOES] erro em ${req.method} ${req.path} (empresa ${req.empresaId || '-'})`)
     if (!res.headersSent) res.status(status).json({ ok: false, error: status >= 500 && status !== 501 && status !== 503 ? 'Não foi possível concluir agora. Tente de novo em instantes.' : e.message,
-      ...(e.pede_confirmacao ? { pede_confirmacao: true } : {}), ...(e.individuais ? { individuais: e.individuais } : {}), ...(e.lote_id ? { lote_id: e.lote_id } : {}), ...(e.problemas ? { problemas: e.problemas } : {}) })
+      ...(e.pede_confirmacao ? { pede_confirmacao: true } : {}), ...(e.individuais ? { individuais: e.individuais } : {}), ...(e.lote_id ? { lote_id: e.lote_id } : {}), ...(e.problemas ? { problemas: e.problemas } : {}),
+      ...(e.pede_confirmacao_prejuizo ? { pede_confirmacao_prejuizo: true } : {}), ...(e.bloqueado ? { bloqueado: true } : {}), ...(e.prejuizo ? { prejuizo: e.prejuizo } : {}) })
   }
   const responder = (fn) => async (req, res) => {
     try {
@@ -112,18 +116,44 @@ function criarRotasPromocoes({ sb, env = process.env, http, getToken, urlItensML
     const r = await servico.prepararLote(req.empresaId, req.usuario, req.params.conta)
     return { lote: r.lote, _status: 202 }
   }))
-  // passo 2: lote pronto → pedido na Central (PIN de OUTRA pessoa + Testemunha). Idempotente pela chave do lote.
-  router.post('/api/promocoes/lotes/:lote/enviar', ...base, responder(async (req) => {
+  // passo 2: CONFIRMAÇÃO EXPLÍCITA do usuário (botão "Confirmar"). Sem ela, nada é enviado.
+  // Corpo: { itens_hash: impressão digital do lote mostrado na tela, aceito_prejuizo: true quando há prejuízo }.
+  // Idempotente pela chave do lote (dois cliques não criam dois pedidos).
+  async function permissaoDeAtivar(usuario, empresaId) {
+    // admin já pode ativar (sem PIN para liberar); funcionário só com a permissão dada pelo admin na Central
+    if (usuario.role === 'admin' && !usuario.is_vendedor_externo) {
+      const { error } = await sb.from('permissoes_usuario').upsert({ empresa_id: empresaId, usuario_id: usuario.id, permissao: 'promocoes.ativar', permitido: true, concedido_por: null, concedido_em: new Date(agora()).toISOString() },
+        { onConflict: 'empresa_id,usuario_id,permissao', ignoreDuplicates: true }) // nunca sobrescreve uma escolha já feita
+      if (error) { const e = new Error('Não foi possível preparar sua permissão agora.'); e.status = 500; throw e }
+    }
+  }
+  router.post('/api/promocoes/lotes/:lote/confirmar', ...base, responder(async (req) => {
     if (!UUID.test(req.params.lote)) { const e = new Error('Lote inválido.'); e.status = 400; throw e }
-    if (!centralLigada) { const e = new Error('A Central de Comandos está desligada.'); e.status = 503; throw e }
-    const lote = await servico.lerLote(req.empresaId, req.params.lote)
-    if (!lote) { const e = new Error('Lote não encontrado.'); e.status = 404; throw e }
-    // revalidação final NO SERVIDOR (custos e imposto de agora, margem mínima, regra única) antes da Central
-    if (lote.estado === 'pronto') await servico.conferirLoteParaEnvio(req.empresaId, lote.id)
+    if (!centralLigada) { const e = new Error('A Central de Comandos está desligada: sem ela não há registro de auditoria, então nada é enviado.'); e.status = 503; throw e }
+    const corpo = b(req)
+    if (corpo.confirmar !== true) { const e = new Error('Confirme o envio clicando no botão "Confirmar".'); e.status = 400; throw e }
+    const lote0 = await servico.lerLote(req.empresaId, req.params.lote)
+    if (!lote0) { const e = new Error('Lote não encontrado.'); e.status = 404; throw e }
+    if (lote0.estado !== 'pronto' && lote0.comando_id) { // repetição do clique: devolve o mesmo pedido
+      const { data: c } = await sb.from('comandos').select('id, estado, erro').eq('id', lote0.comando_id).eq('empresa_id', req.empresaId).maybeSingle()
+      return { comando: c || null, repetido: true, _status: 200 }
+    }
+    const { lote, prejuizo } = await servico.validarConfirmacao(req.empresaId, req.params.lote, { itens_hash: corpo.itens_hash, aceito_prejuizo: corpo.aceito_prejuizo })
     await permissoes.garantirConfigPadrao(req.empresaId)
-    const r = await motor.criar({ usuario: req.usuario, empresaId: req.empresaId, origem: 'navegador', acao: 'promocoes.ativar', parametros: { lote_id: lote.id }, chave: `promocoes-lote-${lote.id}` })
-    if (lote.estado === 'pronto') await servico.vincularComando(req.empresaId, lote.id, r.comando)
+    await permissaoDeAtivar(req.usuario, req.empresaId)
+    const r = await motor.criar({ usuario: req.usuario, empresaId: req.empresaId, origem: 'navegador', acao: 'promocoes.ativar',
+      parametros: { lote_id: lote.id, itens_hash: lote.itens_hash, aceito_prejuizo: prejuizo.quantidade > 0 ? 'sim' : 'nao' }, chave: `promocoes-lote-${lote.id}` })
+    await servico.vincularComando(req.empresaId, lote.id, r.comando)
+    log(`[PROMOCOES][auditoria] lote ${lote.id} CONFIRMADO por ${req.usuario.id}: ${lote.totais && lote.totais.incluidos} anúncio(s)` + (prejuizo.quantidade ? `, ${prejuizo.quantidade} com prejuízo confirmado (R$ ${prejuizo.total})` : '') + ` → pedido ${r.comando.id} (${r.comando.estado})`)
     return { comando: r.comando, _status: r.status }
+  }))
+  // a rota antiga (que levava à aprovação por PIN) não envia mais nada
+  router.post('/api/promocoes/lotes/:lote/enviar', ...base, (req, res) => res.status(410).json({ ok: false, error: 'Use "Confirmar" na Central de Promoções: o envio agora exige a sua confirmação explícita (sem PIN).' }))
+  // PAUSAR / RETIRAR A PAUSA do envio de um lote. Pausado: para antes do próximo anúncio; o resto fica pendente.
+  router.post('/api/promocoes/lotes/:lote/pausar', ...base, responder(async (req) => {
+    if (!UUID.test(req.params.lote)) { const e = new Error('Lote inválido.'); e.status = 400; throw e }
+    const l = await servico.marcarPausa(req.empresaId, req.params.lote, req.usuario, true)
+    return { lote: { id: l.id, estado: l.estado, pausado: true } }
   }))
   router.get('/api/promocoes/lotes/:lote', ...base, responder(async (req) => {
     if (!UUID.test(req.params.lote)) { const e = new Error('Lote inválido.'); e.status = 400; throw e }
@@ -133,13 +163,16 @@ function criarRotasPromocoes({ sb, env = process.env, http, getToken, urlItensML
     if (!UUID.test(req.params.lote)) { const e = new Error('Lote inválido.'); e.status = 400; throw e }
     return servico.itensDoLote(req.empresaId, req.params.lote, req.query || {})
   }))
-  // retomar o envio de um lote interrompido (ex.: servidor reiniciou no meio) — só administrador; não reenvia o que já foi
+  // retomar o envio (depois de pausa ou de queda do servidor) — quem confirmou o lote ou um administrador.
+  // Não reenvia o que já foi aplicado no Mercado Livre.
   router.post('/api/promocoes/lotes/:lote/retomar', ...base, responder(async (req) => {
     if (!UUID.test(req.params.lote)) { const e = new Error('Lote inválido.'); e.status = 400; throw e }
-    if (req.usuario.role !== 'admin') { const e = new Error('Só o administrador pode retomar um envio.'); e.status = 403; throw e }
     const lote = await servico.lerLote(req.empresaId, req.params.lote)
     if (!lote) { const e = new Error('Lote não encontrado.'); e.status = 404; throw e }
     if (lote.estado !== 'executando' || !lote.comando_id) { const e = new Error('Este lote não está em envio.'); e.status = 409; throw e }
+    const { data: c } = await sb.from('comandos').select('usuario_id').eq('id', lote.comando_id).eq('empresa_id', req.empresaId).maybeSingle()
+    if (req.usuario.role !== 'admin' && !(c && c.usuario_id === req.usuario.id)) { const e = new Error('Só quem confirmou o lote ou um administrador pode retomar o envio.'); e.status = 403; throw e }
+    if (lote.totais && lote.totais.pausado) await servico.marcarPausa(req.empresaId, lote.id, req.usuario, false)
     motor.retomarExecucao({ empresaId: req.empresaId, id: lote.comando_id }).catch(() => {})
     return { retomando: true, _status: 202 }
   }))

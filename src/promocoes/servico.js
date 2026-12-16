@@ -9,13 +9,15 @@
 //   4) DESCONTOS: desconto geral no rascunho + desconto individual por anúncio (o individual tem prioridade).
 //   5) ATIVAR: o backend congela um LOTE, revalida cada anúncio NA API (promoções atuais, elegibilidade, comissão no
 //      preço novo), separa quem ficou fora (prejuízo não autorizado, dados insuficientes, conflito) e manda o lote para
-//      a Central de Comandos (PIN de OUTRA pessoa + Testemunha). Aprovado: com PROMOCOES_EXECUCAO_REAL=1 e a ação em modo
-//      "ativo", o lote é ENVIADO ao Mercado Livre (desconto próprio, executor com retomada sem duplicar); senão, SIMULAÇÃO.
+//      a tela mostra o resumo. Prejuízo DENTRO do limite máximo (servidor) aparece num alerta com os valores; o usuário
+//      CONFIRMA explicitamente (sem PIN e sem segunda pessoa). Só então o pedido é registrado na Central de Comandos
+//      (auditoria) e, com PROMOCOES_EXECUCAO_REAL=1 e a ação em modo "ativo", ENVIADO ao Mercado Livre; senão, SIMULAÇÃO.
+//      Acima do limite máximo de prejuízo (por anúncio ou somado no lote) nada é enviado, com ou sem confirmação.
 //
 // Isolamento: toda consulta filtra empresa_id (da sessão) + conta_id (conferida como da empresa). Token: nunca aqui.
 
 const crypto = require('crypto')
-const { calcularItem, tarifaDaResposta, precoComDesconto, r2, avaliarBloqueio } = require('./calculo')
+const { calcularItem, tarifaDaResposta, precoComDesconto, r2, avaliarBloqueio, limitesPrejuizo, prejuizoTotal, avaliarLimiteLote } = require('./calculo')
 const { classificarPromocoes, elegibilidade } = require('./classificar')
 const { emLotes } = require('./mercadoLivre')
 const { criarExecutor } = require('./execucao')
@@ -542,7 +544,7 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
     const geral = num(rasc.desconto_geral)
     const { data: ja, error: e0 } = await sb.from('promocoes_lotes').select('id, estado').eq('empresa_id', empresaId).eq('conta_id', conta.id).in('estado', ['preparando', 'pronto', 'aguardando_aprovacao', 'executando'])
     if (e0) throw falhaBanco(e0, 'conferir lotes em andamento')
-    if ((ja || []).length) throw erro('Já existe um lote desta conta em preparação ou aguardando aprovação. Conclua ou cancele antes de ativar outro (evita promoção duplicada).', 409, { lote_id: ja[0].id })
+    if ((ja || []).length) throw erro('Já existe um lote desta conta em preparação, aguardando confirmação ou em envio. Conclua ou cancele antes de ativar outro (evita promoção duplicada).', 409, { lote_id: ja[0].id })
     const { data, error } = await sb.from('promocoes_lotes').insert({ empresa_id: empresaId, conta_id: conta.id, usuario_id: usuario.id, rascunho_id: rasc.id, estado: 'preparando',
       modalidade: 'PRICE_DISCOUNT', desconto_geral: geral, inicio: rasc.inicio, fim: rasc.fim, margem_minima: num(rasc.margem_minima), totais: { selecionados: total }, criado_em: agoraIso(), atualizado_em: agoraIso() }).select('*')
     if (error) throw falhaBanco(error, 'criar o lote')
@@ -555,7 +557,9 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
   }
 
   async function montarLote(empresaId, usuario, conta, rasc, lote) {
-    const totais = { selecionados: 0, incluidos: 0, fora_margem: 0, fora_custo: 0, fora_prejuizo: 0, fora_dados: 0, inelegiveis: 0, prejuizo_autorizado: 0, lucro_previsto: 0 }
+    const limites = limitesPrejuizo()
+    const totais = { selecionados: 0, incluidos: 0, fora_margem: 0, fora_custo: 0, fora_prejuizo: 0, fora_limite: 0, fora_dados: 0, inelegiveis: 0, prejuizo_autorizado: 0, prejuizo_total: 0, lucro_previsto: 0,
+      limite_prejuizo_item_pct: limites.maxItemPct, limite_prejuizo_lote: limites.maxLote }
     for (let pagina = 0; ; pagina++) {
       const { data: sel, error } = await sb.from('promocoes_selecao').select('item_id').eq('rascunho_id', rasc.id).eq('empresa_id', empresaId).order('item_id', { ascending: true }).range(pagina * 100, pagina * 100 + 99)
       if (error) throw falhaBanco(error, 'ler a seleção')
@@ -574,8 +578,9 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
         else if (c.elegivel === false) { estado = 'inelegivel'; motivo = c.motivo_inelegivel || 'inelegível' }
         else if (c.situacao_promo && c.situacao_promo !== 'sem_promocao' && c.situacao_promo !== 'desconto_proprio') { estado = 'inelegivel'; motivo = `conflito: já está em ${c.rotulo_promo}` }
         else {
-          // REGRA ÚNICA (calculo.avaliarBloqueio): custo ausente, dados, margem mínima, prejuízo sem autorização
-          const av = avaliarBloqueio(k, { margemMinimaPct: num(rasc.margem_minima), prejuizoAutorizado: !!c.prejuizo_autorizado })
+          // REGRA ÚNICA (calculo.avaliarBloqueio): custo ausente, dados, margem mínima, LIMITE MÁXIMO de prejuízo por anúncio.
+          // Prejuízo dentro do limite ENTRA no lote marcado — e o lote só segue com a confirmação explícita do prejuízo.
+          const av = avaliarBloqueio(k, { margemMinimaPct: num(rasc.margem_minima), prejuizoAutorizado: true, limites })
           if (!av.aprovado) {
             bloqueio = av.bloqueio; motivo = av.motivo
             // estados do SQL 50: custo/dados → 'fora_dados'; margem mínima e prejuízo → 'fora_prejuizo' (fora por resultado
@@ -583,21 +588,26 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
             estado = av.bloqueio === 'sem_custo' || av.bloqueio === 'dados' ? 'fora_dados' : 'fora_prejuizo'
           }
         }
-        if (estado === 'incluido') { totais.incluidos++; totais.lucro_previsto = r2(totais.lucro_previsto + k.lucro); if (k.situacao === 'prejuizo') totais.prejuizo_autorizado++ }
+        if (estado === 'incluido') { totais.incluidos++; totais.lucro_previsto = r2(totais.lucro_previsto + k.lucro); if (k.lucro < 0) { totais.prejuizo_autorizado++; totais.prejuizo_total = r2(totais.prejuizo_total - k.lucro) } }
         else if (bloqueio === 'margem_minima') totais.fora_margem++
+        else if (bloqueio === 'prejuizo_limite') totais.fora_limite++
         else if (bloqueio === 'sem_custo') totais.fora_custo++
         else if (estado === 'fora_prejuizo') totais.fora_prejuizo++
         else if (estado === 'fora_dados') totais.fora_dados++
         else totais.inelegiveis++
         return { lote_id: lote.id, empresa_id: empresaId, conta_id: conta.id, item_id: c.item_id, sku: c.sku || null, titulo: c.titulo || null,
           preco_original: k ? k.preco_original : null, desconto_pct: k ? k.desconto_pct : null, preco_promocional: k ? k.preco_promocional : null,
-          calculo: k ? { ...k, conferencia: c.conferencia || null } : null, origem_desconto: c.origem_desconto || null, prejuizo_autorizado: !!c.prejuizo_autorizado, estado, motivo, tentativas: 0, atualizado_em: agoraIso() }
+          calculo: k ? { ...k, conferencia: c.conferencia || null } : null, origem_desconto: c.origem_desconto || null,
+          // incluído com prejuízo = dentro do limite máximo, sujeito à confirmação explícita do lote
+          prejuizo_autorizado: estado === 'incluido' ? k.lucro < 0 : !!c.prejuizo_autorizado, estado, motivo, tentativas: 0, atualizado_em: agoraIso() }
       })
       const { error: e2 } = await sb.from('promocoes_lote_itens').insert(linhas)
       if (e2) throw falhaBanco(e2, 'gravar os itens do lote')
       await sb.from('promocoes_lotes').update({ totais, atualizado_em: agoraIso() }).eq('id', lote.id).eq('empresa_id', empresaId)
     }
     const hash = await hashDoLote(empresaId, lote.id)
+    const lim = avaliarLimiteLote(totais.prejuizo_total, limites)
+    totais.bloqueio_lote = lim.aprovado ? null : lim.motivo // pronto para ver, mas a confirmação é recusada
     const estado = totais.incluidos > 0 ? 'pronto' : 'sem_itens'
     await sb.from('promocoes_lotes').update({ estado, totais, itens_hash: hash, atualizado_em: agoraIso() }).eq('id', lote.id).eq('empresa_id', empresaId)
     return { estado, totais }
@@ -617,7 +627,8 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
 
   function publicoLote(l) {
     return l ? { id: l.id, conta_id: l.conta_id, estado: l.estado, modalidade: l.modalidade, desconto_geral: num(l.desconto_geral), inicio: l.inicio, fim: l.fim,
-      totais: l.totais || {}, comando_id: l.comando_id || null, criado_por: l.usuario_id, criado_em: l.criado_em, atualizado_em: l.atualizado_em, erro: l.erro || null } : null
+      totais: l.totais || {}, comando_id: l.comando_id || null, criado_por: l.usuario_id, criado_em: l.criado_em, atualizado_em: l.atualizado_em, erro: l.erro || null,
+      itens_hash: l.itens_hash || null, pausado: !!(l.totais && l.totais.pausado) } : null
   }
 
   // lote + contagem por estado (painel de andamento). Se a Central já simulou/recusou, o lote acompanha.
@@ -630,10 +641,10 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
       const { data: c } = await sb.from('comandos').select('id, estado, aprovado_por, aprovado_em, concluido_em, erro').eq('id', l.comando_id).eq('empresa_id', empresaId).maybeSingle()
       comando = c || null
       const mapa = { simulado: 'simulado', recusado: 'recusado', cancelado: 'cancelado', expirado: 'cancelado', falhou: 'falhou' }
-      if (c && mapa[c.estado] && l.estado === 'aguardando_aprovacao') {
+      if (c && mapa[c.estado] && ['aguardando_aprovacao', 'pronto'].includes(l.estado)) {
         const novo = mapa[c.estado]
         if (novo === 'simulado') await sb.from('promocoes_lote_itens').update({ estado: 'simulado', atualizado_em: agoraIso() }).eq('lote_id', l.id).eq('empresa_id', empresaId).eq('estado', 'incluido')
-        const { data: up } = await sb.from('promocoes_lotes').update({ estado: novo, atualizado_em: agoraIso() }).eq('id', l.id).eq('empresa_id', empresaId).eq('estado', 'aguardando_aprovacao').select('*')
+        const { data: up } = await sb.from('promocoes_lotes').update({ estado: novo, atualizado_em: agoraIso() }).eq('id', l.id).eq('empresa_id', empresaId).eq('estado', l.estado).select('*')
         lote = (Array.isArray(up) ? up[0] : up) || { ...l, estado: novo }
       }
     }
@@ -647,11 +658,12 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
     return { lote: publicoLote(lote), comando, contagem, total, percentual: total ? Math.round(finalizados / total * 100) : 0 }
   }
 
-  async function itensDoLote(empresaId, loteId, { pagina = 1, estado = null } = {}) {
+  async function itensDoLote(empresaId, loteId, { pagina = 1, estado = null, prejuizo = null } = {}) {
     const p = Math.max(parseInt(pagina, 10) || 1, 1)
     let q = sb.from('promocoes_lote_itens').select('item_id, sku, titulo, preco_original, desconto_pct, preco_promocional, calculo, origem_desconto, prejuizo_autorizado, estado, motivo, tentativas, erro, resposta', { count: 'exact' })
       .eq('lote_id', loteId).eq('empresa_id', empresaId)
     if (estado) q = q.eq('estado', String(estado))
+    if (prejuizo === '1' || prejuizo === true) q = q.eq('estado', 'incluido').eq('prejuizo_autorizado', true)
     const { data, error, count } = await q.order('item_id', { ascending: true }).range((p - 1) * 100, p * 100 - 1)
     if (error) throw falhaBanco(error, 'ler os itens do lote')
     return { itens: data || [], total: count || 0, pagina: p }
@@ -769,11 +781,77 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
     return null
   }
 
-  // marca o lote como enviado para aprovação (chamado depois que a Central criou o pedido)
+  // liga o lote ao pedido registrado na Central (auditoria). Execução real: o executor já cuida do lote (não mexe aqui).
   async function vincularComando(empresaId, loteId, comando) {
-    const novo = comando.estado === 'aguardando_aprovacao' ? 'aguardando_aprovacao' : (comando.estado === 'recusado' ? 'recusado' : comando.estado)
-    const { error } = await sb.from('promocoes_lotes').update({ comando_id: comando.id, estado: novo, erro: comando.erro || null, atualizado_em: agoraIso() }).eq('id', loteId).eq('empresa_id', empresaId).eq('estado', 'pronto')
+    const mapa = { aguardando_aprovacao: 'aguardando_aprovacao', recusado: 'recusado', simulado: 'simulado', cancelado: 'cancelado', expirado: 'cancelado', falhou: 'falhou' }
+    const campos = { comando_id: comando.id, atualizado_em: agoraIso(), ...(mapa[comando.estado] ? { estado: mapa[comando.estado], erro: comando.erro || null } : {}) }
+    const { error } = await sb.from('promocoes_lotes').update(campos).eq('id', loteId).eq('empresa_id', empresaId).eq('estado', 'pronto')
     if (error) throw falhaBanco(error, 'vincular o lote à Central')
+    if (comando.estado === 'simulado') await sb.from('promocoes_lote_itens').update({ estado: 'simulado', atualizado_em: agoraIso() }).eq('lote_id', loteId).eq('empresa_id', empresaId).eq('estado', 'incluido')
+  }
+
+  // ── CONFIRMAÇÃO do envio (o usuário clicou em "Confirmar") — tudo conferido NO SERVIDOR ──────────────────────
+  //   • o lote é o mesmo que a tela mostrou (impressão digital dos anúncios, preços e descontos);
+  //   • prejuízo somado do lote dentro do limite máximo — senão BLOQUEADO (nenhuma confirmação libera);
+  //   • há anúncio com prejuízo → exige a confirmação EXPLÍCITA do prejuízo (aceito_prejuizo = true), senão devolve
+  //     o alerta com os valores e o motivo;
+  //   • conferência ao vivo no Mercado Livre (preço, status, frete, campanhas, custos e imposto de agora).
+  async function alertaPrejuizo(empresaId, loteId) {
+    const itens = []
+    for (let pagina = 0; ; pagina++) {
+      const { data, error } = await sb.from('promocoes_lote_itens').select('item_id, titulo, preco_original, desconto_pct, preco_promocional, calculo, prejuizo_autorizado').eq('lote_id', loteId).eq('empresa_id', empresaId).eq('estado', 'incluido').order('item_id', { ascending: true }).range(pagina * 1000, pagina * 1000 + 999)
+      if (error) throw falhaBanco(error, 'ler o lote')
+      for (const i of data || []) if (i.calculo && i.calculo.lucro < 0) itens.push(i)
+      if (!data || data.length < 1000) break
+    }
+    const total = prejuizoTotal(itens.map((i) => i.calculo))
+    return { total, quantidade: itens.length,
+      itens: itens.slice(0, 50).map((i) => ({ anuncio: i.item_id, titulo: i.titulo, preco: i.preco_original, desconto_pct: i.desconto_pct, preco_promocional: i.preco_promocional,
+        custo: i.calculo.custo_produto, lucro: i.calculo.lucro, margem_pct: i.calculo.margem_pct,
+        motivo: `com ${i.desconto_pct}% de desconto, o preço de R$ ${i.preco_promocional} não cobre custo, taxas, frete e impostos (resultado R$ ${i.calculo.lucro})` })) }
+  }
+  async function validarConfirmacao(empresaId, loteId, { itens_hash: hashTela, aceito_prejuizo: aceito } = {}) {
+    const lote = await lerLote(empresaId, loteId)
+    if (!lote) throw erro('Lote não encontrado.', 404)
+    if (lote.estado !== 'pronto') throw erro(`Este lote não está pronto para confirmar (situação: ${lote.estado}).`, 409, { lote_id: lote.id })
+    if (typeof hashTela !== 'string' || !hashTela || hashTela !== lote.itens_hash || hashTela !== await hashDoLote(empresaId, lote.id)) {
+      throw erro('O lote mudou desde que a tela foi aberta. Atualize e confira os valores antes de confirmar.', 409, { lote_id: lote.id })
+    }
+    const alerta = await alertaPrejuizo(empresaId, lote.id)
+    const lim = avaliarLimiteLote(alerta.total)
+    if (!lim.aprovado) throw erro(lim.motivo, 409, { bloqueado: true, prejuizo: alerta, lote_id: lote.id })
+    if (alerta.quantidade > 0 && aceito !== true) {
+      throw erro(`Atenção: ${alerta.quantidade} anúncio(s) deste lote terão PREJUÍZO (total R$ ${alerta.total.toFixed(2).replace('.', ',')}). Confira os valores e confirme o prejuízo para continuar.`, 409, { pede_confirmacao_prejuizo: true, prejuizo: alerta, lote_id: lote.id })
+    }
+    await conferirLoteParaEnvio(empresaId, lote.id) // ao vivo no ML (cancela o lote se algo mudou)
+    return { lote, prejuizo: alerta }
+  }
+
+  // ── PAUSA do envio de um lote (sem SQL novo: marca dentro de totais) ────────────────────────────────────────
+  async function marcarPausa(empresaId, loteId, usuario, pausar) {
+    const lote = await lerLote(empresaId, loteId)
+    if (!lote) throw erro('Lote não encontrado.', 404)
+    if (lote.estado !== 'executando') throw erro('Este lote não está em envio.', 409)
+    const totais = { ...(lote.totais || {}) }
+    if (pausar) totais.pausado = { por: usuario.id, em: agoraIso() }
+    else { if (totais.pausado) totais.pausa_anterior = { ...totais.pausado, retomado_por: usuario.id, retomado_em: agoraIso() }; delete totais.pausado }
+    const { error } = await sb.from('promocoes_lotes').update({ totais, atualizado_em: agoraIso() }).eq('id', lote.id).eq('empresa_id', empresaId).eq('estado', 'executando')
+    if (error) throw falhaBanco(error, pausar ? 'pausar o envio' : 'retirar a pausa')
+    log(`[PROMOCOES][auditoria] lote ${lote.id}: envio ${pausar ? 'PAUSADO' : 'retomado'} por ${usuario.id}`)
+    return { ...lote, totais }
+  }
+  // parar agora? (pausa do lote OU pausa geral da Central). Conferido no máximo a cada 1,5 s durante o envio.
+  function criarVerificadorDePausa(empresaId, loteId) {
+    let ate = 0, ultimo = false
+    return async () => {
+      if (Date.now() < ate) return ultimo
+      const [{ data: l }, { data: emp }] = await Promise.all([
+        sb.from('promocoes_lotes').select('totais').eq('id', loteId).eq('empresa_id', empresaId).maybeSingle(),
+        sb.from('comandos_empresa').select('pausa_geral').eq('empresa_id', empresaId).maybeSingle()])
+      ultimo = !!(l && l.totais && l.totais.pausado) || !!(emp && emp.pausa_geral === true)
+      ate = Date.now() + 1500
+      return ultimo
+    }
   }
 
   async function lerLote(empresaId, loteId) {
@@ -795,19 +873,22 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
     return c
   }
   async function executarLoteDoComando(empresaId, comando) {
-    const { data: l, error } = await sb.from('promocoes_lotes').select('*').eq('empresa_id', empresaId).eq('comando_id', comando.id).maybeSingle()
+    const loteId = comando.parametros && comando.parametros.lote_id
+    const { data: l, error } = await sb.from('promocoes_lotes').select('*').eq('empresa_id', empresaId).eq('id', loteId).maybeSingle()
     if (error) throw falhaBanco(error, 'ler o lote do pedido')
     if (!l) throw erro('Lote do pedido não encontrado.', 404)
-    if (!['aguardando_aprovacao', 'executando'].includes(l.estado)) throw erro(`Lote em situação "${l.estado}": não é enviado.`, 409)
+    if (l.comando_id && l.comando_id !== comando.id) throw erro('Este lote pertence a outro pedido: nada foi enviado.', 409)
+    if (!['pronto', 'aguardando_aprovacao', 'executando'].includes(l.estado)) throw erro(`Lote em situação "${l.estado}": não é enviado.`, 409)
     const conta = await contaML(empresaId, l.conta_id)
     let lote = l
-    if (l.estado === 'aguardando_aprovacao') {
-      // o lote enviado é EXATAMENTE o aprovado: impressão digital da prévia = itens do lote agora
-      const hashPrevia = comando.previa && comando.previa.lote && comando.previa.lote.itens_hash
-      if (!hashPrevia || hashPrevia !== await hashDoLote(empresaId, l.id)) throw erro('O lote não confere com a prévia aprovada: nada foi enviado.', 409)
-      const { data: up, error: e1 } = await sb.from('promocoes_lotes').update({ estado: 'executando', atualizado_em: agoraIso() }).eq('id', l.id).eq('empresa_id', empresaId).eq('estado', 'aguardando_aprovacao').select('*')
+    if (l.estado !== 'executando') {
+      // o lote enviado é EXATAMENTE o confirmado: impressão digital confirmada = itens do lote agora
+      const hashConfirmado = (comando.parametros && comando.parametros.itens_hash) || (comando.previa && comando.previa.lote && comando.previa.lote.itens_hash)
+      if (!hashConfirmado || hashConfirmado !== await hashDoLote(empresaId, l.id)) throw erro('O lote não confere com o que foi confirmado: nada foi enviado.', 409)
+      const { data: up, error: e1 } = await sb.from('promocoes_lotes').update({ estado: 'executando', comando_id: comando.id, atualizado_em: agoraIso() }).eq('id', l.id).eq('empresa_id', empresaId).eq('estado', l.estado).select('*')
       if (e1) throw falhaBanco(e1, 'iniciar o envio do lote')
-      lote = (Array.isArray(up) ? up[0] : up) || { ...l, estado: 'executando' }
+      lote = Array.isArray(up) ? up[0] : up
+      if (!lote) throw erro('O lote mudou de situação ao iniciar o envio: nada foi enviado.', 409)
       const { error: e2 } = await sb.from('promocoes_lote_itens').update({ estado: 'pendente', atualizado_em: agoraIso() }).eq('lote_id', l.id).eq('empresa_id', empresaId).eq('estado', 'incluido')
       if (e2) throw falhaBanco(e2, 'marcar os anúncios para envio')
       log(`[PROMOCOES] lote ${l.id}: envio REAL ao Mercado Livre iniciado (pedido ${comando.id})`)
@@ -817,9 +898,9 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
       await sb.from('promocoes_lote_itens').update({ estado: 'pendente', atualizado_em: agoraIso() }).eq('lote_id', l.id).eq('empresa_id', empresaId).eq('estado', 'enviando')
       log(`[PROMOCOES] lote ${l.id}: retomando envio (pedido ${comando.id})`)
     }
-    await executor.executar(lote, conta)
+    await executor.executar(lote, conta, { deveParar: criarVerificadorDePausa(empresaId, l.id) })
     const c = await contarEstados(empresaId, l.id)
-    if (c.pendente || c.enviando) throw erro('Envio interrompido: ainda há anúncios pendentes (será retomado).', 503)
+    if (c.pendente || c.enviando) throw erro('Envio PAUSADO ou interrompido: os anúncios que faltam continuam pendentes (retome para terminar).', 503)
     const total = c.ativado + c.rejeitado + c.erro
     const final = total > 0 && c.ativado === total ? 'concluido' : c.ativado > 0 ? 'parcial' : 'falhou'
     const resultado = { total, ativados: c.ativado, rejeitados: c.rejeitado, erros: c.erro }
@@ -828,9 +909,9 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
     return { lote_id: l.id, ...resultado, mensagem: `Enviado ao Mercado Livre: ${c.ativado} de ${total} anúncio(s) com desconto ativado${c.rejeitado ? `; ${c.rejeitado} recusado(s) pelo ML` : ''}${c.erro ? `; ${c.erro} com erro` : ''}.` }
   }
   async function lotesEmExecucao() {
-    const { data, error } = await sb.from('promocoes_lotes').select('id, empresa_id, comando_id').eq('estado', 'executando').limit(50)
+    const { data, error } = await sb.from('promocoes_lotes').select('id, empresa_id, comando_id, totais').eq('estado', 'executando').limit(50)
     if (error) throw falhaBanco(error, 'listar os lotes em envio')
-    return (data || []).filter((l) => l.comando_id)
+    return (data || []).filter((l) => l.comando_id && !(l.totais && l.totais.pausado)) // pausado só volta pela mão de alguém
   }
 
   async function cancelarLote(empresaId, loteId) {
@@ -843,7 +924,7 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
 
   return { contas, contaML, iniciarSincronizacao, situacaoSincronizacao, pesquisar, selecionar, gravarRascunho, ajustarItem, calcular,
     prepararLote, situacaoLote, itensDoLote, historico, campanhas, vincularComando, lerLote, cancelarLote, hashDoLote, conferirLoteParaEnvio, resumoSelecao,
-    executarLoteDoComando, lotesEmExecucao, FILTROS }
+    executarLoteDoComando, lotesEmExecucao, validarConfirmacao, alertaPrejuizo, marcarPausa, FILTROS }
 }
 
 module.exports = { criarServicoPromocoes, textoBusca, validarDesconto, estoqueDisponivel, FILTROS, FILTROS_ESTOQUE, DIAS_MAX_DESCONTO_PROPRIO }

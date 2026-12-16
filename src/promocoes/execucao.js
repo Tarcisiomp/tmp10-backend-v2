@@ -1,8 +1,8 @@
 // CENTRAL DE PROMOÇÕES — executor de lote (envio REAL ao Mercado Livre).
 //
-// ATENÇÃO: este executor NÃO está ligado a nenhuma rota nem rotina. Pela regra atual da Central de Comandos
-// (Etapa 1.0), toda alteração termina em SIMULAÇÃO. Ligar o envio real exige a autorização explícita do Tarcisio
-// e uma mudança na Central (modo de execução real para 'promocoes.ativar'), feita numa etapa própria.
+// Chamado SÓ depois da confirmação explícita do usuário, pelo pedido 'promocoes.ativar' da Central de Comandos, com o
+// servidor em PROMOCOES_EXECUCAO_REAL=1 e a ação em modo "ativo". Respeita a PAUSA (do lote ou geral da Central):
+// pausado, para antes do próximo anúncio e deixa o resto 'pendente'.
 //
 // Regras que ele já cumpre (testadas com o ML simulado):
 //   • processa em blocos, com concorrência limitada e pausa (limites da API);
@@ -38,7 +38,8 @@ function criarExecutor({ sb, ml, log = console.log, concorrencia = 3, pausaMs = 
     return cls.ativas.some((a) => a.tipo_ml === 'PRICE_DISCOUNT' && a.preco !== null && Math.abs(a.preco - Number(item.preco_promocional)) < 0.005)
   }
 
-  async function processarItem(lote, conta, item) {
+  async function processarItem(lote, conta, item, deveParar = null) {
+    if (deveParar && await deveParar()) return 'pausado' // nada é tirado de 'pendente'
     const linha = await pegar(lote, item)
     if (!linha) return 'ja_processado'
     const tentativa = (linha.tentativas || 0) + 1
@@ -65,13 +66,14 @@ function criarExecutor({ sb, ml, log = console.log, concorrencia = 3, pausaMs = 
   }
 
   // Executa (ou retoma) o lote. Só itens 'pendente' são enviados; o resto fica como está.
-  async function executar(lote, conta) {
+  async function executar(lote, conta, { deveParar = null } = {}) {
     if (String(conta.empresa_id) !== String(lote.empresa_id) || String(conta.id) !== String(lote.conta_id)) throw new Error('Conta não pertence ao lote.')
     for (let rodada = 0; rodada < MAX_TENTATIVAS; rodada++) {
+      if (deveParar && await deveParar()) break
       const { data: pend, error } = await sb.from('promocoes_lote_itens').select('item_id, preco_promocional, tentativas, calculo, prejuizo_autorizado').eq('lote_id', lote.id).eq('empresa_id', lote.empresa_id).eq('estado', 'pendente').order('item_id', { ascending: true }).limit(5000)
       if (error) throw new Error('não foi possível ler os pendentes')
       if (!pend || !pend.length) break
-      await emLotes(pend, (it) => processarItem(lote, conta, it), { concorrencia, pausaMs, esperar: ml.esperar })
+      await emLotes(pend, (it) => processarItem(lote, conta, it, deveParar), { concorrencia, pausaMs, esperar: ml.esperar })
     }
   }
 

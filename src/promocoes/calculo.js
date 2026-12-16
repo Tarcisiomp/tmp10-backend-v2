@@ -113,9 +113,27 @@ function recalcularComCustosAtuais(salvo, { produto, impostoPct, margemMinimaPct
 //   1) custo ausente → bloqueado ("Bloqueado: custo do produto não cadastrado.")
 //   2) outro dado faltando → bloqueado
 //   3) margem abaixo da mínima configurada → bloqueado (a autorização de prejuízo NÃO libera a margem mínima)
-//   4) prejuízo sem autorização registrada → bloqueado
+//   4) prejuízo ACIMA DO LIMITE MÁXIMO por anúncio (servidor) → bloqueado SEMPRE (nenhuma confirmação libera)
+//   5) prejuízo dentro do limite e ainda não confirmado → fica de fora até a confirmação explícita no envio do lote
 //   Margem IGUAL à mínima é aprovada (regra: margem ≥ mínima). A comparação usa a margem com 2 casas, a mesma da tela.
-function avaliarBloqueio(calculo, { margemMinimaPct = null, prejuizoAutorizado = false } = {}) {
+//
+// LIMITES MÁXIMOS DE PREJUÍZO (definidos só no servidor; a tela não muda):
+//   PROMOCOES_PREJUIZO_MAX_ITEM_PCT — prejuízo máximo por anúncio, em % do preço promocional (padrão 10)
+//   PROMOCOES_PREJUIZO_MAX_LOTE     — prejuízo máximo somado do lote, em R$ (padrão 200)
+// Use 0 para não aceitar prejuízo nenhum.
+function limitesPrejuizo(env = process.env) {
+  const n = (v, padrao) => (v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : padrao)
+  return { maxItemPct: n(env.PROMOCOES_PREJUIZO_MAX_ITEM_PCT, 10), maxLote: n(env.PROMOCOES_PREJUIZO_MAX_LOTE, 200) }
+}
+// prejuízo somado (positivo, em R$) de uma lista de cálculos
+function prejuizoTotal(calculos) { return r2((calculos || []).reduce((t, k) => t + (k && k.lucro < 0 ? -k.lucro : 0), 0)) }
+// o lote passa no limite máximo de prejuízo somado?
+function avaliarLimiteLote(totalPrejuizo, limites = limitesPrejuizo()) {
+  if (totalPrejuizo > limites.maxLote + 1e-9) return { aprovado: false, motivo: `Bloqueado: o prejuízo somado do lote (R$ ${brlTxt(totalPrejuizo)}) passa do limite máximo de R$ ${brlTxt(limites.maxLote)}. Reduza os descontos ou retire anúncios com prejuízo.` }
+  return { aprovado: true, motivo: null }
+}
+function brlTxt(v) { return Number(v).toFixed(2).replace('.', ',') }
+function avaliarBloqueio(calculo, { margemMinimaPct = null, prejuizoAutorizado = false, limites = limitesPrejuizo() } = {}) {
   if (!calculo) return { aprovado: false, bloqueio: 'dados', motivo: 'Bloqueado: cálculo indisponível.' }
   if (calculo.custo_ausente || calculo.custo_produto === null || !(Number(calculo.custo_produto) > 0)) {
     const semVinculo = (calculo.pendencias || []).some((p) => /sem produto vinculado/.test(p))
@@ -128,8 +146,11 @@ function avaliarBloqueio(calculo, { margemMinimaPct = null, prejuizoAutorizado =
   if (min !== null && calculo.margem_pct < min) {
     return { aprovado: false, bloqueio: 'margem_minima', motivo: `Bloqueado: margem de ${fmtPct(calculo.margem_pct)} abaixo da mínima de ${fmtPct(min)}.` }
   }
+  if (calculo.lucro < 0 && -calculo.margem_pct > limites.maxItemPct + 1e-9) {
+    return { aprovado: false, bloqueio: 'prejuizo_limite', motivo: `Bloqueado: prejuízo de R$ ${brlTxt(-calculo.lucro)} (${fmtPct(-calculo.margem_pct)} do preço) acima do limite máximo de ${fmtPct(limites.maxItemPct)} por anúncio.` }
+  }
   if (calculo.lucro < 0 && !prejuizoAutorizado) {
-    return { aprovado: false, bloqueio: 'prejuizo', motivo: `Bloqueado: prejuízo de R$ ${calculo.lucro.toFixed(2).replace('.', ',')} sem autorização.` }
+    return { aprovado: false, bloqueio: 'prejuizo', motivo: `Prejuízo de R$ ${brlTxt(-calculo.lucro)} (${fmtPct(-calculo.margem_pct)} do preço): só é enviado se você confirmar o prejuízo no envio do lote.` }
   }
   return { aprovado: true, bloqueio: null, motivo: null }
 }
@@ -146,4 +167,4 @@ function tarifaDaResposta(resposta, listingTypeId) {
   return { percentual, fixa: num(d.fixed_fee) || 0, adicional: num(d.financing_add_on_fee) || 0 }
 }
 
-module.exports = { calcularItem, tarifaDaResposta, precoComDesconto, r2, avaliarBloqueio, recalcularComCustosAtuais, MSG_SEM_CUSTO }
+module.exports = { calcularItem, tarifaDaResposta, precoComDesconto, r2, avaliarBloqueio, recalcularComCustosAtuais, MSG_SEM_CUSTO, limitesPrejuizo, prejuizoTotal, avaliarLimiteLote }

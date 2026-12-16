@@ -15,7 +15,7 @@ const PROIBIDO = /token|senha|password|secret|segredo|pin|authorization|cookie|a
 
 function erro(msg, status = 400) { return Object.assign(new Error(msg), { status }) }
 // regra única de aprovação da Central de Promoções (margem mínima, custo, prejuízo) — usada na prévia de 'promocoes.ativar'
-const { avaliarBloqueio } = require('../promocoes/calculo')
+const { avaliarBloqueio, prejuizoTotal, avaliarLimiteLote } = require('../promocoes/calculo')
 
 // Validação declarativa: só os campos declarados; tipos e limites conferidos; nada de campo "esperto".
 function validarParametros(acao, campos, entrada) {
@@ -153,31 +153,42 @@ const ACOES = {
     }
   },
 
-  // Central de Promoções: ativar o LOTE preparado em /promocoes (src/promocoes). O lote já foi revalidado no Mercado
-  // Livre pelo backend; a prévia mostra o que será enviado e leva a impressão digital (hash) dos itens, então quem
-  // aprova com o PIN aprova exatamente aquele lote. Execução REAL (desconto próprio PRICE_DISCOUNT no Mercado Livre) só
-  // com o servidor em PROMOCOES_EXECUCAO_REAL=1 e a ação em modo "ativo"; senão a aprovação termina em SIMULAÇÃO.
+  // Central de Promoções: ativar o LOTE preparado em /promocoes (src/promocoes). SEM PIN e SEM segunda pessoa: o pedido
+  // só nasce depois que o usuário CONFIRMA na tela (o servidor confere a impressão digital do lote que ele viu, o limite
+  // máximo de prejuízo e, havendo prejuízo, a confirmação explícita dele). A prévia confere tudo de novo e recusa o que
+  // passar de qualquer trava. Execução REAL (desconto próprio PRICE_DISCOUNT) só com PROMOCOES_EXECUCAO_REAL=1 e a ação
+  // em modo "ativo"; senão, SIMULAÇÃO. Quem confirmou fica no pedido (auditoria).
   'promocoes.ativar': {
-    rotulo: 'Ativar promoções (lote da Central de Promoções)', risco: 'marketplace', exigeAprovacao: true, consulta: false, execucaoReal: true,
+    rotulo: 'Ativar promoções (lote da Central de Promoções)', risco: 'marketplace', exigeAprovacao: false, consulta: false, execucaoReal: true,
     // o servidor permite execução real? (variável PROMOCOES_EXECUCAO_REAL=1 — o executor é registrado pela Central de Promoções)
     podeExecutarReal: ({ servicos }) => !!(servicos && servicos.promocoes && servicos.promocoes.execucaoRealLigada()),
     // envia o lote aprovado ao Mercado Livre (executor com retomada sem duplicar) e devolve o resumo do resultado
     async executar({ empresaId, comando, servicos }) { return servicos.promocoes.executarLoteDoComando(empresaId, comando) },
-    campos: { lote_id: { tipo: 'uuid', obrigatorio: true, rotulo: 'lote' } },
+    campos: { lote_id: { tipo: 'uuid', obrigatorio: true, rotulo: 'lote' },
+      itens_hash: { tipo: 'texto', obrigatorio: true, rotulo: 'impressão digital do lote confirmado', max: 64, formato: /^[0-9a-f]{64}$/ },
+      aceito_prejuizo: { tipo: 'opcao', opcoes: ['sim', 'nao'], padrao: 'nao', rotulo: 'confirmação do prejuízo' } },
     async previa({ sb, empresaId, parametros }) {
       const { data: l, error } = await sb.from('promocoes_lotes').select('id, conta_id, estado, modalidade, desconto_geral, inicio, fim, totais, itens_hash, margem_minima').eq('id', parametros.lote_id).eq('empresa_id', empresaId).maybeSingle()
       if (error) throw erro('Não foi possível ler o lote agora.', 500)
       if (!l) throw erro('Lote não encontrado nesta empresa.', 404)
-      if (l.estado !== 'pronto') throw erro(`Este lote não está pronto para aprovação (situação: ${l.estado}).`, 409)
+      if (l.estado !== 'pronto') throw erro(`Este lote não está pronto para envio (situação: ${l.estado}).`, 409)
+      if (parametros.itens_hash !== l.itens_hash) throw erro('O lote confirmado não confere com o lote atual: nada será enviado.', 409)
       const conta = await contaDaEmpresa(sb, empresaId, l.conta_id)
-      // defesa extra: nenhum item incluído pode estar bloqueado pela regra única (margem mínima, custo, prejuízo)
+      // defesa extra: nenhum item incluído pode estar bloqueado pela regra única (margem mínima, custo, limite de prejuízo)
+      const calculosIncluidos = []
       for (let pagina = 0; ; pagina++) {
         const { data: inc, error: e0 } = await sb.from('promocoes_lote_itens').select('item_id, calculo, prejuizo_autorizado').eq('lote_id', l.id).eq('empresa_id', empresaId).eq('estado', 'incluido').order('item_id', { ascending: true }).range(pagina * 1000, pagina * 1000 + 999)
         if (e0) throw erro('Não foi possível conferir os itens do lote agora.', 500)
         const ruim = (inc || []).find((i) => !avaliarBloqueio(i.calculo, { margemMinimaPct: l.margem_minima, prejuizoAutorizado: !!i.prejuizo_autorizado }).aprovado)
         if (ruim) throw erro(`Lote recusado: o anúncio ${ruim.item_id} não passa na validação final (${avaliarBloqueio(ruim.calculo, { margemMinimaPct: l.margem_minima, prejuizoAutorizado: !!ruim.prejuizo_autorizado }).motivo}).`, 409)
+        calculosIncluidos.push(...(inc || []).map((i) => i.calculo))
         if (!inc || inc.length < 1000) break
       }
+      // limite máximo de prejuízo somado do lote (nenhuma confirmação libera) e confirmação explícita do prejuízo
+      const perda = prejuizoTotal(calculosIncluidos)
+      const lim = avaliarLimiteLote(perda)
+      if (!lim.aprovado) throw erro(`Lote recusado: ${lim.motivo}`, 409)
+      if (perda > 0 && parametros.aceito_prejuizo !== 'sim') throw erro('Lote recusado: há anúncio com prejuízo e o prejuízo não foi confirmado.', 409)
       const t = l.totais || {}
       const { data: amostra, error: e2 } = await sb.from('promocoes_lote_itens').select('item_id, titulo, preco_original, desconto_pct, preco_promocional, prejuizo_autorizado, calculo')
         .eq('lote_id', l.id).eq('empresa_id', empresaId).eq('estado', 'incluido').order('item_id', { ascending: true }).limit(20)
@@ -187,9 +198,10 @@ const ACOES = {
       return {
         previa: { tipo: 'alteracao',
           resumo: `Desconto próprio em ${t.incluidos || 0} anúncio(s) da conta ${conta.nickname}, de ${l.inicio} a ${l.fim}` +
-            `${t.prejuizo_autorizado ? ` — ${t.prejuizo_autorizado} com PREJUÍZO autorizado` : ''}; fora do lote: ${(t.fora_prejuizo || 0) + (t.fora_dados || 0) + (t.inelegiveis || 0) + (t.fora_margem || 0) + (t.fora_custo || 0)}` +
+            `${t.prejuizo_autorizado ? ` — ${t.prejuizo_autorizado} com PREJUÍZO confirmado (R$ ${String(perda.toFixed(2)).replace('.', ',')})` : ''}; fora do lote: ${(t.fora_prejuizo || 0) + (t.fora_limite || 0) + (t.fora_dados || 0) + (t.inelegiveis || 0) + (t.fora_margem || 0) + (t.fora_custo || 0)}` +
             `${t.fora_margem ? ` (${t.fora_margem} abaixo da margem mínima)` : ''}${t.fora_custo ? ` (${t.fora_custo} sem custo cadastrado)` : ''}`,
           conta: { id: conta.id, apelido: conta.nickname, plataforma: conta.platform }, lote: { id: l.id, itens_hash: l.itens_hash, totais: t, modalidade: l.modalidade },
+          confirmacao: { itens_hash: parametros.itens_hash, prejuizo_confirmado: parametros.aceito_prejuizo === 'sim', prejuizo_total: perda },
           antes: { promocao: 'sem desconto próprio' }, depois: { amostra: (amostra || []).map(linha), lucro_previsto_total: t.lucro_previsto } },
         itens: []
       }
