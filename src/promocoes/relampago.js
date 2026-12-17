@@ -173,6 +173,10 @@ function criarRelampago({ sb, ml, servico, log = console.log, agora = () => Date
     r.preco_oferta = p.preco
     const precoBase = num(aberto.preco_original) || num(vivo.original_price) || num(vivo.price)
     if (!(precoBase > p.preco)) { r.motivo = `o preço da oferta (R$ ${p.preco}) não é menor que o preço do anúncio (R$ ${precoBase})`; return r }
+    // o comprador tem que ver um preço MENOR que o de agora: anúncio já com outro desconto ativo pode estar vendendo
+    // abaixo do preço da oferta (visto em 17/12/2026: vendendo a R$ 206,99 e oferta calculada a R$ 207,00)
+    const precoVenda = num(vivo.price)
+    if (precoVenda !== null && !(p.preco < precoVenda)) { r.motivo = `o preço da oferta (R$ ${p.preco}) não é menor que o preço de venda atual (R$ ${precoVenda}) — o anúncio já está com outro desconto`; return r }
     r.desconto_pct = r2((1 - p.preco / precoBase) * 100)
     const est = estoqueAReservar({ disponivel: estoqueDoAnuncio(vivo), estoqueMax: num(cfg.estoque_max) || PADRAO.estoque_max, ofertaMin: aberto.estoque_min, ofertaMax: aberto.estoque_max })
     if (est.estoque === null) { r.motivo = est.motivo; return r }
