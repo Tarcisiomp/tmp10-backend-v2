@@ -62,6 +62,7 @@ function criarML({ falhaPost = {} } = {}) {
     esperar: async () => {},
     campanhasDaConta: async () => ({ results: [{ id: 'LGH-MLB1000', type: 'LIGHTNING', status: 'started' }, { id: 'P-MLB9', type: 'DEAL' }] }),
     itensDaCampanha: async (c, id, tipo, { searchAfter }) => {
+      if (tipo === 'DEAL') return { results: [], paging: {} } // campanha DEAL sem convidados neste cenário
       assert.equal(tipo, 'LIGHTNING')
       const ids = Object.keys(CATALOGO)
       return searchAfter ? { results: ids.slice(4).map((i) => ({ id: i })), paging: {} } : { results: ids.slice(0, 4).map((i) => ({ id: i })), paging: { searchAfter: 'p2' } }
@@ -220,4 +221,74 @@ test('R8 — só avaliar nunca envia, mesmo com o envio real ligado', async () =
   const { r, posts, db } = montar({ real: true })
   const { resumo } = await r.rodada(EMP, CONTA, { enviar: false, origem: 'avaliacao' })
   assert.equal(posts.length, 0); assert.equal(db.promocoes_relampago_adesoes.length, 0); assert.equal(resumo.aprovados, 2)
+})
+
+// ── campanhas do ML (DEAL, SMART, SELLER_CAMPAIGN, SMART_LIGHTNING) ───────────────────────────────────────
+function montarCampanhas({ tipos, real = true } = {}) {
+  const { db, sb } = criarBanco(UNICOS)
+  const posts = []
+  // MLB2000001: R$ 100, custo 20 — convidado para DEAL (faixa 50–90), SMART (R$ 85, ML paga 5%) e campanha da loja (faixa 40–95)
+  // MLB2000002: R$ 100, custo 70 — DEAL a R$ 90 dá prejuízo → fica fora
+  // MLB2000003: R$ 60, custo 10, estoque 30 — SMART_LIGHTNING R$ 50, estoque 5–200 → reserva 30
+  const ANUNCIOS = {
+    MLB2000001: { preco: 100, custo: 20, estoque: 50, promos: [
+      { id: 'P-DEAL1', name: 'Natal', type: 'DEAL', status: 'candidate', original_price: 100, min_discounted_price: 50, max_discounted_price: 90 },
+      { id: 'P-SMART1', name: 'Top', type: 'SMART', status: 'candidate', original_price: 100, price: 85, meli_percentage: 5, seller_percentage: 10, offer_id: 'CANDIDATE-MLB2000001-1' },
+      { id: 'C-LOJA1', name: 'Parados 90d', type: 'SELLER_CAMPAIGN', status: 'candidate', original_price: 100, min_discounted_price: 40, max_discounted_price: 95 },
+      { id: null, type: 'PRICE_DISCOUNT', status: 'candidate', original_price: 100, min_discounted_price: 10, max_discounted_price: 95 }] },
+    MLB2000002: { preco: 100, custo: 70, estoque: 50, promos: [{ id: 'P-DEAL1', name: 'Natal', type: 'DEAL', status: 'candidate', original_price: 100, min_discounted_price: 50, max_discounted_price: 90 }] },
+    MLB2000003: { preco: 60, custo: 10, estoque: 30, promos: [{ id: 'P-SL1', name: 'Relâmpago ML', type: 'SMART_LIGHTNING', status: 'candidate', original_price: 60, price: 50, meli_percentage: 2, seller_percentage: 14.67, offer_id: 'CANDIDATE-MLB2000003-9', stock: { min: 5, max: 200 } }] }
+  }
+  const ativos = new Map()
+  const ml = {
+    esperar: async () => {},
+    campanhasDaConta: async () => ({ results: [{ id: 'P-DEAL1', type: 'DEAL', status: 'started' }, { id: 'P-SMART1', type: 'SMART', status: 'started' }, { id: 'C-LOJA1', type: 'SELLER_CAMPAIGN', status: 'started' }, { id: 'P-SL1', type: 'SMART_LIGHTNING', status: 'started' }, { id: 'P-VELHA', type: 'DEAL', status: 'finished' }] }),
+    itensDaCampanha: async (c, id) => {
+      assert.notEqual(id, 'P-VELHA', 'campanha encerrada não é lida')
+      return { results: Object.keys(ANUNCIOS).filter((i) => ANUNCIOS[i].promos.some((p) => p.id === id)).map((i) => ({ id: i })), paging: {} }
+    },
+    detalhes: async (c, ids) => ids.map((i) => ({ id: i, title: 'Anúncio ' + i, price: ANUNCIOS[i].preco, status: 'active', category_id: 'MLB1', listing_type_id: 'gold_special', available_quantity: ANUNCIOS[i].estoque, shipping: { free_shipping: false } })),
+    promocoesDoItem: async (c, i) => ANUNCIOS[i].promos.map((p) => (ativos.has(`${i}|${p.id}`) ? { ...p, status: 'started' } : p)),
+    participarCampanha: async (c, i, corpo) => { posts.push({ item: i, ...corpo }); ativos.set(`${i}|${corpo.promocaoId}`, true); return { price: corpo.preco, original_price: ANUNCIOS[i].preco } },
+    participarRelampago: async () => { throw new Error('não deveria chamar Relâmpago aqui') }
+  }
+  const servico = criarServicoFalso()
+  servico.apoio.produtosPorItem = async (e, c, ids) => new Map(ids.map((i) => [i, { sku: 'SKU-' + i, custo_produto: ANUNCIOS[i].custo, custo_embalagem: 0.3 }]))
+  const r = criarRelampago({ sb, ml, servico, log: () => {}, agora: () => Date.parse('2026-12-17T15:00:00Z'), execucaoReal: () => real, pausaMs: 0, ...(tipos ? { tipos } : {}) })
+  return { r, db, posts }
+}
+
+test('R9 — campanhas: DEAL e campanha da loja no maior preço da faixa, SMART pelo offer_id com o aporte do ML, SMART_LIGHTNING com estoque; prejuízo fica fora', async () => {
+  const { r, db, posts } = montarCampanhas()
+  const { resumo, avaliados } = await r.rodada(EMP, CONTA, { enviar: true, origem: 'manual', usuario: ADMIN })
+  const ach = (item, tipo) => avaliados.find((a) => a.item_id === item && a.tipo === tipo)
+  assert.equal(ach('MLB2000001', 'DEAL').situacao, 'ativado'); assert.equal(ach('MLB2000001', 'DEAL').preco_oferta, 90)
+  assert.equal(ach('MLB2000001', 'SELLER_CAMPAIGN').preco_oferta, 95, 'campanha da loja: o maior preço aceito')
+  assert.equal(ach('MLB2000001', 'SMART').preco_oferta, 85)
+  assert.equal(ach('MLB2000002', 'DEAL').situacao, 'bloqueado'); assert.match(ach('MLB2000002', 'DEAL').motivo, /prejuízo|abaixo da mínima/)
+  assert.equal(ach('MLB2000003', 'SMART_LIGHTNING').estoque, 30)
+  assert.ok(!avaliados.some((a) => a.tipo === 'PRICE_DISCOUNT'), 'desconto próprio não é automático')
+  const p = Object.fromEntries(posts.map((x) => [x.item + '|' + x.tipo, x]))
+  assert.deepEqual(p['MLB2000001|DEAL'], { item: 'MLB2000001', promocaoId: 'P-DEAL1', tipo: 'DEAL', preco: 90, ofertaId: null, estoque: null })
+  assert.deepEqual(p['MLB2000001|SELLER_CAMPAIGN'], { item: 'MLB2000001', promocaoId: 'C-LOJA1', tipo: 'SELLER_CAMPAIGN', preco: 95, ofertaId: null, estoque: null })
+  assert.deepEqual(p['MLB2000001|SMART'], { item: 'MLB2000001', promocaoId: 'P-SMART1', tipo: 'SMART', preco: null, ofertaId: 'CANDIDATE-MLB2000001-1', estoque: null })
+  assert.deepEqual(p['MLB2000003|SMART_LIGHTNING'], { item: 'MLB2000003', promocaoId: 'P-SL1', tipo: 'SMART_LIGHTNING', preco: null, ofertaId: 'CANDIDATE-MLB2000003-9', estoque: 30 })
+  assert.equal(posts.length, 4); assert.equal(resumo.ativados, 4)
+  // aporte do ML (5% de R$ 100 = R$ 5) entra como receita no SMART
+  assert.equal(db.promocoes_relampago_adesoes.find((x) => x.calculo.tipo === 'SMART').calculo.aporte_marketplace, 5)
+  // o tipo fica registrado na adesão
+  assert.deepEqual(db.promocoes_relampago_adesoes.map((x) => x.calculo.tipo).sort(), ['DEAL', 'SELLER_CAMPAIGN', 'SMART', 'SMART_LIGHTNING'])
+  assert.equal(resumo.por_tipo.DEAL.ativados, 1); assert.equal(resumo.por_tipo.DEAL.avaliados, 2)
+  // rodada seguinte: nada é reenviado
+  await r.rodada(EMP, CONTA, { enviar: true, origem: 'automatico' })
+  assert.equal(posts.length, 4, 'não reenvia')
+  const h = await r.historico(EMP, CONTA)
+  assert.ok(h.every((x) => x.tipo && x.tipo_nome && !('calculo' in x)))
+})
+
+test('R10 — tipos liberados: só os escolhidos', async () => {
+  const { r, posts } = montarCampanhas({ tipos: 'DEAL' })
+  const { avaliados } = await r.rodada(EMP, CONTA, { enviar: true, origem: 'manual' })
+  assert.ok(avaliados.filter((a) => a.tipo).every((a) => a.tipo === 'DEAL'))
+  assert.deepEqual(posts.map((x) => x.tipo), ['DEAL'])
 })
