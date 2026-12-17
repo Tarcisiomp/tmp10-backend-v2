@@ -9,7 +9,8 @@
 //   • margem mínima padrão 10% (o alvo é 15%; de 10% para cima também entra) — configurável por conta;
 //   • todos os anúncios da conta que o ML convidar;
 //   • estoque reservado: até 100 unidades; com menos estoque, o que tiver — respeitando o mínimo que o ML pede;
-//   • rodada automática a cada 30 minutos, das 7h às 23h (horário de Brasília).
+//   • rodada automática 3 vezes por dia: 1h, 13h e 17h (horário de Brasília) — mudado pelo Tarcisio em 17/12/2026
+//     (antes era a cada 30 min, 7h–23h). Os horários ficam no agendador (rotas.js, PROMOCOES_RELAMPAGO_HORARIOS).
 //
 // Segurança:
 //   • só pela API oficial, só pelo backend; o token fica no cofre (getToken), nunca aqui;
@@ -300,8 +301,9 @@ function criarRelampago({ sb, ml, servico, log = console.log, agora = () => Date
   }
 
   // ── automático (chamado pelo agendador do servidor) ───────────────────────────────────────────────────
-  async function rodadaAutomatica({ janela = { inicio: 7, fim: 23 } } = {}) {
-    if (!dentroDaJanela(agora(), janela)) return { fora_do_horario: true }
+  // os horários são definidos pelo agendador; a janela só é conferida se for passada (uso em testes / futuro)
+  async function rodadaAutomatica({ janela = null } = {}) {
+    if (janela && !dentroDaJanela(agora(), janela)) return { fora_do_horario: true }
     const { data, error } = await sb.from('promocoes_relampago_config').select('empresa_id, conta_id').eq('ligado', true).eq('pausado', false).limit(200)
     if (error) throw falhaBanco(error, 'listar as contas com Oferta Relâmpago ligada')
     const feitos = []

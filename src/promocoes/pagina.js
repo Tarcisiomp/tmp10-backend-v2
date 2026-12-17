@@ -83,7 +83,7 @@ margem atual % <input id="fMmin" type="number" placeholder="mín"><input id="fMm
 
 <section><h2>Campanhas do Mercado Livre para esta conta</h2><div class="linha"><button class="sec" id="bCamp">Consultar campanhas</button><span class="muted">só leitura nesta etapa — a adesão a campanhas ainda não foi implementada</span></div><div id="camp" class="muted"></div></section>
 <section id="secRel"><h2>⚡ Ofertas Relâmpago (automático)</h2>
-<p class="muted">Entra SÓ nas Ofertas Relâmpago que deixam a margem mínima livre (descontando comissão, taxas, envio, imposto, custo e embalagem). Prejuízo nunca entra. Preço usado: o maior que o Mercado Livre aceita na oferta. Rodada a cada 30 min, das 7h às 23h.</p>
+<p class="muted">Entra SÓ nas Ofertas Relâmpago que deixam a margem mínima livre (descontando comissão, taxas, envio, imposto, custo e embalagem). Prejuízo nunca entra. Preço usado: o maior que o Mercado Livre aceita na oferta. Rodada automática 3 vezes por dia: 1h, 13h e 17h.</p>
 <div id="relModo" class="aviso"></div>
 <div class="linha"><label><input type="checkbox" id="rLig"> Automático ligado nesta conta</label>
 · margem mínima <input type="number" id="rMin" step="0.5" min="0" max="90">%

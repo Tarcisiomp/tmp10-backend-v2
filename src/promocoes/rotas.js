@@ -188,7 +188,8 @@ function criarRotasPromocoes({ sb, env = process.env, http, getToken, urlItensML
 
   // ── OFERTA RELÂMPAGO (src/promocoes/relampago.js) ──────────────────────────────────────────────────────
   // PROMOCOES_RELAMPAGO_EXECUCAO_REAL=1 → envia de verdade ao ML (sem isso: SIMULAÇÃO, nada é enviado)
-  // PROMOCOES_RELAMPAGO_AUTOMATICO=1    → liga o agendador (a cada 30 min, 7h–23h de Brasília) para as contas com a chave ligada
+  // PROMOCOES_RELAMPAGO_AUTOMATICO=1    → liga o agendador para as contas com a chave ligada
+  // PROMOCOES_RELAMPAGO_HORARIOS        → horários do agendador em formato cron (padrão '0 1,13,17 * * *' = 1h, 13h e 17h de Brasília)
   const relampagoReal = String(env.PROMOCOES_RELAMPAGO_EXECUCAO_REAL || '0') === '1'
   const relampagoAuto = String(env.PROMOCOES_RELAMPAGO_AUTOMATICO || '0') === '1'
   const relampago = criarRelampago({ sb, ml, servico, log, agora, execucaoReal: () => habilitada && relampagoReal,
@@ -216,8 +217,9 @@ function criarRotasPromocoes({ sb, env = process.env, http, getToken, urlItensML
   router.get('/api/promocoes/contas/:conta/relampago/historico', ...base, responder(async (req) => ({ adesoes: await relampago.historico(req.empresaId, req.params.conta) })))
   if (habilitada && relampagoAuto && cron) {
     const tarefa = async () => { await relampago.rodadaAutomatica() }
-    cron.schedule('*/30 * * * *', rotinas && rotinas.agendada ? rotinas.agendada('oferta-relampago', tarefa, { limiteMs: 25 * 60 * 1000 }) : () => tarefa().catch((e) => log(`[RELAMPAGO] agendador: ${e.message}`)), { timezone: 'America/Sao_Paulo' })
-    log(`[RELAMPAGO] automático ligado: a cada 30 min, 7h–23h (Brasília); envio ${relampagoReal ? 'REAL' : 'SIMULADO'}`)
+    const horarios = String(env.PROMOCOES_RELAMPAGO_HORARIOS || '0 1,13,17 * * *').trim()
+    cron.schedule(horarios, rotinas && rotinas.agendada ? rotinas.agendada('oferta-relampago', tarefa, { limiteMs: 60 * 60 * 1000 }) : () => tarefa().catch((e) => log(`[RELAMPAGO] agendador: ${e.message}`)), { timezone: 'America/Sao_Paulo' })
+    log(`[RELAMPAGO] automático ligado: horários "${horarios}" (Brasília); envio ${relampagoReal ? 'REAL' : 'SIMULADO'}`)
   }
 
   // envio interrompido por reinício do servidor: retoma sozinho depois de alguns segundos (sem duplicar)
