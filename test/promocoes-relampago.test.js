@@ -7,7 +7,7 @@ const { criarRelampago, precoDaOferta, estoqueAReservar, dentroDaJanela, inicioD
 const { calcularNoPreco } = require('../src/promocoes/calculo')
 
 // ── banco simulado (só o que o módulo usa) ──
-function criarBanco(unicos = {}) {
+function criarBanco(unicos = {}, { sql55 = true } = {}) {
   const db = { promocoes_relampago_config: [], promocoes_relampago_adesoes: [] }
   let seq = 0
   function q(tabela) {
@@ -22,6 +22,13 @@ function criarBanco(unicos = {}) {
       const linhas = db[tabela] || (db[tabela] = [])
       if (acao === 'insert') {
         const novos = (Array.isArray(payload) ? payload : [payload]).map((r) => ({ id: 'id-' + (++seq), ...r }))
+        // mesmas regras do banco real (SQL 54 + 55) para as adesões
+        if (tabela === 'promocoes_relampago_adesoes') for (const n of novos) {
+          const ruim = !/^MLB[0-9]{5,15}$/.test(n.item_id) || !(n.preco_oferta > 0) || n.lucro_previsto === null || n.lucro_previsto < 0 || n.margem_prevista === null || n.margem_prevista < 0 ||
+            (n.estoque_reservado !== null && n.estoque_reservado !== undefined && !(n.estoque_reservado >= 1 && n.estoque_reservado <= 10000)) ||
+            (!sql55 && (n.estoque_reservado === null || n.estoque_reservado === undefined)) || !['automatico', 'manual'].includes(n.origem) || !['simulado', 'enviando', 'ativado', 'recusado', 'erro'].includes(n.estado)
+          if (ruim) return { data: null, error: { code: '23514', message: 'violates check constraint' } }
+        }
         for (const n of novos) for (const [cols, onde] of (unicos[tabela] || [])) if (onde(n) && linhas.some((x) => onde(x) && cols.every((c) => x[c] === n[c]))) return { data: null, error: { code: '23505', message: 'duplicate' } }
         linhas.push(...novos); return { data: novos, error: null }
       }
@@ -224,8 +231,8 @@ test('R8 — só avaliar nunca envia, mesmo com o envio real ligado', async () =
 })
 
 // ── campanhas do ML (DEAL, SMART, SELLER_CAMPAIGN, SMART_LIGHTNING) ───────────────────────────────────────
-function montarCampanhas({ tipos, real = true } = {}) {
-  const { db, sb } = criarBanco(UNICOS)
+function montarCampanhas({ tipos, real = true, sql55 = true } = {}) {
+  const { db, sb } = criarBanco(UNICOS, { sql55 })
   const posts = []
   // MLB2000001: R$ 100, custo 20 — convidado para DEAL (faixa 50–90), SMART (R$ 85, ML paga 5%) e campanha da loja (faixa 40–95)
   // MLB2000002: R$ 100, custo 70 — DEAL a R$ 90 dá prejuízo → fica fora
@@ -291,4 +298,14 @@ test('R10 — tipos liberados: só os escolhidos', async () => {
   const { avaliados } = await r.rodada(EMP, CONTA, { enviar: true, origem: 'manual' })
   assert.ok(avaliados.filter((a) => a.tipo).every((a) => a.tipo === 'DEAL'))
   assert.deepEqual(posts.map((x) => x.tipo), ['DEAL'])
+})
+
+test('R11 — banco recusa o registro (ex.: SQL 55 não aplicado): nada é enviado, a rodada continua e guarda o resumo', async () => {
+  const { r, db, posts } = montarCampanhas({ sql55: false })
+  const { resumo, avaliados } = await r.rodada(EMP, CONTA, { enviar: true, origem: 'manual' })
+  // só o SMART_LIGHTNING (tem estoque) registra e entra; as campanhas sem estoque ficam como erro, sem envio
+  assert.deepEqual(posts.map((x) => x.tipo), ['SMART_LIGHTNING'])
+  assert.equal(resumo.ativados, 1); assert.equal(resumo.erros, 3)
+  assert.ok(avaliados.filter((a) => a.situacao === 'erro').every((a) => /nada enviado ao ML/.test(a.motivo)))
+  assert.ok(db.promocoes_relampago_config[0].ultima_rodada, 'resumo guardado')
 })
