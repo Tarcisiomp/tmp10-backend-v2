@@ -52,7 +52,9 @@ const CATALOGO = {
   MLB1000004: { preco: 39.99, estoque: 20, custo: null, faixa: [7.97, 36], estMin: 5 }, // sem custo → fora
   MLB1000005: { preco: 39.99, estoque: 3, custo: 2, faixa: [7.97, 36], estMin: 5 }, // estoque abaixo do mínimo → fora
   MLB1000006: { preco: 39.99, estoque: 50, custo: 2, faixa: [7.97, 36], estMin: 5, jaNaOferta: true }, // já na oferta
-  MLB1000007: { preco: 69.99, estoque: 40, custo: 26.2, faixa: [10, 63], estMin: 5 } // margem ~12% → ENTRA (de 10% a 15%)
+  MLB1000007: { preco: 69.99, estoque: 40, custo: 26.2, faixa: [10, 63], estMin: 5 }, // margem ~12% → ENTRA (de 10% a 15%)
+  // já vendendo com outro desconto (R$ 206,99) e oferta calculada no preço original (R$ 229,99 → R$ 207): NÃO entra
+  MLB1000008: { preco: 206.99, original: 229.99, estoque: 50, custo: 16, faixa: [46, 207], estMin: 5 }
 }
 function criarML({ falhaPost = {} } = {}) {
   const posts = []
@@ -64,11 +66,11 @@ function criarML({ falhaPost = {} } = {}) {
       const ids = Object.keys(CATALOGO)
       return searchAfter ? { results: ids.slice(4).map((i) => ({ id: i })), paging: {} } : { results: ids.slice(0, 4).map((i) => ({ id: i })), paging: { searchAfter: 'p2' } }
     },
-    detalhes: async (c, ids) => ids.map((i) => ({ id: i, title: 'Anúncio ' + i, price: CATALOGO[i].preco, status: 'active', category_id: 'MLB1', listing_type_id: 'gold_special', available_quantity: CATALOGO[i].estoque, shipping: { free_shipping: false } })),
+    detalhes: async (c, ids) => ids.map((i) => ({ id: i, title: 'Anúncio ' + i, price: CATALOGO[i].preco, original_price: CATALOGO[i].original || null, status: 'active', category_id: 'MLB1', listing_type_id: 'gold_special', available_quantity: CATALOGO[i].estoque, shipping: { free_shipping: false } })),
     promocoesDoItem: async (c, i) => {
       const a = CATALOGO[i]
       if (a.jaNaOferta || ml.aplicados.has(i)) return [{ id: 'LGH-MLB1000', type: 'LIGHTNING', status: 'started', price: a.faixa[1], original_price: a.preco }]
-      return [{ id: 'LGH-MLB1000', type: 'LIGHTNING', status: 'candidate', original_price: a.preco, min_discounted_price: a.faixa[0], max_discounted_price: a.faixa[1], stock: { min: a.estMin, max: 500 }, start_date: '2026-12-18T10:00:00', finish_date: '2026-12-18T16:00:00' }]
+      return [{ id: 'LGH-MLB1000', type: 'LIGHTNING', status: 'candidate', original_price: a.original || a.preco, min_discounted_price: a.faixa[0], max_discounted_price: a.faixa[1], stock: { min: a.estMin, max: 500 }, start_date: '2026-12-18T10:00:00', finish_date: '2026-12-18T16:00:00' }]
     },
     participarRelampago: async (c, i, corpo) => {
       posts.push({ item: i, ...corpo })
@@ -140,13 +142,14 @@ test('R3 — SIMULAÇÃO: só entra quem dá lucro com margem ≥ 10%; nada vai 
   assert.equal(a.MLB1000004.situacao, 'bloqueado'); assert.match(a.MLB1000004.motivo, /custo do produto não cadastrado/)
   assert.equal(a.MLB1000005.situacao, 'bloqueado'); assert.match(a.MLB1000005.motivo, /abaixo do mínimo que o ML pede/)
   assert.equal(a.MLB1000006.situacao, 'ja_na_oferta')
-  assert.equal(resumo.convites, 7); assert.equal(resumo.simulados, 2); assert.equal(resumo.real, false)
+  assert.equal(a.MLB1000008.situacao, 'bloqueado'); assert.match(a.MLB1000008.motivo, /não é menor que o preço de venda atual \(R\$ 206.99\)/)
+  assert.equal(resumo.convites, 8); assert.equal(resumo.simulados, 2); assert.equal(resumo.real, false)
   assert.equal(db.promocoes_relampago_adesoes.length, 2); assert.ok(db.promocoes_relampago_adesoes.every((x) => x.estado === 'simulado' && x.lucro_previsto >= 0))
   // segunda rodada: não registra de novo
   await r.rodada(EMP, CONTA, { enviar: true, origem: 'automatico' })
   assert.equal(db.promocoes_relampago_adesoes.length, 2, 'simulação não enche o histórico')
   const cfg = db.promocoes_relampago_config[0]
-  assert.equal(cfg.ligado, false, 'rodar manualmente não liga o automático'); assert.equal(cfg.ultima_avaliacao.length, 7)
+  assert.equal(cfg.ligado, false, 'rodar manualmente não liga o automático'); assert.equal(cfg.ultima_avaliacao.length, 8)
 })
 
 test('R4 — ENVIO REAL: corpo da API correto, maior lucro primeiro, não reenvia na rodada seguinte', async () => {
