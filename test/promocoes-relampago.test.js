@@ -309,3 +309,22 @@ test('R11 — banco recusa o registro (ex.: SQL 55 não aplicado): nada é envia
   assert.ok(avaliados.filter((a) => a.situacao === 'erro').every((a) => /nada enviado ao ML/.test(a.motivo)))
   assert.ok(db.promocoes_relampago_config[0].ultima_rodada, 'resumo guardado')
 })
+
+test('R12 — escolha manual: lista a campanha, entra só nos escolhidos com lucro, prejuízo fica fora, aparece como ativado', async () => {
+  const { r, posts } = montarCampanhas()
+  await r.rodada(EMP, CONTA, { enviar: false, origem: 'avaliacao' })
+  const antes = await r.convidadosDaCampanha(EMP, CONTA, { campanhaId: 'P-DEAL1', tipo: 'DEAL' })
+  assert.deepEqual(antes.itens.map((x) => [x.item_id, x.situacao]), [['MLB2000001', 'aprovado'], ['MLB2000002', 'bloqueado']])
+  assert.equal(posts.length, 0, 'listar não envia nada')
+  const { resultado } = await r.entrarManual(EMP, ADMIN, CONTA, { campanhaId: 'P-DEAL1', tipo: 'DEAL', itens: ['MLB2000001', 'MLB2000002'] })
+  assert.deepEqual(resultado.map((x) => [x.item_id, x.estado]), [['MLB2000001', 'ativado'], ['MLB2000002', 'bloqueado']])
+  assert.deepEqual(posts.map((x) => [x.item, x.tipo, x.promocaoId]), [['MLB2000001', 'DEAL', 'P-DEAL1']], 'só a campanha escolhida, só o anúncio com lucro')
+  const depois = await r.convidadosDaCampanha(EMP, CONTA, { campanhaId: 'P-DEAL1', tipo: 'DEAL' })
+  assert.equal(depois.itens.find((x) => x.item_id === 'MLB2000001').situacao, 'ativado')
+  assert.match(depois.itens.find((x) => x.item_id === 'MLB2000001').motivo, /escolha manual/)
+  // de novo: não reenvia
+  const { resultado: r2 } = await r.entrarManual(EMP, ADMIN, CONTA, { campanhaId: 'P-DEAL1', tipo: 'DEAL', itens: ['MLB2000001'] })
+  assert.equal(r2[0].estado, 'ja_na_oferta'); assert.equal(posts.length, 1)
+  await assert.rejects(r.entrarManual(EMP, ADMIN, CONTA, { campanhaId: 'X', tipo: 'PRICE_DISCOUNT', itens: ['MLB2000001'] }), /não pode ser escolhido/)
+  await assert.rejects(r.entrarManual(EMP, ADMIN, CONTA, { campanhaId: 'P-DEAL1', tipo: 'DEAL', itens: [] }), /pelo menos um/)
+})
