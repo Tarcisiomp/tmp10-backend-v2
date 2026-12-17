@@ -43,7 +43,8 @@ const preco = (i) => (i === 7 ? 50 : 100)
 function promocoesML(i) {
   if (i === 3) return [{ id: 'P-MLB900', type: 'MARKETPLACE_CAMPAIGN', status: 'started', price: 80, original_price: 100, meli_percentage: 5, seller_percentage: 15, name: 'Cofinanciada' }]
   if (i === 4) return [{ id: 'P-MLB901', type: 'PRICE_MATCHING_MELI_ALL', status: 'started', price: 90, original_price: 100, meli_percentage: 10, seller_percentage: 0 }]
-  if (i % 5 === 0) return [{ id: 'PD-' + i, type: 'PRICE_DISCOUNT', status: 'started', price: 95, original_price: 100 }]
+  // o 10 fica SEM promoção: é o anúncio do cenário de prejuízo pequeno do TESTE 7 (com desconto próprio ativo ele seria inelegível)
+  if (i % 5 === 0 && i !== 10) return [{ id: 'PD-' + i, type: 'PRICE_DISCOUNT', status: 'started', price: 95, original_price: 100 }]
   if (i % 7 === 0) return [{ id: 'P-MLB1', type: 'DEAL', status: 'candidate', price: 0, original_price: 100, name: 'Natal', min_discounted_price: 70, max_discounted_price: 95 }]
   if (i % 13 === 0) return [{ id: 'PD-old-' + i, type: 'PRICE_DISCOUNT', status: 'finished', price: 90, original_price: 100 }]
   return []
@@ -361,7 +362,10 @@ test('TESTE 7 — ATIVAR: revalida, limite de prejuízo, ALERTA com valores, con
   assert.equal(it(7).calculo.taxas, 6.5)
   // dentro do limite: entra, marcado para a confirmação do prejuízo
   assert.equal(it(10).estado, 'incluido'); assert.equal(it(10).prejuizo_autorizado, true); assert.equal(it(10).calculo.lucro, -4.5)
-  assert.equal(t.prejuizo_autorizado, 1); assert.equal(t.prejuizo_total, 4.5); assert.equal(t.bloqueio_lote, null); assert.equal(t.incluidos, 34)
+  assert.equal(t.prejuizo_autorizado, 1); assert.equal(t.prejuizo_total, 4.5); assert.equal(t.bloqueio_lote, null)
+  // 27 (antes 34): os 7 anúncios com desconto próprio JÁ ATIVO no ML agora ficam inelegíveis (o ML recusa um segundo)
+  assert.equal(t.incluidos, 27)
+  assert.equal(it(5).estado, 'inelegivel'); assert.match(it(5).motivo, /já tem desconto próprio ativo/)
   assert.equal(it(3).estado, 'inelegivel', 'em campanha cofinanciada: conflito'); assert.match(it(3).motivo, /já está em Desconto compartilhado \(loja \+ ML\)/)
   assert.equal(it(41).estado, 'fora_dados', 'sem custo: fora'); assert.equal(it(17).estado, 'inelegivel', 'pausado no ML')
   assert.equal(it(2).desconto_pct, 20); assert.equal(it(6).desconto_pct, 5); assert.equal(it(1).desconto_pct, 10)
@@ -389,12 +393,12 @@ test('TESTE 7 — ATIVAR: revalida, limite de prejuízo, ALERTA com valores, con
   await esperarAte(async () => (await api(U.admA, 'GET', `/api/promocoes/lotes/${LOTE}`)).j.lote.estado === 'pronto')
   const env = await confirmar(U.admA, LOTE, { aceito_prejuizo: true })
   assert.equal(env.status, 200, env.texto); CMD = env.j.comando; assert.equal(CMD.estado, 'simulado'); assert.equal(CMD.resultado.enviado_ao_marketplace, false)
-  assert.match(CMD.previa.resumo, /Desconto próprio em 34 anúncio\(s\) da conta TARCISIO/); assert.match(CMD.previa.resumo, /1 com PREJUÍZO confirmado \(R\$ 4,50\)/)
+  assert.match(CMD.previa.resumo, /Desconto próprio em 27 anúncio\(s\) da conta TARCISIO/); assert.match(CMD.previa.resumo, /1 com PREJUÍZO confirmado \(R\$ 4,50\)/)
   assert.equal(CMD.previa.confirmacao.prejuizo_confirmado, true); assert.equal(CMD.previa.lote.itens_hash.length, 64)
   // repetir o clique devolve o MESMO pedido (idempotência)
   const rep = await confirmar(U.admA, LOTE, { aceito_prejuizo: true }); assert.equal(rep.j.comando.id, CMD.id)
   const fim = await api(U.admA, 'GET', `/api/promocoes/lotes/${LOTE}`)
-  assert.equal(fim.j.lote.estado, 'simulado'); assert.equal(fim.j.contagem.simulado, 34); assert.equal(fim.j.contagem.ativado, 0)
+  assert.equal(fim.j.lote.estado, 'simulado'); assert.equal(fim.j.contagem.simulado, 27); assert.equal(fim.j.contagem.ativado, 0)
   assert.equal(postsML.length, antes, 'NENHUM envio ao Mercado Livre')
   // auditoria: quem confirmou, o que confirmou (lote, impressão digital, prejuízo aceito), sem aprovação por PIN
   const c = registro.db.comandos.find((x) => x.id === CMD.id)

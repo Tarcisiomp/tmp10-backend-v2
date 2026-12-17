@@ -318,6 +318,8 @@ test('R9 — servidor SEM permissão de execução real: modo ativo, confirmaç�
   const sv = rotasPromo().servicos.promocoes, original = sv.execucaoRealLigada
   sv.execucaoRealLigada = () => false
   try {
+    // anúncio 1 sem desconto próprio de testes anteriores (com um desconto próprio ATIVO ele fica inelegível — regra de 17/12/2026)
+    aplicadoNoML.clear(); aplicadoNoML.preco = {}
     const antes = postsML.length
     const { lote } = await preparar([1])
     const r = await confirmar(lote)

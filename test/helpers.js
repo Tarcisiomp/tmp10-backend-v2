@@ -179,6 +179,8 @@ function envTeste(extra = {}) {
     ADMIN_API_TOKEN: TOKEN_ADMIN,
     SUPABASE_PUBLIC_KEY: 'sb_publishable_teste',
     CADASTRO_LIMITE_POR_HORA: '1000',
+    // testes antigos da Central foram escritos com o frete zero dos anúncios sem frete grátis (comportamento anterior)
+    PROMOCOES_CUSTO_ENVIO_PISO: '0',
     PORT: '0',
     ...extra
   })
