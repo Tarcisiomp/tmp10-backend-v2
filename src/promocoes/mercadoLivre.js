@@ -14,7 +14,7 @@
 
 const ML_API = 'https://api.mercadolibre.com'
 
-function criarClienteML({ http, getToken, urlItensML, entradasItensML, esperar = (ms) => new Promise((r) => setTimeout(r, ms)), tentativas = 3, log = console.log }) {
+function criarClienteML({ http, getToken, urlItensML, entradasItensML, esperar = (ms) => new Promise((r) => setTimeout(r, ms)), tentativas = 4, log = console.log }) {
   async function comToken(conta, fn) {
     const token = await getToken(conta)
     if (!token) throw Object.assign(new Error('Conta sem autorização válida no Mercado Livre. Reconecte a conta no TMP10.'), { status: 409, semToken: true })
@@ -41,7 +41,9 @@ function criarClienteML({ http, getToken, urlItensML, entradasItensML, esperar =
       } catch (e) {
         if (e && e.semToken) throw e
         ultima = erroML(e)
-        const repetir = ultima.status === 429 || (ultima.status >= 500 && ultima.status < 600) || ultima.status === null
+        // 409 em CONSULTA (GET): recusa passageira do ML quando chegam muitas consultas juntas (visto em 17/12/2026 nas
+        // rodadas das 3 contas ao mesmo tempo: 11 anúncios com 409 numa rodada, 1 na seguinte) → tenta de novo com espera.
+        const repetir = ultima.status === 429 || (ultima.status >= 500 && ultima.status < 600) || ultima.status === null || (ultima.status === 409 && metodo === 'GET')
         // POST só é repetido em 429 (o ML recusou antes de processar). Em 5xx/rede o resultado é incerto: quem chama
         // confere o estado real do anúncio antes de enviar de novo (evita promoção duplicada).
         if (!repetir || (metodo === 'POST' && ultima.status !== 429) || i === tentativas - 1) throw ultima
