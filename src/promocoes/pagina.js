@@ -53,13 +53,19 @@ ${habilitada ? '' : '<section><div class="aviso">A Central de Promoções está 
 <section><div class="linha"><b>Conta</b><select id="conta"></select><button class="sec" id="bSinc">Atualizar anúncios do Mercado Livre</button><span id="sinc" class="muted"></span></div>
 <div id="contaAviso" class="aviso oculto"></div></section>
 
-<section><h2>Desconto</h2>
+<section><h2>Promoção</h2>
+<div class="linha"><b>Qual promoção?</b> <select id="pSel" style="min-width:320px"><option value="">Desconto próprio — você escolhe o %</option></select> <span id="pSelInfo" class="muted"></span></div>
+<div id="blocoProprio">
 <div class="linha">Desconto geral <input id="dGeral" type="number" step="0.01" min="5" max="79.99" placeholder="%"> % <span class="muted">(Mercado Livre: de 5% a 79,99%)</span>
  · início <input id="dIni" type="date"> · término <input id="dFim" type="date"> <span class="muted">(desconto próprio: até 14 dias)</span>
  · margem mínima <input id="dMin" type="number" step="0.1" placeholder="%"> % <button id="bGeral">Aplicar</button></div>
-<div class="muted">O desconto individual (na lista) tem prioridade sobre o geral. Trocar o geral nunca apaga ajustes individuais sem perguntar.</div></section>
+<div class="muted">O desconto individual (na lista) tem prioridade sobre o geral. Trocar o geral nunca apaga ajustes individuais sem perguntar.</div></div></section>
+<section id="secCampSel" class="oculto"><div id="campSel"><h2 id="campTit"></h2><p class="muted" id="campInfo"></p>
+<div class="linha"><button class="sec" id="cTodos">Marcar os 50 de maior lucro</button><button class="sec" id="cNenhum">Desmarcar</button><button class="sec" id="cReav">Reavaliar agora (sem enviar)</button><span id="cN" class="muted"></span></div>
+<div class="rolar"><table id="campTab"></table></div>
+<div class="linha" style="margin-top:10px"><button class="grande" id="cEntrar">ATIVAR NESTA PROMOÇÃO</button><span class="muted">confere cada anúncio de novo no Mercado Livre e só envia os que dão lucro (até 50 por vez)</span></div><div id="campRes"></div></div></section>
 
-<section><h2>Pesquisa</h2>
+<section id="secPesq"><h2>Pesquisa</h2>
 <div class="linha"><input id="q" placeholder="nome, SKU, código do anúncio, categoria ou marca" style="flex:1;min-width:220px">
 <select id="filtro"><option value="todos">Todos os anúncios</option><option value="sem_promocao">Sem promoção</option><option value="em_promocao">Já em promoção</option>
 <option value="com_campanhas">Com campanhas disponíveis</option><option value="elegiveis">Elegíveis</option><option value="inelegiveis">Inelegíveis</option><option value="encerradas">Promoção encerrada/inativa</option></select>
@@ -78,13 +84,10 @@ margem atual % <input id="fMmin" type="number" placeholder="mín"><input id="fMm
 <th>Líquido a receber</th></tr></thead><tbody id="lista"><tr><td class="t" colspan="18">—</td></tr></tbody></table></div>
 <div class="linha"><button class="sec" id="pAnt">‹ Anterior</button><span id="pInfo" class="muted"></span><button class="sec" id="pProx">Próxima ›</button></div></section>
 
-<section><div class="linha"><button class="grande" id="bAtivar">ATIVAR PROMOÇÕES</button><span class="muted">revalida cada anúncio no Mercado Livre, mostra o resumo e os alertas de prejuízo, e só envia depois que você confirmar</span></div>
+<section id="secAtivar"><div class="linha"><button class="grande" id="bAtivar">ATIVAR PROMOÇÕES</button><span class="muted">revalida cada anúncio no Mercado Livre, mostra o resumo e os alertas de prejuízo, e só envia depois que você confirmar</span></div>
 <div id="painel" class="oculto"><div class="barra"><div id="barra"></div></div><div id="pTxt" class="muted" style="margin:6px 0"></div><div class="grade" id="grade"></div><div class="linha" id="pAcoes"></div><div id="pItens"></div></div></section>
 
-<section><h2>Campanhas do Mercado Livre para esta conta</h2><div class="linha"><button class="sec" id="bCamp">Consultar campanhas</button><span class="muted">clique em "Ver anúncios" para ver quem está em cada promoção e escolher à mão em quais entrar (prejuízo nunca entra)</span></div><div id="camp" class="muted"></div>
-<div id="campSel" class="oculto"><h3 id="campTit"></h3><p class="muted" id="campInfo"></p>
-<div class="linha"><button class="sec" id="cTodos">Marcar todos com lucro</button><button class="sec" id="cNenhum">Desmarcar</button><button class="sec" id="cReav">Reavaliar agora (sem enviar)</button><button id="cEntrar">Entrar nos selecionados</button><span id="cN" class="muted"></span></div>
-<div class="rolar"><table id="campTab"></table></div><div id="campRes"></div></div></section>
+<section><h2>Campanhas do Mercado Livre para esta conta</h2><div class="linha"><button class="sec" id="bCamp">Consultar campanhas</button><span class="muted">lista das promoções da conta; "Ver anúncios" abre a promoção lá em cima, no campo "Qual promoção?"</span></div><div id="camp" class="muted"></div></section>
 <section id="secRel"><h2>⚡ Promoções automáticas do Mercado Livre</h2>
 <p class="muted">Entra SÓ nas promoções que deixam a margem mínima livre (descontando comissão, taxas, envio, imposto, custo e embalagem): Oferta Relâmpago, campanhas do ML (Natal, Férias…), campanhas cofinanciadas (o ML paga parte do desconto) e as campanhas criadas pela loja. Prejuízo nunca entra. Quando o ML deixa escolher o preço, usa o maior aceito (menor desconto). Rodada automática 3 vezes por dia: 1h, 13h e 17h. Desconto próprio continua pela Central, acima.<span id="rTipos"></span></p>
 <div id="relModo" class="aviso"></div>
@@ -153,7 +156,7 @@ function entrarComToken(tk){token=tk;entrou=true;$('secEntrando').classList.add(
       trocarConta();mostrarModo()})}
 $('conta').onchange=trocarConta;
 function trocarConta(){var o=$('conta').selectedOptions[0];if(!o)return;conta=o.value;$('contaAviso').textContent=o.dataset.aviso;$('contaAviso').classList.toggle('oculto',!o.dataset.aviso);
-  if(!o.dataset.ok){$('lista').textContent='';return}pagina=1;verSinc();carregar();historico();atualizarResumo();relampago()}
+  if(!o.dataset.ok){$('lista').textContent='';return}pagina=1;verSinc();carregar();historico();atualizarResumo();relampago();carregarPromocoes()}
 
 // sincronização
 $('bSinc').onclick=function(){api('POST',u('/sincronizar')).then(function(j){if(!j.ok)return msg(j.error);msg(j.ja_em_andamento?'A atualização já está em andamento.':'Atualização iniciada.',true);verSinc()})};
@@ -307,14 +310,22 @@ function painelConfirmacao(l,t,ac){
 
 $('bCamp').onclick=function(){api('GET',u('/campanhas')).then(function(j){var d=$('camp');d.textContent='';if(!j.ok)return d.textContent=j.error;if(!j.campanhas.length)return d.textContent='Nenhuma campanha disponível para esta conta agora.';
   var t=el('table'),h=el('tr');['','Campanha','Tipo','Situação','Período','Prazo de adesão','Participação ML / loja','Anúncios convidados'].forEach(function(x){h.appendChild(el('th',x,'t'))});t.appendChild(h);
-  j.campanhas.forEach(function(c){var r=el('tr');var b=c.beneficios||{};var tdb=el('td',null,'t');if(TIPOS_MANUAIS[c.tipo]){var bv=el('button','Ver anúncios','sec');bv.onclick=function(){abrirCampanha(c)};tdb.appendChild(bv)}else tdb.appendChild(el('span',c.tipo==='PRICE_DISCOUNT'?'use o Desconto acima':'não disponível','muted'));r.appendChild(tdb);[c.nome||c.id,c.tipo,c.status,(c.inicio||'').slice(0,10)+' → '+(c.fim||'').slice(0,10),(c.prazo_adesao||'').slice(0,10),
+  j.campanhas.forEach(function(c){var r=el('tr');var b=c.beneficios||{};var tdb=el('td',null,'t');if(TIPOS_MANUAIS[c.tipo]){var bv=el('button','Ver anúncios','sec');bv.onclick=function(){escolherPromo(c)};tdb.appendChild(bv)}else tdb.appendChild(el('span',c.tipo==='PRICE_DISCOUNT'?'use o Desconto acima':'não disponível','muted'));r.appendChild(tdb);[c.nome||c.id,c.tipo,c.status,(c.inicio||'').slice(0,10)+' → '+(c.fim||'').slice(0,10),(c.prazo_adesao||'').slice(0,10),
     (b.meli_percent!==undefined?b.meli_percent+'% / '+b.seller_percent+'%':'—'),c.candidatos_na_conta].forEach(function(x){r.appendChild(el('td',x,'t'))});
     t.appendChild(r)});var rl=el('div',null,'rolar');rl.appendChild(t);d.appendChild(rl)})};
 // ── ESCOLHA MANUAL DE CAMPANHA ──
 var TIPOS_MANUAIS={LIGHTNING:'Oferta Relâmpago',SMART_LIGHTNING:'Relâmpago cofinanciada',DEAL:'Campanha do ML',SELLER_CAMPAIGN:'Campanha da loja',SMART:'Campanha cofinanciada',PRICE_MATCHING:'Preço competitivo',UNHEALTHY_STOCK:'Estoque parado (Full)'};
 var campAtual=null,campItens=[],campMarc={};
 var SIT_CAMP={aprovado:['dá lucro','ok'],bloqueado:['bloqueado','bl'],recusado:['recusado pelo ML','bl'],ativado:['JÁ ESTÁ','ok'],ja_na_oferta:['já está em outra','sem']};
-function abrirCampanha(c){campAtual=c;campMarc={};$('campSel').classList.remove('oculto');$('campTit').textContent=(c.nome||c.id)+' — '+(TIPOS_MANUAIS[c.tipo]||c.tipo);$('campRes').textContent='';carregarCampanha()}
+function abrirCampanha(c){campAtual=c;campMarc={};$('campTit').textContent=(c.nome?c.nome+' — ':'')+(TIPOS_MANUAIS[c.tipo]||c.tipo);$('campRes').textContent='';carregarCampanha()}
+// campo "Qual promoção?" (topo): desconto próprio ou uma promoção do ML
+var promosConta={};
+function mostrarPromo(id){var c=promosConta[id];var proprio=!c;$('blocoProprio').classList.toggle('oculto',!proprio);$('secPesq').classList.toggle('oculto',!proprio);$('secAtivar').classList.toggle('oculto',!proprio);$('secCampSel').classList.toggle('oculto',proprio);
+  $('pSelInfo').textContent=proprio?'':((c.fim?'até '+new Date(c.fim).toLocaleDateString('pt-BR')+' · ':'')+(c.prazo_adesao?'entrar até '+new Date(c.prazo_adesao).toLocaleDateString('pt-BR')+' · ':'')+'o preço vem da regra do Mercado Livre');if(c)abrirCampanha(c)}
+$('pSel').onchange=function(){mostrarPromo($('pSel').value)};
+function carregarPromocoes(){var sel=$('pSel');sel.length=1;sel.value='';promosConta={};mostrarPromo('');if(!conta)return;
+  api('GET',u('/campanhas')).then(function(j){if(!j.ok)return;(j.campanhas||[]).forEach(function(c){if(!TIPOS_MANUAIS[c.tipo])return;promosConta[c.id]=c;var o=document.createElement('option');o.value=c.id;o.textContent=(c.nome?c.nome+' — '+TIPOS_MANUAIS[c.tipo]:TIPOS_MANUAIS[c.tipo])+(c.candidatos_na_conta?' · '+c.candidatos_na_conta+' convidados':'');sel.appendChild(o)})})}
+function escolherPromo(c){promosConta[c.id]=c;var sel=$('pSel');if(![].some.call(sel.options,function(o){return o.value===c.id})){var o=document.createElement('option');o.value=c.id;o.textContent=(c.nome||c.id)+' — '+(TIPOS_MANUAIS[c.tipo]||c.tipo);sel.appendChild(o)}sel.value=c.id;mostrarPromo(c.id);window.scrollTo(0,$('pSel').getBoundingClientRect().top+window.scrollY-80)}
 function carregarCampanha(){var c=campAtual;if(!c)return;$('campInfo').textContent='carregando…';
   api('GET',u('/campanhas/convidados?'+qs({campanha:c.id,tipo:c.tipo}))).then(function(j){if(!j.ok){$('campInfo').textContent=j.error;return}campItens=j.itens||[];
     var n={aprovado:0,ativado:0,bloqueado:0};campItens.forEach(function(a){n[a.situacao]=(n[a.situacao]||0)+1});
@@ -327,10 +338,10 @@ function desenharCampanha(){var t=$('campTab');t.textContent='';var h=el('tr');[
     var ts=el('td',null,'t');ts.appendChild(el('span',sit[0],'tag '+sit[1]));if(a.motivo&&a.situacao!=='aprovado')ts.appendChild(el('div',a.motivo,'muted'));r.appendChild(ts);
     [a.lucro===null||a.lucro===undefined?'—':'R$ '+brl(a.lucro),a.margem_pct===null||a.margem_pct===undefined?'—':brl(a.margem_pct)+'%',a.preco_atual===null||a.preco_atual===undefined?'—':'R$ '+brl(a.preco_atual),a.preco_oferta?'R$ '+brl(a.preco_oferta):'—',a.desconto_pct===null||a.desconto_pct===undefined?'—':brl(a.desconto_pct)+'%'].forEach(function(x){r.appendChild(el('td',x,'t'))});t.appendChild(r)});contarCamp()}
 function contarCamp(){var ids=Object.keys(campMarc),l=0;campItens.forEach(function(a){if(campMarc[a.item_id]&&a.lucro)l+=a.lucro});$('cN').textContent=ids.length+' selecionado(s)'+(ids.length?' · lucro previsto R$ '+brl(l)+' (uma venda de cada)':'')}
-$('cTodos').onclick=function(){campItens.forEach(function(a){if(a.situacao==='aprovado')campMarc[a.item_id]=1});desenharCampanha()};
+$('cTodos').onclick=function(){campMarc={};var n=0;campItens.slice().filter(function(a){return a.situacao==='aprovado'}).sort(function(a,b){return (b.lucro||0)-(a.lucro||0)}).forEach(function(a){if(n<50){campMarc[a.item_id]=1;n++}});desenharCampanha()};
 $('cNenhum').onclick=function(){campMarc={};desenharCampanha()};
 $('cReav').onclick=function(){api('POST',u('/relampago/avaliar'),{}).then(function(j){if(!j.ok)return msg(j.error);msg('Reavaliação iniciada (nada é enviado). Abra a campanha de novo em alguns minutos.',true)})};
-$('cEntrar').onclick=function(){var ids=Object.keys(campMarc);if(!campAtual||!ids.length)return msg('Marque pelo menos um anúncio que dá lucro.');if(ids.length>50)return msg('No máximo 50 anúncios por vez.');
+$('cEntrar').onclick=function(){var ids=Object.keys(campMarc);if(!campAtual||!ids.length)return msg('Marque pelo menos um anúncio que dá lucro (na lista desta promoção).');if(ids.length>50)return msg('No máximo 50 anúncios por vez.');
   if(!confirm('ENTRAR em "'+(campAtual.nome||campAtual.id)+'" com '+ids.length+' anúncio(s)? Cada um é conferido de novo no Mercado Livre antes de enviar; com prejuízo não entra.'+(campAtual.tipo==='LIGHTNING'?' Oferta Relâmpago ativada não pode ser apagada (só pausando o anúncio).':'')))return;
   $('cEntrar').disabled=true;$('campRes').textContent='enviando…';
   api('POST',u('/campanhas/entrar'),{campanha_id:campAtual.id,tipo:campAtual.tipo,itens:ids}).then(function(j){$('cEntrar').disabled=false;var d=$('campRes');d.textContent='';if(!j.ok){d.textContent=j.error;return}
