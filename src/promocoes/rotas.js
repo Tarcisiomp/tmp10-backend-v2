@@ -216,6 +216,13 @@ function criarRotasPromocoes({ sb, env = process.env, http, getToken, urlItensML
     log(`[RELAMPAGO][auditoria] "Entrar agora" pedido por ${req.usuario.id} na conta ${req.params.conta}`)
     return { iniciado: true, real: relampagoReal, _status: 202 }
   }))
+  // escolha manual: anúncios convidados de UMA campanha (da última avaliação) e entrar nos escolhidos (admin)
+  router.get('/api/promocoes/contas/:conta/campanhas/convidados', ...base, responder(async (req) => relampago.convidadosDaCampanha(req.empresaId, req.params.conta, { campanhaId: req.query.campanha, tipo: req.query.tipo })))
+  router.post('/api/promocoes/contas/:conta/campanhas/entrar', ...base, responder(async (req) => {
+    soAdmin(req)
+    const corpo = b(req)
+    return relampago.entrarManual(req.empresaId, req.usuario, req.params.conta, { campanhaId: corpo.campanha_id, tipo: corpo.tipo, itens: corpo.itens })
+  }))
   router.get('/api/promocoes/contas/:conta/relampago/historico', ...base, responder(async (req) => ({ adesoes: await relampago.historico(req.empresaId, req.params.conta) })))
   if (habilitada && relampagoAuto && cron) {
     const tarefa = async () => { await relampago.rodadaAutomatica() }

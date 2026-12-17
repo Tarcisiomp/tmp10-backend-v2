@@ -32,7 +32,7 @@ tr.alerta td{background:#fee2e2;color:#7f1d1d;text-align:left;white-space:normal
 .tag.cof{background:#dcfce7;color:#166534}.tag.camp{background:#fef3c7;color:#92400e}
 .cont{font-weight:700;font-size:15px}.aviso{background:#fef3c7;color:#78350f;padding:9px;border-radius:8px}
 #msg{position:sticky;top:0;z-index:5}#msg div{padding:9px 12px;border-radius:8px;margin-bottom:8px}.e{background:#fee2e2;color:#7f1d1d}.s{background:#dcfce7;color:#14532d}
-.oculto{display:none}.barra{height:10px;background:#e2e8f0;border-radius:6px;overflow:hidden}.barra div{height:10px;background:#16a34a;width:0}
+.oculto{display:none}.rolar{overflow-x:auto}.barra{height:10px;background:#e2e8f0;border-radius:6px;overflow:hidden}.barra div{height:10px;background:#16a34a;width:0}
 #modal{position:fixed;inset:0;background:rgba(15,23,42,.55);display:flex;align-items:center;justify-content:center;z-index:9}
 #modal.oculto{display:none}#modal .caixa{background:#fff;border-radius:10px;padding:16px;max-width:460px;width:92%}
 .grade{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}
@@ -81,7 +81,10 @@ margem atual % <input id="fMmin" type="number" placeholder="mín"><input id="fMm
 <section><div class="linha"><button class="grande" id="bAtivar">ATIVAR PROMOÇÕES</button><span class="muted">revalida cada anúncio no Mercado Livre, mostra o resumo e os alertas de prejuízo, e só envia depois que você confirmar</span></div>
 <div id="painel" class="oculto"><div class="barra"><div id="barra"></div></div><div id="pTxt" class="muted" style="margin:6px 0"></div><div class="grade" id="grade"></div><div class="linha" id="pAcoes"></div><div id="pItens"></div></div></section>
 
-<section><h2>Campanhas do Mercado Livre para esta conta</h2><div class="linha"><button class="sec" id="bCamp">Consultar campanhas</button><span class="muted">só leitura nesta etapa — a adesão a campanhas ainda não foi implementada</span></div><div id="camp" class="muted"></div></section>
+<section><h2>Campanhas do Mercado Livre para esta conta</h2><div class="linha"><button class="sec" id="bCamp">Consultar campanhas</button><span class="muted">clique em "Ver anúncios" para ver quem está em cada promoção e escolher à mão em quais entrar (prejuízo nunca entra)</span></div><div id="camp" class="muted"></div>
+<div id="campSel" class="oculto"><h3 id="campTit"></h3><p class="muted" id="campInfo"></p>
+<div class="linha"><button class="sec" id="cTodos">Marcar todos com lucro</button><button class="sec" id="cNenhum">Desmarcar</button><button class="sec" id="cReav">Reavaliar agora (sem enviar)</button><button id="cEntrar">Entrar nos selecionados</button><span id="cN" class="muted"></span></div>
+<div class="rolar"><table id="campTab"></table></div><div id="campRes"></div></div></section>
 <section id="secRel"><h2>⚡ Promoções automáticas do Mercado Livre</h2>
 <p class="muted">Entra SÓ nas promoções que deixam a margem mínima livre (descontando comissão, taxas, envio, imposto, custo e embalagem): Oferta Relâmpago, campanhas do ML (Natal, Férias…), campanhas cofinanciadas (o ML paga parte do desconto) e as campanhas criadas pela loja. Prejuízo nunca entra. Quando o ML deixa escolher o preço, usa o maior aceito (menor desconto). Rodada automática 3 vezes por dia: 1h, 13h e 17h. Desconto próprio continua pela Central, acima.<span id="rTipos"></span></p>
 <div id="relModo" class="aviso"></div>
@@ -174,7 +177,9 @@ function carregar(){if(!conta)return;var f=filtros();f.pagina=pagina;f.por_pagin
     var r=j.rascunho||{};if(document.activeElement!==$('dGeral'))$('dGeral').value=r.desconto_geral===null||r.desconto_geral===undefined?'':r.desconto_geral;$('dIni').value=r.inicio||'';$('dFim').value=r.fim||'';$('dMin').value=r.margem_minima===null||r.margem_minima===undefined?'':r.margem_minima;
     $('pInfo').textContent='Página '+j.pagina+' de '+Math.max(1,Math.ceil(j.total/porPagina))+' · '+j.total+' anúncio(s) no filtro';desenhar({});
     if(linhas.length)api('POST',u('/calcular'),{item_ids:linhas.map(function(a){return a.item_id})}).then(function(c){if(!c.ok)return msg(c.error);var m={};c.itens.forEach(function(i){m[i.item_id]=i});desenhar(m)})})}
-function tagPromo(a){var cls=a.situacao_promo==='sem_promocao'?'sem':(a.situacao_promo==='compartilhado'||a.situacao_promo==='financiada_marketplace'?'cof':'camp');var s=el('span',a.rotulo_promo||'não consultado','tag '+cls);return s}
+function tagPromo(a){var cls=a.situacao_promo==='sem_promocao'?'sem':(a.situacao_promo==='compartilhado'||a.situacao_promo==='financiada_marketplace'?'cof':'camp');var s=el('span',a.rotulo_promo||'não consultado','tag '+cls);
+  var at=(a.ativas||[]).map(function(p){var n=TIPOS_MANUAIS[p.tipo_ml]||(p.tipo_ml==='PRICE_DISCOUNT'?'Desconto próprio':p.tipo_ml);return p.nome?p.nome+' ('+n+')':n});
+  if(!at.length)return s;var w=el('span');w.appendChild(s);w.appendChild(el('div','Em: '+at.join(' · '),'muted'));return w}
 function desenhar(calcs){var tb=$('lista');tb.textContent='';if(!linhas.length){var tr=el('tr');var td=el('td','Nenhum anúncio. Atualize os anúncios ou mude o filtro.','t');td.colSpan=18;tr.appendChild(td);tb.appendChild(tr);return}
   linhas.forEach(function(a){var c=calcs[a.item_id],k=c&&c.calculo,tr=el('tr',null,k?k.situacao:'indisponivel');
     var tdc=el('td',null,'t'),chk=el('input');chk.type='checkbox';chk.checked=a.selecionado;chk.onchange=function(){selecionar(chk.checked?'adicionar':'remover',{ids:[a.item_id],modo:'individual'})};tdc.appendChild(chk);tr.appendChild(tdc);
@@ -301,9 +306,37 @@ function painelConfirmacao(l,t,ac){
     caixa.appendChild(pz);botoes()})}
 
 $('bCamp').onclick=function(){api('GET',u('/campanhas')).then(function(j){var d=$('camp');d.textContent='';if(!j.ok)return d.textContent=j.error;if(!j.campanhas.length)return d.textContent='Nenhuma campanha disponível para esta conta agora.';
-  var t=el('table'),h=el('tr');['Campanha','Tipo','Situação','Período','Prazo de adesão','Participação ML / loja','Anúncios convidados'].forEach(function(x){h.appendChild(el('th',x,'t'))});t.appendChild(h);
-  j.campanhas.forEach(function(c){var r=el('tr');var b=c.beneficios||{};[c.nome||c.id,c.tipo,c.status,(c.inicio||'').slice(0,10)+' → '+(c.fim||'').slice(0,10),(c.prazo_adesao||'').slice(0,10),
-    (b.meli_percent!==undefined?b.meli_percent+'% / '+b.seller_percent+'%':'—'),c.candidatos_na_conta].forEach(function(x){r.appendChild(el('td',x,'t'))});t.appendChild(r)});d.appendChild(t)})};
+  var t=el('table'),h=el('tr');['','Campanha','Tipo','Situação','Período','Prazo de adesão','Participação ML / loja','Anúncios convidados'].forEach(function(x){h.appendChild(el('th',x,'t'))});t.appendChild(h);
+  j.campanhas.forEach(function(c){var r=el('tr');var b=c.beneficios||{};var tdb=el('td',null,'t');if(TIPOS_MANUAIS[c.tipo]){var bv=el('button','Ver anúncios','sec');bv.onclick=function(){abrirCampanha(c)};tdb.appendChild(bv)}else tdb.appendChild(el('span',c.tipo==='PRICE_DISCOUNT'?'use o Desconto acima':'não disponível','muted'));r.appendChild(tdb);[c.nome||c.id,c.tipo,c.status,(c.inicio||'').slice(0,10)+' → '+(c.fim||'').slice(0,10),(c.prazo_adesao||'').slice(0,10),
+    (b.meli_percent!==undefined?b.meli_percent+'% / '+b.seller_percent+'%':'—'),c.candidatos_na_conta].forEach(function(x){r.appendChild(el('td',x,'t'))});
+    t.appendChild(r)});var rl=el('div',null,'rolar');rl.appendChild(t);d.appendChild(rl)})};
+// ── ESCOLHA MANUAL DE CAMPANHA ──
+var TIPOS_MANUAIS={LIGHTNING:'Oferta Relâmpago',SMART_LIGHTNING:'Relâmpago cofinanciada',DEAL:'Campanha do ML',SELLER_CAMPAIGN:'Campanha da loja',SMART:'Campanha cofinanciada',PRICE_MATCHING:'Preço competitivo',UNHEALTHY_STOCK:'Estoque parado (Full)'};
+var campAtual=null,campItens=[],campMarc={};
+var SIT_CAMP={aprovado:['dá lucro','ok'],bloqueado:['bloqueado','bl'],recusado:['recusado pelo ML','bl'],ativado:['JÁ ESTÁ','ok'],ja_na_oferta:['já está em outra','sem']};
+function abrirCampanha(c){campAtual=c;campMarc={};$('campSel').classList.remove('oculto');$('campTit').textContent=(c.nome||c.id)+' — '+(TIPOS_MANUAIS[c.tipo]||c.tipo);$('campRes').textContent='';carregarCampanha()}
+function carregarCampanha(){var c=campAtual;if(!c)return;$('campInfo').textContent='carregando…';
+  api('GET',u('/campanhas/convidados?'+qs({campanha:c.id,tipo:c.tipo}))).then(function(j){if(!j.ok){$('campInfo').textContent=j.error;return}campItens=j.itens||[];
+    var n={aprovado:0,ativado:0,bloqueado:0};campItens.forEach(function(a){n[a.situacao]=(n[a.situacao]||0)+1});
+    $('campInfo').textContent=campItens.length?('Conta feita na última avaliação'+(j.avaliado_em?' ('+new Date(j.avaliado_em).toLocaleString('pt-BR')+')':'')+': '+n.ativado+' já estão nesta promoção, '+n.aprovado+' dão lucro e podem entrar, '+(n.bloqueado||0)+' bloqueados. Antes de enviar, cada anúncio escolhido é conferido de novo no Mercado Livre. O automático só entra com margem de '+brl(j.margem_minima_automatico)+'% ou mais; aqui você pode escolher qualquer um com lucro.'):'Nenhum anúncio desta promoção na última avaliação. Clique em "Reavaliar agora" e abra de novo em alguns minutos.';
+    desenharCampanha()})}
+function desenharCampanha(){var t=$('campTab');t.textContent='';var h=el('tr');['','Anúncio','Situação / motivo','Lucro','Margem','Preço atual','Preço na promoção','Desconto'].forEach(function(x){h.appendChild(el('th',x,'t'))});t.appendChild(h);
+  campItens.forEach(function(a){var r=el('tr'),sit=SIT_CAMP[a.situacao]||[a.situacao,'sem'];var tdc=el('td',null,'t');
+    if(a.situacao==='aprovado'){var ck=el('input');ck.type='checkbox';ck.checked=!!campMarc[a.item_id];ck.onchange=function(){if(ck.checked)campMarc[a.item_id]=1;else delete campMarc[a.item_id];contarCamp()};tdc.appendChild(ck)}r.appendChild(tdc);
+    var tt=el('td',null,'t');tt.appendChild(el('span',a.item_id+' '));tt.appendChild(el('span',a.titulo||'','muted'));r.appendChild(tt);
+    var ts=el('td',null,'t');ts.appendChild(el('span',sit[0],'tag '+sit[1]));if(a.motivo&&a.situacao!=='aprovado')ts.appendChild(el('div',a.motivo,'muted'));r.appendChild(ts);
+    [a.lucro===null||a.lucro===undefined?'—':'R$ '+brl(a.lucro),a.margem_pct===null||a.margem_pct===undefined?'—':brl(a.margem_pct)+'%',a.preco_atual===null||a.preco_atual===undefined?'—':'R$ '+brl(a.preco_atual),a.preco_oferta?'R$ '+brl(a.preco_oferta):'—',a.desconto_pct===null||a.desconto_pct===undefined?'—':brl(a.desconto_pct)+'%'].forEach(function(x){r.appendChild(el('td',x,'t'))});t.appendChild(r)});contarCamp()}
+function contarCamp(){var ids=Object.keys(campMarc),l=0;campItens.forEach(function(a){if(campMarc[a.item_id]&&a.lucro)l+=a.lucro});$('cN').textContent=ids.length+' selecionado(s)'+(ids.length?' · lucro previsto R$ '+brl(l)+' (uma venda de cada)':'')}
+$('cTodos').onclick=function(){campItens.forEach(function(a){if(a.situacao==='aprovado')campMarc[a.item_id]=1});desenharCampanha()};
+$('cNenhum').onclick=function(){campMarc={};desenharCampanha()};
+$('cReav').onclick=function(){api('POST',u('/relampago/avaliar'),{}).then(function(j){if(!j.ok)return msg(j.error);msg('Reavaliação iniciada (nada é enviado). Abra a campanha de novo em alguns minutos.',true)})};
+$('cEntrar').onclick=function(){var ids=Object.keys(campMarc);if(!campAtual||!ids.length)return msg('Marque pelo menos um anúncio que dá lucro.');if(ids.length>50)return msg('No máximo 50 anúncios por vez.');
+  if(!confirm('ENTRAR em "'+(campAtual.nome||campAtual.id)+'" com '+ids.length+' anúncio(s)? Cada um é conferido de novo no Mercado Livre antes de enviar; com prejuízo não entra.'+(campAtual.tipo==='LIGHTNING'?' Oferta Relâmpago ativada não pode ser apagada (só pausando o anúncio).':'')))return;
+  $('cEntrar').disabled=true;$('campRes').textContent='enviando…';
+  api('POST',u('/campanhas/entrar'),{campanha_id:campAtual.id,tipo:campAtual.tipo,itens:ids}).then(function(j){$('cEntrar').disabled=false;var d=$('campRes');d.textContent='';if(!j.ok){d.textContent=j.error;return}
+    var ok=j.resultado.filter(function(x){return x.estado==='ativado'||x.estado==='simulado'}).length;d.appendChild(el('p',(j.real?'':'SIMULAÇÃO — nada foi enviado ao ML. ')+ok+' de '+j.resultado.length+' entraram.'));
+    var t=el('table'),h=el('tr');['Anúncio','Resultado','Preço','Lucro','Margem'].forEach(function(x){h.appendChild(el('th',x,'t'))});t.appendChild(h);
+    j.resultado.forEach(function(x){var r=el('tr');[x.item_id,(x.estado==='ativado'?'ENTROU':x.estado)+(x.mensagem?' — '+x.mensagem:''),x.preco_oferta?'R$ '+brl(x.preco_oferta):'—',x.lucro===null||x.lucro===undefined?'—':'R$ '+brl(x.lucro),x.margem_pct===null||x.margem_pct===undefined?'—':brl(x.margem_pct)+'%'].forEach(function(v){r.appendChild(el('td',v,'t'))});t.appendChild(r)});d.appendChild(t);campMarc={};carregarCampanha()})};
 // ── OFERTAS RELÂMPAGO ──
 var relDados=null,timerRel=null;
 var SIT_REL={aprovado:['com lucro','ok'],simulado:['entraria (simulação)','ok'],ativado:['ENTROU','ok'],aprovado_fora_limite:['com lucro — limite atingido','av'],recusado:['recusado pelo ML','bl'],erro:['erro (confere na próxima)','bl'],bloqueado:['bloqueado','bl'],ja_na_oferta:['já na oferta','sem'],sem_convite:['sem convite','sem']};

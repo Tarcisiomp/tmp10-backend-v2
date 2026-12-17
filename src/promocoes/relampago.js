@@ -249,6 +249,80 @@ function criarRelampago({ sb, ml, servico, log = console.log, agora = () => Date
     return out
   }
 
+  // ── ADESÃO MANUAL: o usuário escolhe a campanha e os anúncios (tela "Campanhas do Mercado Livre") ─────────
+  // Lista: vem da última avaliação guardada (rápido; mesma conta de lucro) + o histórico de adesões da campanha.
+  // Para a Oferta Relâmpago (o ML usa um código diferente por anúncio) o filtro é pelo tipo.
+  const mesmaCampanha = (campanhaId, tipo) => (x) => (tipo === 'LIGHTNING' ? x.tipo === 'LIGHTNING' : (x.oferta_id && x.oferta_id === campanhaId))
+  async function convidadosDaCampanha(empresaId, contaId, { campanhaId, tipo }) {
+    const conta = await contaML(empresaId, contaId)
+    tipo = String(tipo || '').toUpperCase()
+    if (!TIPOS[tipo]) throw erro(`Este tipo de promoção (${tipo || '—'}) não pode ser escolhido aqui.`, 400)
+    const cfg = await lerConfig(empresaId, conta.id)
+    const filtro = mesmaCampanha(String(campanhaId || ''), tipo)
+    const linhas = (Array.isArray(cfg.ultima_avaliacao) ? cfg.ultima_avaliacao : []).filter(filtro)
+    const { data, error } = await sb.from('promocoes_relampago_adesoes').select('item_id, oferta_id, preco_oferta, lucro_previsto, margem_prevista, estado, erro, origem, criado_em, tipo:calculo->>tipo')
+      .eq('empresa_id', empresaId).eq('conta_id', conta.id).in('estado', ['enviando', 'ativado', 'recusado']).order('criado_em', { ascending: false }).limit(5000)
+    if (error) throw falhaBanco(error, 'ler o histórico da campanha')
+    const ultimas = new Map()
+    for (const x of (data || []).map((y) => ({ ...y, tipo: y.tipo || 'LIGHTNING' })).filter(filtro)) if (!ultimas.has(x.item_id)) ultimas.set(x.item_id, x)
+    const porItem = new Map()
+    for (const l of linhas) porItem.set(l.item_id, { ...l })
+    for (const [item, a] of ultimas) {
+      const l = porItem.get(item) || { item_id: item, titulo: null, tipo, tipo_nome: TIPOS[tipo].nome, oferta_id: a.oferta_id }
+      if (a.estado === 'ativado' || a.estado === 'enviando') Object.assign(l, { situacao: 'ativado', motivo: `entrou ${a.origem === 'manual' ? 'pela escolha manual' : 'pelo automático'} em ${new Date(a.criado_em).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })}`, preco_oferta: num(a.preco_oferta), lucro: num(a.lucro_previsto), margem_pct: num(a.margem_prevista) })
+      else if (!['aprovado'].includes(l.situacao)) Object.assign(l, { situacao: 'recusado', motivo: `o Mercado Livre recusou: ${String(a.erro || '').slice(0, 160)}` })
+      porItem.set(item, l)
+    }
+    const ordem = { aprovado: 0, bloqueado: 1, recusado: 2, ativado: 3, ja_na_oferta: 4 }
+    const itens = [...porItem.values()].sort((a, b) => (ordem[a.situacao] ?? 9) - (ordem[b.situacao] ?? 9) || (num(b.lucro) || -1e9) - (num(a.lucro) || -1e9))
+    return { avaliado_em: cfg.ultima_rodada && cfg.ultima_rodada.em ? cfg.ultima_rodada.em : null, margem_minima_automatico: num(cfg.margem_minima), itens }
+  }
+
+  // Entrar nos anúncios ESCOLHIDOS de uma campanha. Cada um é conferido AO VIVO de novo antes de enviar.
+  // Regra da escolha manual: prejuízo nunca entra (lucro >= 0 e todos os custos conhecidos); a margem mínima do
+  // automático NÃO se aplica (quem escolhe à mão vê a margem na tela antes).
+  const MAX_MANUAL = 50
+  async function entrarManual(empresaId, usuario, contaId, { campanhaId, tipo, itens }) {
+    const conta = await contaML(empresaId, contaId)
+    tipo = String(tipo || '').toUpperCase()
+    if (!TIPOS[tipo]) throw erro(`Este tipo de promoção (${tipo || '—'}) não pode ser escolhido aqui.`, 400)
+    if (!tiposLigados.has(tipo)) throw erro(`O tipo ${TIPOS[tipo].nome} está desligado no servidor (PROMOCOES_CAMPANHAS_TIPOS).`, 409)
+    const lista = [...new Set((Array.isArray(itens) ? itens : []).map(String).filter((i) => /^MLB\d{5,15}$/.test(i)))]
+    if (!lista.length) throw erro('Escolha pelo menos um anúncio.', 400)
+    if (lista.length > MAX_MANUAL) throw erro(`No máximo ${MAX_MANUAL} anúncios por vez.`, 400)
+    if (emAndamento.has(conta.id)) throw erro('Há uma rodada de promoções em andamento nesta conta. Espere terminar e tente de novo.', 409)
+    emAndamento.add(conta.id)
+    try {
+      const cfg = await lerConfig(empresaId, conta.id)
+      const cfgManual = { ...cfg, margem_minima: 0 }
+      const imposto = await impostoDaEmpresa(empresaId)
+      const real = execucaoReal()
+      const { data: feitas, error: e0 } = await sb.from('promocoes_relampago_adesoes').select('item_id, oferta_id, estado').eq('empresa_id', empresaId).eq('conta_id', conta.id).in('estado', ['enviando', 'ativado'])
+      if (e0) throw falhaBanco(e0, 'ler as adesões anteriores')
+      const jaFeita = new Set((feitas || []).map((x) => `${x.item_id}|${x.oferta_id || ''}`))
+      const vivos = new Map()
+      for (let i = 0; i < lista.length; i += 20) for (const it of await ml.detalhes(conta, lista.slice(i, i + 20))) vivos.set(String(it.id), it)
+      const produtos = await produtosPorItem(empresaId, conta, lista)
+      const filtro = mesmaCampanha(String(campanhaId || ''), tipo)
+      const resultado = []
+      for (const item_id of lista) {
+        if (tipo !== 'LIGHTNING' && jaFeita.has(`${item_id}|${campanhaId || ''}`)) { resultado.push({ item_id, estado: 'ja_na_oferta', mensagem: 'já está nesta promoção' }); continue }
+        let linha
+        try {
+          const avs = await avaliarItem({ conta, cfg: cfgManual, imposto, item_id, vivo: vivos.get(item_id), produto: produtos.get(item_id) || null, jaFeita })
+          linha = avs.find(filtro) || avs.find((x) => x.situacao === 'ja_na_oferta') || { item_id, situacao: 'bloqueado', motivo: 'este anúncio não tem mais convite aberto nesta promoção' }
+        } catch (e) { linha = { item_id, situacao: 'bloqueado', motivo: `erro ao consultar o Mercado Livre (${String(e.message || 'falha').slice(0, 120)})` } }
+        if (linha.situacao !== 'aprovado') { resultado.push({ item_id, estado: linha.situacao === 'ja_na_oferta' ? 'ja_na_oferta' : 'bloqueado', mensagem: linha.motivo, preco_oferta: linha.preco_oferta || null, lucro: linha.lucro, margem_pct: linha.margem_pct }); continue }
+        const r = await aderir({ empresaId, conta, a: linha, real, origem: 'manual', usuario })
+        resultado.push({ item_id, estado: r.estado, mensagem: r.mensagem, preco_oferta: linha.preco_oferta, lucro: linha.lucro, margem_pct: linha.margem_pct })
+      }
+      const ativados = resultado.filter((x) => x.estado === 'ativado').map((x) => x.item_id)
+      if (ativados.length && servico && servico.atualizarEspelhoDosItens) { try { await servico.atualizarEspelhoDosItens(empresaId, conta, ativados) } catch (e) { /* espelho é só cache */ } }
+      log(`[RELAMPAGO][auditoria] ${conta.nickname}: escolha manual em ${TIPOS[tipo].nome} ${campanhaId || ''} — ${lista.length} escolhido(s), ${ativados.length} ativado(s)${real ? '' : ' (SIMULAÇÃO)'}`)
+      return { real, resultado }
+    } finally { emAndamento.delete(conta.id) }
+  }
+
   // ── rodada de UMA conta ──────────────────────────────────────────────────────────────────────────────
   // enviar=false → só avalia (nada vai ao ML). enviar=true → entra nos aprovados (real ou simulado, pela flag).
   async function rodada(empresaId, contaId, { enviar = false, origem = 'manual', usuario = null } = {}) {
@@ -313,7 +387,7 @@ function criarRelampago({ sb, ml, servico, log = console.log, agora = () => Date
       // guarda a última avaliação para a tela (lista enxuta, sem o cálculo completo)
       const ordemSit = { ativado: 0, aprovado: 1, simulado: 1, aprovado_fora_limite: 2, recusado: 3, erro: 3, ja_na_oferta: 4, bloqueado: 5, sem_convite: 6 }
       avaliados.sort((a, b) => (ordemSit[a.situacao] ?? 9) - (ordemSit[b.situacao] ?? 9) || (num(b.lucro) || -1e9) - (num(a.lucro) || -1e9))
-      const lista = avaliados.slice(0, 2500).map((a) => ({ item_id: a.item_id, titulo: a.titulo, tipo: a.tipo || null, tipo_nome: a.tipo_nome || null, campanha: a.campanha || null, situacao: a.situacao, motivo: a.motivo, preco_atual: a.preco_atual, preco_oferta: a.preco_oferta,
+      const lista = avaliados.slice(0, 2500).map((a) => ({ item_id: a.item_id, titulo: a.titulo, tipo: a.tipo || null, tipo_nome: a.tipo_nome || null, campanha: a.campanha || null, oferta_id: a.oferta_id || null, situacao: a.situacao, motivo: a.motivo, preco_atual: a.preco_atual, preco_oferta: a.preco_oferta,
         desconto_pct: a.desconto_pct, estoque: a.estoque, lucro: a.lucro, margem_pct: a.margem_pct, inicio: a.inicio, fim: a.fim }))
       const { error: e2 } = await sb.from('promocoes_relampago_config').upsert({ empresa_id: empresaId, conta_id: conta.id, ...pegarPadrao(cfg), ultima_rodada: resumo, ultima_avaliacao: lista }, { onConflict: 'conta_id' })
       if (e2) log(`[RELAMPAGO] ${conta.nickname}: não foi possível guardar a avaliação (${e2.message})`)
@@ -386,7 +460,7 @@ function criarRelampago({ sb, ml, servico, log = console.log, agora = () => Date
     return p
   }
 
-  return { situacao, salvarConfig, rodada, iniciarRodada, historico, rodadaAutomatica, avaliarItem, emAndamento, tipos: () => [...tiposLigados] }
+  return { situacao, salvarConfig, rodada, iniciarRodada, historico, rodadaAutomatica, avaliarItem, emAndamento, tipos: () => [...tiposLigados], convidadosDaCampanha, entrarManual }
 }
 
 module.exports = { criarRelampago, precoDaOferta, estoqueAReservar, dentroDaJanela, inicioDoDiaBrasilia, PADRAO, TIPOS, tiposValidos }
