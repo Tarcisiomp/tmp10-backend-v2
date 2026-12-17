@@ -193,7 +193,9 @@ function criarRotasPromocoes({ sb, env = process.env, http, getToken, urlItensML
   const relampagoReal = String(env.PROMOCOES_RELAMPAGO_EXECUCAO_REAL || '0') === '1'
   const relampagoAuto = String(env.PROMOCOES_RELAMPAGO_AUTOMATICO || '0') === '1'
   const relampago = criarRelampago({ sb, ml, servico, log, agora, execucaoReal: () => habilitada && relampagoReal,
-    concorrencia: numEnv(env.PROMOCOES_RELAMPAGO_CONCORRENCIA, 3), pausaMs: numEnv(env.PROMOCOES_RELAMPAGO_PAUSA_MS, 200) })
+    concorrencia: numEnv(env.PROMOCOES_RELAMPAGO_CONCORRENCIA, 3), pausaMs: numEnv(env.PROMOCOES_RELAMPAGO_PAUSA_MS, 200),
+    // tipos de promoção automáticos (padrão: todos — Relâmpago, DEAL, SMART, SMART_LIGHTNING, PRICE_MATCHING, UNHEALTHY_STOCK, SELLER_CAMPAIGN)
+    tipos: env.PROMOCOES_CAMPANHAS_TIPOS || undefined })
   function soAdmin(req) {
     if (req.usuario.role !== 'admin' || req.usuario.is_vendedor_externo) { const e = new Error('Só um administrador pode alterar ou rodar a Oferta Relâmpago.'); e.status = 403; throw e }
   }

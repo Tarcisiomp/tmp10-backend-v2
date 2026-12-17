@@ -81,8 +81,10 @@ function criarClienteML({ http, getToken, urlItensML, entradasItensML, esperar =
   // ESCRITA — só chamada pelo executor de lotes (execucao.js), que só roda com execução real LIBERADA.
   const enviarDescontoProprio = (conta, itemId, { preco, inicio, fim }) =>
     chamar(conta, 'POST', `/seller-promotions/items/${encodeURIComponent(itemId)}?app_version=v2`, { deal_price: preco, start_date: inicio, finish_date: fim, promotion_type: 'PRICE_DISCOUNT' })
-  const participarCampanha = (conta, itemId, { promocaoId, tipo, preco, ofertaId }) =>
-    chamar(conta, 'POST', `/seller-promotions/items/${encodeURIComponent(itemId)}?app_version=v2`, { promotion_id: promocaoId, promotion_type: tipo, ...(preco ? { deal_price: preco } : {}), ...(ofertaId ? { offer_id: ofertaId } : {}) })
+  // DEAL / SELLER_CAMPAIGN: promotion_id + deal_price; SMART / PRICE_MATCHING / UNHEALTHY_STOCK: promotion_id + offer_id;
+  // SMART_LIGHTNING: + stock (unidades reservadas). Documentação oficial "Central de promoções" (campanhas, SMART).
+  const participarCampanha = (conta, itemId, { promocaoId, tipo, preco, ofertaId, estoque }) =>
+    chamar(conta, 'POST', `/seller-promotions/items/${encodeURIComponent(itemId)}?app_version=v2`, { ...(promocaoId ? { promotion_id: promocaoId } : {}), promotion_type: tipo, ...(preco ? { deal_price: preco } : {}), ...(ofertaId ? { offer_id: ofertaId } : {}), ...(estoque ? { stock: estoque } : {}) })
 
   // OFERTA RELÂMPAGO (documentação oficial "Ofertas relâmpago"): POST com o preço da oferta, as unidades reservadas e o
   // tipo LIGHTNING. Depois de ativada, a oferta NÃO pode ser apagada (só pausando o anúncio) — por isso quem chama só
