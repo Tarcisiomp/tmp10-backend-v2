@@ -8,6 +8,7 @@ const ENCERRADOS = ['finished', 'expired', 'deleted', 'cancelled', 'canceled', '
 const CAMPANHA_ML = ['DEAL', 'MARKETPLACE_CAMPAIGN', 'SMART', 'SMART_LIGHTNING', 'PRICE_MATCHING', 'PRICE_MATCHING_MELI_ALL',
   'PRE_NEGOTIATED', 'UNHEALTHY_STOCK', 'LIGHTNING', 'DOD', 'VOLUME', 'SELLER_COUPON_CAMPAIGN']
 
+const MOTIVO_DESCONTO_PROPRIO_ATIVO = 'já tem desconto próprio ativo no Mercado Livre (o ML aceita só um por anúncio: espere o atual terminar)'
 const num = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v))
 
 // Participação do ML e do vendedor no desconto, quando a API informa (meli_percentage/seller_percentage no item,
@@ -47,7 +48,9 @@ function classificarPromocoes(resposta) {
     const base = { id: p.id || null, nome: p.name || null, tipo_ml: String(p.type || '').toUpperCase(), tipo: tipoDaPromocao(p), status: st,
       preco: num(p.price), preco_original: num(p.original_price), inicio: p.start_date || null, fim: p.finish_date || p.end_date || null,
       prazo_adesao: p.deadline_date || null, oferta_id: p.offer_id || p.ref_id || null, ...participacao(p),
-      preco_min: num(p.min_discounted_price), preco_max: num(p.max_discounted_price), preco_sugerido: num(p.suggested_discounted_price) }
+      preco_min: num(p.min_discounted_price), preco_max: num(p.max_discounted_price), preco_sugerido: num(p.suggested_discounted_price),
+      // Oferta Relâmpago: faixa de unidades que o ML aceita reservar (informativo na consulta; obrigatório na adesão)
+      estoque_min: p.stock && typeof p.stock === 'object' ? num(p.stock.min) : null, estoque_max: p.stock && typeof p.stock === 'object' ? num(p.stock.max) : null }
     if (st === 'candidate') candidatas.push(base)
     else if (ATIVOS.includes(st)) ativas.push(base)
     else if (ENCERRADOS.includes(st)) teveEncerrada = true
@@ -67,7 +70,10 @@ function elegibilidade(item, cls) {
   // convidado o anúncio para outra campanha. (Antes, um convite tornava o anúncio "elegível" — era o defeito.)
   const conflito = cls.ativas.find((a) => a.tipo !== 'desconto_proprio')
   if (conflito) return { elegivel: false, motivo: `já está em ${ROTULO[conflito.tipo] || 'outra promoção'}` }
+  // Desconto próprio JÁ ATIVO: o Mercado Livre aceita só um desconto próprio por anúncio e recusa o segundo com
+  // "No candidates found for item" (visto no envio de 16/12/2026: 61 recusas). Antes este caso passava como elegível.
+  if (cls.ativas.some((a) => a.tipo === 'desconto_proprio')) return { elegivel: false, motivo: MOTIVO_DESCONTO_PROPRIO_ATIVO }
   return { elegivel: true, motivo: null }
 }
 
-module.exports = { classificarPromocoes, elegibilidade, tipoDaPromocao, ROTULO }
+module.exports = { classificarPromocoes, elegibilidade, tipoDaPromocao, ROTULO, MOTIVO_DESCONTO_PROPRIO_ATIVO }

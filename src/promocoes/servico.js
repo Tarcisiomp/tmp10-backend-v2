@@ -56,7 +56,7 @@ function estoqueDisponivel(it) {
   return Number.isInteger(n) && n >= 0 ? n : null
 }
 
-function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.now(), concorrencia = 4, pausaMs = 150, execucao = {} }) {
+function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.now(), concorrencia = 4, pausaMs = 150, execucao = {}, custoEnvioPiso = 0 }) {
   const executor = criarExecutor({ sb, ml, log, concorrencia: execucao.concorrencia || 3, pausaMs: execucao.pausaMs !== undefined ? execucao.pausaMs : 300 })
   const esperar = ml.esperar
   const tarifaCache = new Map() // categoria|tipo|preço → tarifa (vale 30 min)
@@ -117,8 +117,45 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
     return t
   }
 
+  // CUSTO DE ENVIO SEM FRETE GRÁTIS (correção de 17/12/2026). Desde mar/2026 o Mercado Livre cobra da loja um custo
+  // de envio também nos anúncios abaixo de R$ 79 (que não têm "frete grátis" marcado); antes a Central contava ZERO.
+  // Valor usado: a mediana do custo de envio REAL cobrado pelo ML nos pedidos recentes do PRÓPRIO anúncio
+  // (ml_orders.shipping_cost_ml, últimos 60 dias, pedidos de 1 unidade e com custo > 0). Sem histórico: o piso
+  // PROMOCOES_CUSTO_ENVIO_PISO (R$). Piso 0 e sem histórico = comportamento antigo (zero).
+  const envioCache = new Map() // conta_id → { em, mapa: item_id → mediana }
+  async function custosDeEnvioDaConta(conta) {
+    const c = envioCache.get(conta.id)
+    if (c && agora() - c.em < 30 * 60e3) return c.mapa
+    const desde = new Date(agora() - 60 * 864e5).toISOString()
+    const porItem = new Map()
+    for (let pagina = 0; pagina < 20; pagina++) {
+      const { data, error } = await sb.from('ml_orders').select('items, shipping_cost_ml').eq('empresa_id', conta.empresa_id).eq('account_nickname', conta.nickname)
+        .eq('platform', 'mercadolivre').gte('created_at_ml', desde).order('created_at_ml', { ascending: false }).range(pagina * 1000, pagina * 1000 + 999)
+      if (error) throw falhaBanco(error, 'ler o custo de envio dos pedidos')
+      for (const o of data || []) {
+        const its = Array.isArray(o.items) ? o.items : []
+        const v = num(o.shipping_cost_ml)
+        if (its.length !== 1 || Number(its[0].qty || its[0].quantity || 1) !== 1 || v === null || v <= 0) continue
+        const k = String(its[0].ml_item_id || '')
+        if (!k) continue
+        if (!porItem.has(k)) porItem.set(k, [])
+        porItem.get(k).push(v)
+      }
+      if (!data || data.length < 1000) break
+    }
+    const mapa = new Map()
+    for (const [k, vs] of porItem) { vs.sort((a, b) => a - b); mapa.set(k, vs[Math.floor(vs.length / 2)]) }
+    envioCache.set(conta.id, { em: agora(), mapa })
+    return mapa
+  }
+  async function custoEnvioSemFreteGratis(conta, item) {
+    const mediana = (await custosDeEnvioDaConta(conta)).get(String(item.item_id))
+    if (mediana !== undefined) return { valor: r2(mediana), origem: 'pedidos' }
+    return { valor: r2(num(custoEnvioPiso) || 0), origem: 'piso' }
+  }
+
   async function freteDaLoja(conta, item) {
-    if (!item.frete_gratis) return { valor: 0 }
+    if (!item.frete_gratis) return custoEnvioSemFreteGratis(conta, item)
     const d = await ml.freteGratis(conta, item.item_id)
     const v = d && d.coverage && d.coverage.all_country ? num(d.coverage.all_country.list_cost) : null
     return v === null ? null : { valor: v }
@@ -931,6 +968,12 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
       log(`[PROMOCOES] lote ${l.id}: retomando envio (pedido ${comando.id})`)
     }
     await executor.executar(lote, conta, { deveParar: criarVerificadorDePausa(empresaId, l.id) })
+    // o espelho (tela) passa a mostrar as promoções REAIS destes anúncios agora — antes ficava com a foto da última
+    // sincronização e um anúncio recém-descontado aparecia como "sem promoção" (origem das recusas de 16/12/2026)
+    try {
+      const { data: its } = await sb.from('promocoes_lote_itens').select('item_id').eq('lote_id', l.id).eq('empresa_id', empresaId).in('estado', ['ativado', 'rejeitado', 'erro'])
+      await atualizarEspelhoDosItens(empresaId, conta, (its || []).map((x) => x.item_id))
+    } catch (e) { log(`[PROMOCOES] lote ${l.id}: não foi possível atualizar a tela com as promoções atuais (${e.message})`) }
     const c = await contarEstados(empresaId, l.id)
     if (c.pendente || c.enviando) throw erro('Envio PAUSADO ou interrompido: os anúncios que faltam continuam pendentes (retome para terminar).', 503)
     const total = c.ativado + c.rejeitado + c.erro
@@ -940,6 +983,22 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
     log(`[PROMOCOES] lote ${l.id}: envio terminado — ${c.ativado} ativado(s), ${c.rejeitado} recusado(s) pelo ML, ${c.erro} com erro`)
     return { lote_id: l.id, ...resultado, mensagem: `Enviado ao Mercado Livre: ${c.ativado} de ${total} anúncio(s) com desconto ativado${c.rejeitado ? `; ${c.rejeitado} recusado(s) pelo ML` : ''}${c.erro ? `; ${c.erro} com erro` : ''}.` }
   }
+  // Relê no ML as promoções de alguns anúncios e grava no espelho (situação, ativas, convites, elegibilidade).
+  async function atualizarEspelhoDosItens(empresaId, conta, itemIds) {
+    const ids = [...new Set((itemIds || []).map(String))]
+    if (!ids.length) return 0
+    const r = await emLotes(ids, async (itemId) => {
+      const { data: base } = await sb.from('promocoes_anuncios').select('item_id, status_ml').eq('empresa_id', empresaId).eq('conta_id', conta.id).eq('item_id', itemId).maybeSingle()
+      if (!base) return null
+      const cls = classificarPromocoes(await ml.promocoesDoItem(conta, itemId))
+      const el = elegibilidade(base, cls)
+      await sb.from('promocoes_anuncios').update({ situacao_promo: cls.situacao, rotulo_promo: cls.rotulo, ativas: cls.ativas, candidatas: cls.candidatas, qtd_candidatas: cls.candidatas.length,
+        teve_encerrada: cls.teve_encerrada, elegivel: el.elegivel, motivo_inelegivel: el.motivo, atualizado_em: agoraIso() }).eq('empresa_id', empresaId).eq('conta_id', conta.id).eq('item_id', itemId)
+      return itemId
+    }, { concorrencia, pausaMs, esperar })
+    return r.filter((x) => x.ok && x.valor).length
+  }
+
   async function lotesEmExecucao() {
     const { data, error } = await sb.from('promocoes_lotes').select('id, empresa_id, comando_id, totais').eq('estado', 'executando').limit(50)
     if (error) throw falhaBanco(error, 'listar os lotes em envio')
@@ -956,7 +1015,9 @@ function criarServicoPromocoes({ sb, ml, log = console.log, agora = () => Date.n
 
   return { contas, contaML, iniciarSincronizacao, situacaoSincronizacao, pesquisar, selecionar, gravarRascunho, ajustarItem, calcular,
     prepararLote, situacaoLote, itensDoLote, historico, campanhas, vincularComando, lerLote, cancelarLote, hashDoLote, conferirLoteParaEnvio, resumoSelecao,
-    executarLoteDoComando, lotesEmExecucao, validarConfirmacao, alertaPrejuizo, marcarPausa, FILTROS }
+    executarLoteDoComando, lotesEmExecucao, validarConfirmacao, alertaPrejuizo, marcarPausa, FILTROS, atualizarEspelhoDosItens,
+    // usados pela Oferta Relâmpago (src/promocoes/relampago.js): as MESMAS regras de custo, comissão e frete da Central
+    apoio: { contaML, impostoDaEmpresa, produtosPorItem, tarifa, freteDaLoja } }
 }
 
 module.exports = { criarServicoPromocoes, textoBusca, validarDesconto, estoqueDisponivel, FILTROS, FILTROS_ESTOQUE, DIAS_MAX_DESCONTO_PROPRIO }

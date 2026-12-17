@@ -6,7 +6,8 @@
 //   GET  /seller-promotions/promotions/{ID}/items?promotion_type=&status=&app_version=v2   itens de uma campanha
 //   GET  /sites/MLB/listing_prices?price=&category_id=&listing_type_id=                 comissão e taxas num preço
 //   GET  /users/{id}/shipping_options/free?item_id=                    custo do frete grátis para a loja
-//   POST /seller-promotions/items/{ITEM_ID}?app_version=v2             desconto próprio (PRICE_DISCOUNT) ou adesão a campanha
+//   POST /seller-promotions/items/{ITEM_ID}?app_version=v2             desconto próprio (PRICE_DISCOUNT), adesão a campanha
+//                                                                       ou Oferta Relâmpago (LIGHTNING: deal_price + stock)
 //
 // O token vem do cofre pelo getToken JÁ EXISTENTE (injetado); ele nunca sai deste módulo nem vai para resposta ou log.
 // Limites da API: concorrência limitada, pausa entre lotes, nova tentativa em 429/5xx com espera crescente.
@@ -83,7 +84,13 @@ function criarClienteML({ http, getToken, urlItensML, entradasItensML, esperar =
   const participarCampanha = (conta, itemId, { promocaoId, tipo, preco, ofertaId }) =>
     chamar(conta, 'POST', `/seller-promotions/items/${encodeURIComponent(itemId)}?app_version=v2`, { promotion_id: promocaoId, promotion_type: tipo, ...(preco ? { deal_price: preco } : {}), ...(ofertaId ? { offer_id: ofertaId } : {}) })
 
-  return { idsDaConta, detalhes, promocoesDoItem, campanhasDaConta, itensDaCampanha, tarifas, freteGratis, enviarDescontoProprio, participarCampanha, esperar }
+  // OFERTA RELÂMPAGO (documentação oficial "Ofertas relâmpago"): POST com o preço da oferta, as unidades reservadas e o
+  // tipo LIGHTNING. Depois de ativada, a oferta NÃO pode ser apagada (só pausando o anúncio) — por isso quem chama só
+  // envia depois de aprovar o lucro. ESCRITA: só chamada por src/promocoes/relampago.js com a execução real liberada.
+  const participarRelampago = (conta, itemId, { preco, estoque }) =>
+    chamar(conta, 'POST', `/seller-promotions/items/${encodeURIComponent(itemId)}?app_version=v2`, { deal_price: preco, stock: estoque, promotion_type: 'LIGHTNING' })
+
+  return { idsDaConta, detalhes, promocoesDoItem, campanhasDaConta, itensDaCampanha, tarifas, freteGratis, enviarDescontoProprio, participarCampanha, participarRelampago, esperar }
 }
 
 // Executa fn em cada item com concorrência limitada (respeita o limite de requisições do ML)

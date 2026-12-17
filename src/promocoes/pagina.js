@@ -82,6 +82,22 @@ margem atual % <input id="fMmin" type="number" placeholder="mín"><input id="fMm
 <div id="painel" class="oculto"><div class="barra"><div id="barra"></div></div><div id="pTxt" class="muted" style="margin:6px 0"></div><div class="grade" id="grade"></div><div class="linha" id="pAcoes"></div><div id="pItens"></div></div></section>
 
 <section><h2>Campanhas do Mercado Livre para esta conta</h2><div class="linha"><button class="sec" id="bCamp">Consultar campanhas</button><span class="muted">só leitura nesta etapa — a adesão a campanhas ainda não foi implementada</span></div><div id="camp" class="muted"></div></section>
+<section id="secRel"><h2>⚡ Ofertas Relâmpago (automático)</h2>
+<p class="muted">Entra SÓ nas Ofertas Relâmpago que deixam a margem mínima livre (descontando comissão, taxas, envio, imposto, custo e embalagem). Prejuízo nunca entra. Preço usado: o maior que o Mercado Livre aceita na oferta. Rodada a cada 30 min, das 7h às 23h.</p>
+<div id="relModo" class="aviso"></div>
+<div class="linha"><label><input type="checkbox" id="rLig"> Automático ligado nesta conta</label>
+· margem mínima <input type="number" id="rMin" step="0.5" min="0" max="90">%
+· alvo <input type="number" id="rAlvo" step="0.5" min="0" max="90">%
+· estoque por oferta até <input type="number" id="rEst" step="1" min="1" max="10000"> un.
+· limite <input type="number" id="rLimR" step="1" min="1" max="200"> por rodada / <input type="number" id="rLimD" step="1" min="1" max="5000"> por dia
+<button id="rSalvar">Salvar</button></div>
+<div class="linha"><button class="sec" id="rAval">Avaliar agora (não envia)</button><button id="rRodar">Entrar agora</button><button class="perigo" id="rPausa">Pausar</button><span id="rStatus" class="muted"></span></div>
+<div id="rResumo" class="grade" style="margin:8px 0"></div>
+<div class="linha"><b>Última avaliação</b><select id="rFiltro"><option value="">todas</option><option value="ok">com lucro / entrou</option><option value="bloqueado">bloqueadas</option></select></div>
+<div id="rLista" class="tabela muted">—</div>
+<div class="linha" style="margin-top:8px"><b>Histórico de adesões</b><button class="sec" id="rHist">Atualizar</button></div>
+<div id="rHistLista" class="tabela muted">—</div>
+</section>
 <section><h2>Histórico</h2><div class="linha"><button class="sec" id="bHist">Atualizar histórico</button></div><div id="hist" class="muted">—</div></section>
 </div>
 </main>
@@ -134,7 +150,7 @@ function entrarComToken(tk){token=tk;entrou=true;$('secEntrando').classList.add(
       trocarConta();mostrarModo()})}
 $('conta').onchange=trocarConta;
 function trocarConta(){var o=$('conta').selectedOptions[0];if(!o)return;conta=o.value;$('contaAviso').textContent=o.dataset.aviso;$('contaAviso').classList.toggle('oculto',!o.dataset.aviso);
-  if(!o.dataset.ok){$('lista').textContent='';return}pagina=1;verSinc();carregar();historico();atualizarResumo()}
+  if(!o.dataset.ok){$('lista').textContent='';return}pagina=1;verSinc();carregar();historico();atualizarResumo();relampago()}
 
 // sincronização
 $('bSinc').onclick=function(){api('POST',u('/sincronizar')).then(function(j){if(!j.ok)return msg(j.error);msg(j.ja_em_andamento?'A atualização já está em andamento.':'Atualização iniciada.',true);verSinc()})};
@@ -288,6 +304,36 @@ $('bCamp').onclick=function(){api('GET',u('/campanhas')).then(function(j){var d=
   var t=el('table'),h=el('tr');['Campanha','Tipo','Situação','Período','Prazo de adesão','Participação ML / loja','Anúncios convidados'].forEach(function(x){h.appendChild(el('th',x,'t'))});t.appendChild(h);
   j.campanhas.forEach(function(c){var r=el('tr');var b=c.beneficios||{};[c.nome||c.id,c.tipo,c.status,(c.inicio||'').slice(0,10)+' → '+(c.fim||'').slice(0,10),(c.prazo_adesao||'').slice(0,10),
     (b.meli_percent!==undefined?b.meli_percent+'% / '+b.seller_percent+'%':'—'),c.candidatos_na_conta].forEach(function(x){r.appendChild(el('td',x,'t'))});t.appendChild(r)});d.appendChild(t)})};
+// ── OFERTAS RELÂMPAGO ──
+var relDados=null,timerRel=null;
+var SIT_REL={aprovado:['com lucro','ok'],simulado:['entraria (simulação)','ok'],ativado:['ENTROU','ok'],aprovado_fora_limite:['com lucro — limite atingido','av'],recusado:['recusado pelo ML','bl'],erro:['erro (confere na próxima)','bl'],bloqueado:['bloqueado','bl'],ja_na_oferta:['já na oferta','sem'],sem_convite:['sem convite','sem']};
+function relampago(){if(!conta)return;clearTimeout(timerRel);api('GET',u('/relampago')).then(function(j){if(!j.ok){$('relModo').textContent=j.error;return}relDados=j;var c=j.config||{};
+  $('rLig').checked=!!c.ligado;$('rMin').value=c.margem_minima;$('rAlvo').value=c.margem_alvo;$('rEst').value=c.estoque_max;$('rLimR').value=c.limite_rodada;$('rLimD').value=c.limite_dia;
+  $('rPausa').textContent=c.pausado?'Tirar a pausa':'Pausar';$('rPausa').className=c.pausado?'':'perigo';
+  var m=$('relModo');m.textContent=(j.execucao_real?'ENVIO REAL ligado no servidor: as adesões vão para o Mercado Livre.':'SIMULAÇÃO: o envio real da Oferta Relâmpago está desligado no servidor — nada é enviado.')+(j.automatico_no_servidor?' Agendador ligado no servidor.':' Agendador DESLIGADO no servidor (só o botão "Entrar agora").')+(c.pausado?' Esta conta está PAUSADA.':'');
+  m.className='aviso'+(j.execucao_real?' real':'');
+  $('rStatus').textContent=j.em_andamento?'rodada em andamento…':'';
+  var rs=j.ultima_rodada,g=$('rResumo');g.textContent='';
+  if(rs){[['Última rodada',new Date(rs.em).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'})+' · '+({automatico:'automática',manual:'manual',avaliacao:'só avaliação'}[rs.origem]||rs.origem)],['Convites',rs.convites],['Com lucro',rs.aprovados],['Entraram',rs.ativados],['Simulados',rs.simulados],['Recusados pelo ML',rs.recusados],['Bloqueados',rs.bloqueados],['Já na oferta',rs.ja_na_oferta]].forEach(function(x){var d=el('div');d.appendChild(el('span',x[0],'muted'));d.appendChild(el('b',x[1]));g.appendChild(d)})}
+  desenharRel();if(j.em_andamento)timerRel=setTimeout(relampago,4000)})}
+function desenharRel(){var d=$('rLista');d.textContent='';var l=(relDados&&relDados.ultima_avaliacao)||[];var f=$('rFiltro').value;
+  if(f==='ok')l=l.filter(function(a){return ['aprovado','simulado','ativado','aprovado_fora_limite'].indexOf(a.situacao)>=0});
+  if(f==='bloqueado')l=l.filter(function(a){return ['bloqueado','recusado','erro'].indexOf(a.situacao)>=0});
+  if(!l.length){d.textContent='Nenhuma avaliação ainda. Clique em "Avaliar agora".';return}
+  var t=el('table'),h=el('tr');['Anúncio','Situação / motivo','Lucro','Margem','Preço atual','Preço na oferta','Desconto','Estoque','Período'].forEach(function(x){h.appendChild(el('th',x,'t'))});t.appendChild(h);
+  l.forEach(function(a){var sit=SIT_REL[a.situacao]||[a.situacao,'sem'],r=el('tr'),tt=el('td',null,'t');tt.appendChild(el('span',a.item_id+' '));tt.appendChild(el('span',a.titulo||'','muted'));r.appendChild(tt);
+    var ts=el('td',null,'t');ts.appendChild(el('span',sit[0],'tag '+sit[1]));if(a.motivo){ts.appendChild(el('div',a.motivo,'muted'))}r.appendChild(ts);
+    var tl=el('td',a.lucro===null||a.lucro===undefined?'—':'R$ '+brl(a.lucro),'res');tl.style.fontWeight='700';tl.style.color=a.lucro<0?'#b91c1c':(a.lucro>0?'#15803d':'');r.appendChild(tl);
+    [pct(a.margem_pct),'R$ '+brl(a.preco_atual),a.preco_oferta?'R$ '+brl(a.preco_oferta):'—',pct(a.desconto_pct),a.estoque===null||a.estoque===undefined?'—':a.estoque].forEach(function(v){r.appendChild(el('td',v))});
+    r.appendChild(el('td',(a.inicio||'').slice(0,16).replace('T',' ')+(a.fim?' → '+a.fim.slice(0,16).replace('T',' '):''),'t'));t.appendChild(r)});d.appendChild(t)}
+$('rFiltro').onchange=desenharRel;
+$('rSalvar').onclick=function(){api('PUT',u('/relampago'),{ligado:$('rLig').checked,margem_minima:Number($('rMin').value),margem_alvo:Number($('rAlvo').value),estoque_max:Number($('rEst').value),limite_rodada:Number($('rLimR').value),limite_dia:Number($('rLimD').value)}).then(function(j){if(!j.ok)return msg(j.error);msg('Configuração da Oferta Relâmpago salva'+(j.config.ligado?' — automático LIGADO nesta conta.':' — automático desligado nesta conta.'),true);relampago()})};
+$('rPausa').onclick=function(){var p=!(relDados&&relDados.config&&relDados.config.pausado);api('PUT',u('/relampago'),{pausado:p}).then(function(j){if(!j.ok)return msg(j.error);msg(p?'Oferta Relâmpago PAUSADA nesta conta: nada novo é enviado.':'Pausa retirada.',true);relampago()})};
+$('rAval').onclick=function(){api('POST',u('/relampago/avaliar')).then(function(j){if(!j.ok)return msg(j.error);msg('Avaliação iniciada (nada é enviado). A lista atualiza sozinha.',true);setTimeout(relampago,1500)})};
+$('rRodar').onclick=function(){var real=relDados&&relDados.execucao_real;modal((real?'ENTRAR AGORA nas Ofertas Relâmpago desta conta?\\nVai ENVIAR ao Mercado Livre os anúncios que deixam a margem mínima livre. Depois de ativada, a oferta não pode ser apagada (só pausando o anúncio).':'Rodar agora em SIMULAÇÃO?\\nO envio real está desligado no servidor: nada é enviado.'),[[real?'Entrar agora':'Simular',function(){api('POST',u('/relampago/rodar')).then(function(j){if(!j.ok)return msg(j.error);msg('Rodada iniciada. A lista atualiza sozinha.',true);setTimeout(relampago,1500)})},real?'perigo':''],['Cancelar',null,'sec']])};
+$('rHist').onclick=function(){api('GET',u('/relampago/historico')).then(function(j){var d=$('rHistLista');d.textContent='';if(!j.ok)return d.textContent=j.error;if(!j.adesoes.length)return d.textContent='Nenhuma adesão ainda.';
+  var t=el('table'),h=el('tr');['Quando','Anúncio','Oferta','Preço na oferta','Estoque','Lucro previsto','Margem','Origem','Situação','Erro'].forEach(function(x){h.appendChild(el('th',x,'t'))});t.appendChild(h);
+  j.adesoes.forEach(function(a){var r=el('tr');[new Date(a.criado_em).toLocaleString('pt-BR'),a.item_id,a.oferta_id||'—','R$ '+brl(a.preco_oferta),a.estoque_reservado,'R$ '+brl(a.lucro_previsto),pct(a.margem_prevista),a.origem,a.estado,a.erro||''].forEach(function(x){r.appendChild(el('td',x,'t'))});t.appendChild(r)});d.appendChild(t)})};
 $('bHist').onclick=historico;
 function historico(){if(!conta)return;api('GET',u('/historico')).then(function(j){var d=$('hist');d.textContent='';if(!j.ok)return d.textContent=j.error;if(!j.lotes.length)return d.textContent='Nenhuma promoção preparada ainda.';
   var t=el('table'),h=el('tr');['Criado em','Situação','Desconto geral','Período','Incluídos','Fora','Prejuízo autorizado','Lucro previsto','Aprovação',''].forEach(function(x){h.appendChild(el('th',x,'t'))});t.appendChild(h);

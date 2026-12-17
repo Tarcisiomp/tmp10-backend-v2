@@ -180,4 +180,29 @@ function tarifaDaResposta(resposta, listingTypeId) {
   return { percentual, fixa: num(d.fixed_fee) || 0, adicional: num(d.financing_add_on_fee) || 0 }
 }
 
-module.exports = { DESCONTO_MIN_ML, DESCONTO_MAX_ML, descontoNaFaixaML, MSG_FAIXA_DESCONTO, calcularItem, tarifaDaResposta, precoComDesconto, r2, avaliarBloqueio, recalcularComCustosAtuais, MSG_SEM_CUSTO, limitesPrejuizo, prejuizoTotal, avaliarLimiteLote }
+// OFERTA RELÂMPAGO (e outras ofertas em que o Mercado Livre define a faixa de PREÇO, não um % de desconto):
+// lucro no PREÇO FINAL informado. Mesmos custos, mesma fórmula (fecharResultado) e mesmas pendências de calcularItem;
+// a diferença é que o preço não vem de um % (a faixa aceita é a da própria oferta, conferida por quem chama).
+function calcularNoPreco({ precoOriginal, precoFinal, produto, impostoPct, tarifa, frete, aporteMarketplace = 0, margemMinimaPct = null }) {
+  const po = num(precoOriginal)
+  const pf = num(precoFinal)
+  const pendencias = []
+  if (po === null || po <= 0) pendencias.push('preço original do anúncio não informado')
+  if (pf === null || pf <= 0) pendencias.push('preço da oferta não informado')
+  else if (po !== null && !(pf < po)) pendencias.push('o preço da oferta não é menor que o preço atual do anúncio')
+  // desconto equivalente (informativo) e preço: só com os dois preços válidos
+  const r = calcularItem({ precoOriginal: po, descontoPct: 0, produto, impostoPct, tarifa: null, frete, aporteMarketplace, margemMinimaPct })
+  const base = { ...r, pendencias: [...pendencias, ...r.pendencias.filter((x) => !/comissão do Mercado Livre/.test(x))] }
+  base.preco_promocional = pf
+  base.desconto_pct = po && pf ? r2((1 - pf / po) * 100) : null
+  base.valor_desconto = po && pf ? r2(po - pf) : null
+  base.impostos = base.impostos !== null && pf !== null ? r2(pf * num(impostoPct) / 100) : null
+  base.comissao = null; base.taxas = null
+  if (!tarifa || num(tarifa.percentual) === null) base.pendencias.push('comissão do Mercado Livre não obtida para este preço')
+  else if (pf !== null) { base.comissao = r2(pf * num(tarifa.percentual) / 100); base.taxas = r2((num(tarifa.fixa) || 0) + (num(tarifa.adicional) || 0)) }
+  base.liquido_receber = null; base.lucro = null; base.margem_pct = null; base.situacao = 'indisponivel'
+  if (base.pendencias.length) return base
+  return fecharResultado(base, margemMinimaPct)
+}
+
+module.exports = { calcularNoPreco, DESCONTO_MIN_ML, DESCONTO_MAX_ML, descontoNaFaixaML, MSG_FAIXA_DESCONTO, calcularItem, tarifaDaResposta, precoComDesconto, r2, avaliarBloqueio, recalcularComCustosAtuais, MSG_SEM_CUSTO, limitesPrejuizo, prejuizoTotal, avaliarLimiteLote }

@@ -20,12 +20,13 @@ const { criarMotor } = require('../comandos/motor')
 const { criarServicoPromocoes } = require('./servico')
 const { criarClienteML } = require('./mercadoLivre')
 const { paginaPromocoes } = require('./pagina')
+const { criarRelampago } = require('./relampago')
 
 const EMPRESA_SEM_ACESSO = ['bloqueado', 'inativo', 'cancelado']
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 function criarRotasPromocoes({ sb, env = process.env, http, getToken, urlItensML, entradasItensML, servicos = {}, envioPush = null,
-  agora = () => Date.now(), log = console.log, esperar, concorrencia, pausaMs }) {
+  agora = () => Date.now(), log = console.log, esperar, concorrencia, pausaMs, cron = null, rotinas = null }) {
   const router = express.Router()
   const habilitada = String(env.PROMOCOES_HABILITADO || '0') === '1'
   const centralLigada = String(env.COMANDOS_HABILITADO || '0') === '1'
@@ -35,7 +36,10 @@ function criarRotasPromocoes({ sb, env = process.env, http, getToken, urlItensML
   const pausa = pausaMs !== undefined ? pausaMs : (Number.isFinite(Number(env.PROMOCOES_PAUSA_MS)) && env.PROMOCOES_PAUSA_MS !== undefined && env.PROMOCOES_PAUSA_MS !== '' ? Number(env.PROMOCOES_PAUSA_MS) : 150)
   const numEnv = (v, padrao) => (v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Number(v) : padrao)
   const servico = criarServicoPromocoes({ sb, ml, log, agora, pausaMs: pausa, ...(concorrencia ? { concorrencia } : {}),
-    execucao: { pausaMs: numEnv(env.PROMOCOES_EXEC_PAUSA_MS, 300), concorrencia: numEnv(env.PROMOCOES_EXEC_CONCORRENCIA, 3) } })
+    execucao: { pausaMs: numEnv(env.PROMOCOES_EXEC_PAUSA_MS, 300), concorrencia: numEnv(env.PROMOCOES_EXEC_CONCORRENCIA, 3) },
+    // custo de envio (R$) dos anúncios SEM frete grátis quando o anúncio não tem pedidos recentes: padrão R$ 6,95
+    // (mediana real das vendas abaixo de R$ 79 em dez/2026). 0 = comportamento antigo (contava zero).
+    custoEnvioPiso: numEnv(env.PROMOCOES_CUSTO_ENVIO_PISO, 6.95) })
   // execução REAL permitida por este servidor? (a empresa ainda precisa pôr a ação em modo "ativo" na Central)
   const execucaoReal = String(env.PROMOCOES_EXECUCAO_REAL || '0') === '1'
   // o executor do lote fica disponível para a Central de Comandos (mesmo objeto de serviços das duas Centrais)
@@ -182,6 +186,40 @@ function criarRotasPromocoes({ sb, env = process.env, http, getToken, urlItensML
     return servico.cancelarLote(req.empresaId, req.params.lote)
   }))
 
+  // ── OFERTA RELÂMPAGO (src/promocoes/relampago.js) ──────────────────────────────────────────────────────
+  // PROMOCOES_RELAMPAGO_EXECUCAO_REAL=1 → envia de verdade ao ML (sem isso: SIMULAÇÃO, nada é enviado)
+  // PROMOCOES_RELAMPAGO_AUTOMATICO=1    → liga o agendador (a cada 30 min, 7h–23h de Brasília) para as contas com a chave ligada
+  const relampagoReal = String(env.PROMOCOES_RELAMPAGO_EXECUCAO_REAL || '0') === '1'
+  const relampagoAuto = String(env.PROMOCOES_RELAMPAGO_AUTOMATICO || '0') === '1'
+  const relampago = criarRelampago({ sb, ml, servico, log, agora, execucaoReal: () => habilitada && relampagoReal,
+    concorrencia: numEnv(env.PROMOCOES_RELAMPAGO_CONCORRENCIA, 3), pausaMs: numEnv(env.PROMOCOES_RELAMPAGO_PAUSA_MS, 200) })
+  function soAdmin(req) {
+    if (req.usuario.role !== 'admin' || req.usuario.is_vendedor_externo) { const e = new Error('Só um administrador pode alterar ou rodar a Oferta Relâmpago.'); e.status = 403; throw e }
+  }
+  router.get('/api/promocoes/contas/:conta/relampago', ...base, responder(async (req) => ({ ...(await relampago.situacao(req.empresaId, req.params.conta)), automatico_no_servidor: relampagoAuto })))
+  router.put('/api/promocoes/contas/:conta/relampago', ...base, responder(async (req) => { soAdmin(req); return { config: await relampago.salvarConfig(req.empresaId, req.usuario, req.params.conta, b(req)) } }))
+  // só AVALIA (nada vai ao ML): roda em segundo plano; a tela acompanha pelo GET acima
+  router.post('/api/promocoes/contas/:conta/relampago/avaliar', ...base, responder(async (req) => {
+    await relampago.situacao(req.empresaId, req.params.conta) // confere a conta antes de responder
+    relampago.iniciarRodada(req.empresaId, req.params.conta, { enviar: false, origem: 'avaliacao', usuario: req.usuario })
+    return { iniciado: true, _status: 202 }
+  }))
+  // ENTRAR AGORA: mesma regra do automático (lucro, margem mínima, limites); real só com o envio real ligado no servidor
+  router.post('/api/promocoes/contas/:conta/relampago/rodar', ...base, responder(async (req) => {
+    soAdmin(req)
+    const sit = await relampago.situacao(req.empresaId, req.params.conta)
+    if (sit.config.pausado) { const e = new Error('A Oferta Relâmpago desta conta está PAUSADA. Tire a pausa para entrar.'); e.status = 409; throw e }
+    relampago.iniciarRodada(req.empresaId, req.params.conta, { enviar: true, origem: 'manual', usuario: req.usuario })
+    log(`[RELAMPAGO][auditoria] "Entrar agora" pedido por ${req.usuario.id} na conta ${req.params.conta}`)
+    return { iniciado: true, real: relampagoReal, _status: 202 }
+  }))
+  router.get('/api/promocoes/contas/:conta/relampago/historico', ...base, responder(async (req) => ({ adesoes: await relampago.historico(req.empresaId, req.params.conta) })))
+  if (habilitada && relampagoAuto && cron) {
+    const tarefa = async () => { await relampago.rodadaAutomatica() }
+    cron.schedule('*/30 * * * *', rotinas && rotinas.agendada ? rotinas.agendada('oferta-relampago', tarefa, { limiteMs: 25 * 60 * 1000 }) : () => tarefa().catch((e) => log(`[RELAMPAGO] agendador: ${e.message}`)), { timezone: 'America/Sao_Paulo' })
+    log(`[RELAMPAGO] automático ligado: a cada 30 min, 7h–23h (Brasília); envio ${relampagoReal ? 'REAL' : 'SIMULADO'}`)
+  }
+
   // envio interrompido por reinício do servidor: retoma sozinho depois de alguns segundos (sem duplicar)
   const retomarMs = numEnv(env.PROMOCOES_RETOMAR_MS, 30000)
   if (habilitada && execucaoReal && centralLigada && retomarMs >= 0) {
@@ -194,7 +232,7 @@ function criarRotasPromocoes({ sb, env = process.env, http, getToken, urlItensML
   }
 
   log(habilitada ? `[PROMOCOES] Central de Promoções ligada — empresas: ${piloto.length}; envio ao Mercado Livre: ${execucaoReal ? 'REAL permitido (só com a ação em modo "ativo" na Central)' : 'SIMULAÇÃO'}` : '[PROMOCOES] Central de Promoções desligada (PROMOCOES_HABILITADO≠1)')
-  return Object.assign(router, { servico, ml, servicos, motor })
+  return Object.assign(router, { servico, ml, servicos, motor, relampago })
 }
 
 module.exports = { criarRotasPromocoes }
