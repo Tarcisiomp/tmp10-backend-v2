@@ -3200,7 +3200,7 @@ require('./src/comandos/integracaoTestemunha').instalarTestemunha({ app, cron, r
 // fora disso, a aprovação termina em SIMULAÇÃO (nada é enviado).
 const { criarRotasPromocoes } = require('./src/promocoes/rotas')
 app.use(criarRotasPromocoes({ sb, env: process.env, http: axios, getToken, urlItensML, entradasItensML,
-  servicos: servicosCentral, envioPush }))
+  servicos: servicosCentral, envioPush, cron, rotinas }))
 
 // ── CONTAS A PAGAR: leitura de fotos/PDFs de boletos e notas (src/financeiro/) — só LÊ e devolve a proposta;
 // a gravação é feita pelo ERP, depois da confirmação da pessoa, pela função do banco fin_cadastrar_compra (SQL 52).
