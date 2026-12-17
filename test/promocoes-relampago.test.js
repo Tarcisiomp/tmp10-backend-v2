@@ -211,7 +211,9 @@ test('R7 — configuração: validação, pausa e automático só nas contas lig
   // fora do horário: nada
   const fora = montar({ real: true, agora: () => Date.parse('2026-12-17T08:00:00Z') }) // 05:00 em Brasília
   fora.db.promocoes_relampago_config.push({ empresa_id: EMP, conta_id: CONTA, ligado: true, pausado: false })
-  assert.deepEqual(await fora.r.rodadaAutomatica(), { fora_do_horario: true }); assert.equal(fora.posts.length, 0)
+  assert.deepEqual(await fora.r.rodadaAutomatica({ janela: { inicio: 7, fim: 23 } }), { fora_do_horario: true }); assert.equal(fora.posts.length, 0)
+  // sem janela (o agendador de 1h/13h/17h decide o horário): roda às 05:00 também
+  assert.deepEqual(await fora.r.rodadaAutomatica(), { contas: 1 }, 'sem janela: roda em qualquer horário que o agendador chamar')
 })
 
 test('R8 — só avaliar nunca envia, mesmo com o envio real ligado', async () => {
