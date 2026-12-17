@@ -1,0 +1,18 @@
+SQL 54 testado em PostgreSQL 16 local montado como o Supabase (papéis anon / authenticated / service_role),
+depois do SQL 50 real do repositório. Resultado (17/12/2026):
+
+PRÉ-TESTE: P1 a P5 = ok (t)
+APLICAR:   "SQL 54 aplicado: Oferta Relampago (2 tabelas), RLS ligado, navegador sem acesso, prejuizo recusado pelo banco, tudo comeca desligado"
+REAPLICAR: "ABORTADO (nada mudou): as tabelas da Oferta Relampago ja existem"
+
+T1  config nova começa DESLIGADA, margem mínima 10, estoque 100 ........................ ok
+T2  conta de OUTRA empresa ................................................................ recusado (gatilho)
+T3  margem mínima negativa ................................................................ recusado (check)
+T4  adesão com LUCRO NEGATIVO (prejuízo) .................................................. recusado (check)
+T5  adesão com lucro ....................................................................... gravada
+T6  segunda adesão 'enviando' do mesmo anúncio na mesma oferta ........................... recusado (índice único)
+T7  registro de simulação repetido ......................................................... permitido
+T8  REVERTER com envio em andamento ........................................................ ABORTADO (nada mudou)
+T9  navegador (anon/authenticated) com acesso às tabelas ................................... não (false)
+T10 REVERTER ................................................................................ "SQL 54 revertido"
+T11 tabelas do 54 removidas e as do SQL 50 intactas ........................................ ok

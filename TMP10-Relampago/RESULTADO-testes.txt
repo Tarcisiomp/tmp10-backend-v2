@@ -1,0 +1,2744 @@
+
+> tmp10-backend@1.0.0 test
+> node --test test/*.test.js
+
+TAP version 13
+# Subtest: dias de atraso e tolerância: 0 → em dia; 1..5 → tolerância; 6 → passa da tolerância
+ok 1 - dias de atraso e tolerância: 0 → em dia; 1..5 → tolerância; 6 → passa da tolerância
+  ---
+  duration_ms: 1.858067
+  type: 'test'
+  ...
+# Subtest: fatura paga ou cancelada não conta como atraso
+ok 2 - fatura paga ou cancelada não conta como atraso
+  ---
+  duration_ms: 0.278069
+  type: 'test'
+  ...
+# Subtest: interno, cancelado e inativo nunca são bloqueados automaticamente
+ok 3 - interno, cancelado e inativo nunca são bloqueados automaticamente
+  ---
+  duration_ms: 0.243977
+  type: 'test'
+  ...
+# Subtest: bloqueio manual: pagamento não reativa; bloqueio por inadimplência: reativa quando não há atraso além da tolerância
+ok 4 - bloqueio manual: pagamento não reativa; bloqueio por inadimplência: reativa quando não há atraso além da tolerância
+  ---
+  duration_ms: 0.284153
+  type: 'test'
+  ...
+# Subtest: trial: dias restantes e fim do trial
+ok 5 - trial: dias restantes e fim do trial
+  ---
+  duration_ms: 0.467945
+  type: 'test'
+  ...
+# Subtest: próximo vencimento segue as regras do fechamento (trial_fim + 30; depois o dia fixo)
+ok 6 - próximo vencimento segue as regras do fechamento (trial_fim + 30; depois o dia fixo)
+  ---
+  duration_ms: 0.339752
+  type: 'test'
+  ...
+# Subtest: resumo: números vêm das faturas reais
+ok 7 - resumo: números vêm das faturas reais
+  ---
+  duration_ms: 1.154924
+  type: 'test'
+  ...
+# Subtest: tolerância: TOLERANCIA_DIAS inválida volta para 5
+ok 8 - tolerância: TOLERANCIA_DIAS inválida volta para 5
+  ---
+  duration_ms: 0.162683
+  type: 'test'
+  ...
+# Subtest: verificação: bloqueia quem passou da tolerância, suspende o login dos ativos com conta no Auth, não apaga nada
+ok 9 - verificação: bloqueia quem passou da tolerância, suspende o login dos ativos com conta no Auth, não apaga nada
+  ---
+  duration_ms: 4.549142
+  type: 'test'
+  ...
+# Subtest: verificação é repetível: rodar de novo não bloqueia duas vezes e reaplica a suspensão dos bloqueados
+ok 10 - verificação é repetível: rodar de novo não bloqueia duas vezes e reaplica a suspensão dos bloqueados
+  ---
+  duration_ms: 1.38287
+  type: 'test'
+  ...
+# Subtest: GET /empresas traz a situação calculada pelo backend (WhatsApp real, atraso, tolerância, trial)
+ok 11 - GET /empresas traz a situação calculada pelo backend (WhatsApp real, atraso, tolerância, trial)
+  ---
+  duration_ms: 15.035751
+  type: 'test'
+  ...
+# Subtest: GET /resumo: contagens e valores reais
+ok 12 - GET /resumo: contagens e valores reais
+  ---
+  duration_ms: 3.03703
+  type: 'test'
+  ...
+# Subtest: bloqueio manual: imediato, grava origem manual e suspende o login
+ok 13 - bloqueio manual: imediato, grava origem manual e suspende o login
+  ---
+  duration_ms: 6.996284
+  type: 'test'
+  ...
+# Subtest: ativação manual: libera o login e limpa a origem
+ok 14 - ativação manual: libera o login e limpa a origem
+  ---
+  duration_ms: 2.902961
+  type: 'test'
+  ...
+# Subtest: pagamento da fatura atrasada restaura o acesso (bloqueio por inadimplência)
+ok 15 - pagamento da fatura atrasada restaura o acesso (bloqueio por inadimplência)
+  ---
+  duration_ms: 7.696032
+  type: 'test'
+  ...
+# Subtest: pagamento NÃO reativa empresa bloqueada manualmente
+ok 16 - pagamento NÃO reativa empresa bloqueada manualmente
+  ---
+  duration_ms: 3.854227
+  type: 'test'
+  ...
+# Subtest: fatura paga não pode ser paga de novo (e fatura cancelada não pode ser paga)
+ok 17 - fatura paga não pode ser paga de novo (e fatura cancelada não pode ser paga)
+  ---
+  duration_ms: 7.020786
+  type: 'test'
+  ...
+# Subtest: duas confirmações ao mesmo tempo: só uma grava
+ok 18 - duas confirmações ao mesmo tempo: só uma grava
+  ---
+  duration_ms: 5.293288
+  type: 'test'
+  ...
+# Subtest: corrida real: a checagem viu "em aberto", mas outra confirmação gravou antes → 409 e nada é sobrescrito
+ok 19 - corrida real: a checagem viu "em aberto", mas outra confirmação gravou antes → 409 e nada é sobrescrito
+  ---
+  duration_ms: 3.112861
+  type: 'test'
+  ...
+# Subtest: data do pagamento: aceita data passada, recusa futura e inválida
+ok 20 - data do pagamento: aceita data passada, recusa futura e inválida
+  ---
+  duration_ms: 4.902335
+  type: 'test'
+  ...
+# Subtest: editar status pelo formulário: "bloqueado" suspende o login (manual) e sair de "bloqueado" libera
+ok 21 - editar status pelo formulário: "bloqueado" suspende o login (manual) e sair de "bloqueado" libera
+  ---
+  duration_ms: 5.066654
+  type: 'test'
+  ...
+# Subtest: rotas novas exigem Super Admin (sem token → 401)
+ok 22 - rotas novas exigem Super Admin (sem token → 401)
+  ---
+  duration_ms: 3.112923
+  type: 'test'
+  ...
+# Subtest: sem as colunas novas: listagem funciona (migracaoPendente), bloqueio responde 503 e a verificação não bloqueia ninguém
+ok 23 - sem as colunas novas: listagem funciona (migracaoPendente), bloqueio responde 503 e a verificação não bloqueia ninguém
+  ---
+  duration_ms: 4.313226
+  type: 'test'
+  ...
+# Subtest: cadastro cria empresa (trial 7 dias) + usuário admin ligado ao Supabase Auth, sem senha no banco
+ok 24 - cadastro cria empresa (trial 7 dias) + usuário admin ligado ao Supabase Auth, sem senha no banco
+  ---
+  duration_ms: 28.678917
+  type: 'test'
+  ...
+# Subtest: cadastro devolve a sessão para o cliente entrar direto no ERP
+ok 25 - cadastro devolve a sessão para o cliente entrar direto no ERP
+  ---
+  duration_ms: 3.313581
+  type: 'test'
+  ...
+# Subtest: se abrir a sessão falhar, a conta continua criada e o site manda para o login
+ok 26 - se abrir a sessão falhar, a conta continua criada e o site manda para o login
+  ---
+  duration_ms: 2.660227
+  type: 'test'
+  ...
+# Subtest: e-mail já usado (conta nova OU conta antiga do site) → 409, nada é criado
+ok 27 - e-mail já usado (conta nova OU conta antiga do site) → 409, nada é criado
+  ---
+  duration_ms: 3.98055
+  type: 'test'
+  ...
+# Subtest: campos inválidos → 400 (vazio, e-mail, whatsapp, senha curta)
+ok 28 - campos inválidos → 400 (vazio, e-mail, whatsapp, senha curta)
+  ---
+  duration_ms: 7.644325
+  type: 'test'
+  ...
+# Subtest: campos extras do navegador são ignorados (papel, empresa, módulos, ativo)
+ok 29 - campos extras do navegador são ignorados (papel, empresa, módulos, ativo)
+  ---
+  duration_ms: 2.334035
+  type: 'test'
+  ...
+# Subtest: falha ao gravar o usuário → desfaz só a empresa e o login criados agora
+ok 30 - falha ao gravar o usuário → desfaz só a empresa e o login criados agora
+  ---
+  duration_ms: 2.030074
+  type: 'test'
+  ...
+# Subtest: falha ao criar a empresa → desfaz o login criado agora
+ok 31 - falha ao criar a empresa → desfaz o login criado agora
+  ---
+  duration_ms: 1.633895
+  type: 'test'
+  ...
+# Subtest: limite de tentativas por IP → 429
+ok 32 - limite de tentativas por IP → 429
+  ---
+  duration_ms: 0.479567
+  type: 'test'
+  ...
+# Subtest: log de inicialização avisa CRÍTICO e o modo fica bloqueado
+ok 33 - log de inicialização avisa CRÍTICO e o modo fica bloqueado
+  ---
+  duration_ms: 0.645696
+  type: 'test'
+  ...
+# Subtest: webhook do ML NÃO usa o token da tabela (falha fechada)
+ok 34 - webhook do ML NÃO usa o token da tabela (falha fechada)
+  ---
+  duration_ms: 171.85413
+  type: 'test'
+  ...
+# Subtest: conexão nova (OAuth ML e Shopee) é recusada antes de trocar o código
+ok 35 - conexão nova (OAuth ML e Shopee) é recusada antes de trocar o código
+  ---
+  duration_ms: 10.110733
+  type: 'test'
+  ...
+# Subtest: status mostra o bloqueio e o motivo (sem token)
+ok 36 - status mostra o bloqueio e o motivo (sem token)
+  ---
+  duration_ms: 3.779533
+  type: 'test'
+  ...
+# Subtest: webhook do ML usa o token decifrado do cofre (nunca o marcador da tabela)
+ok 37 - webhook do ML usa o token decifrado do cofre (nunca o marcador da tabela)
+  ---
+  duration_ms: 22.500399
+  type: 'test'
+  ...
+# Subtest: token vencido: renova com o refresh_token do cofre e grava o novo no cofre; a tabela só recebe marcador
+ok 38 - token vencido: renova com o refresh_token do cofre e grava o novo no cofre; a tabela só recebe marcador
+  ---
+  duration_ms: 6.492722
+  type: 'test'
+  ...
+# Subtest: rotas de administração do cofre: status sem nenhum token na resposta
+ok 39 - rotas de administração do cofre: status sem nenhum token na resposta
+  ---
+  duration_ms: 4.719851
+  type: 'test'
+  ...
+# Subtest: migrar/limpar/restaurar exigem {"confirmar": true}
+ok 40 - migrar/limpar/restaurar exigem {"confirmar": true}
+  ---
+  duration_ms: 12.69084
+  type: 'test'
+  ...
+# Subtest: página /seguranca/cofre: só a ferramenta, sem dados e sem cache
+ok 41 - página /seguranca/cofre: só a ferramenta, sem dados e sem cache
+  ---
+  duration_ms: 2.91638
+  type: 'test'
+  ...
+# Subtest: OAuth ML (reconexão de conta existente): tokens no cofre, marcador na tabela, redireciona com sucesso
+ok 42 - OAuth ML (reconexão de conta existente): tokens no cofre, marcador na tabela, redireciona com sucesso
+  ---
+  duration_ms: 4.693696
+  type: 'test'
+  ...
+# Subtest: OAuth ML (conta NOVA): linha criada e, logo depois, tokens no cofre + marcador
+ok 43 - OAuth ML (conta NOVA): linha criada e, logo depois, tokens no cofre + marcador
+  ---
+  duration_ms: 3.952143
+  type: 'test'
+  ...
+# Subtest: OAuth Shopee: autorização no cofre, marcador na linha da conta da empresa do ticket
+ok 44 - OAuth Shopee: autorização no cofre, marcador na linha da conta da empresa do ticket
+  ---
+  duration_ms: 3.062437
+  type: 'test'
+  ...
+# Subtest: VERIF. 3 — OAuth no modo cofre: se o cofre não gravar, NÃO mostra sucesso e a linha não recebe token nem marcador
+ok 45 - VERIF. 3 — OAuth no modo cofre: se o cofre não gravar, NÃO mostra sucesso e a linha não recebe token nem marcador
+  ---
+  duration_ms: 3.081139
+  type: 'test'
+  ...
+# Subtest: REVISÃO 3a — OAuth ML pendente: sem sucesso falso e SEM sincronizar pedidos com o token pendente
+ok 46 - REVISÃO 3a — OAuth ML pendente: sem sucesso falso e SEM sincronizar pedidos com o token pendente
+  ---
+  duration_ms: 103.370534
+  type: 'test'
+  ...
+# Subtest: REVISÃO 3b — OAuth Shopee pendente: sem sucesso falso; linha sem token e sem marcador
+ok 47 - REVISÃO 3b — OAuth Shopee pendente: sem sucesso falso; linha sem token e sem marcador
+  ---
+  duration_ms: 2.922632
+  type: 'test'
+  ...
+# Subtest: REVISÃO 2d — servidor: token vencido + cofre fora do ar na renovação → nenhuma chamada usa token novo ou velho
+ok 48 - REVISÃO 2d — servidor: token vencido + cofre fora do ar na renovação → nenhuma chamada usa token novo ou velho
+  ---
+  duration_ms: 203.478126
+  type: 'test'
+  ...
+# Subtest: AES-256-GCM: cifra e decifra; outra conta ou pacote alterado não decifra
+ok 49 - AES-256-GCM: cifra e decifra; outra conta ou pacote alterado não decifra
+  ---
+  duration_ms: 2.046731
+  type: 'test'
+  ...
+# Subtest: FALHA FECHADA: modo cofre/duplo sem chave válida (ou modo escrito errado) BLOQUEIA — não volta para o legado
+ok 50 - FALHA FECHADA: modo cofre/duplo sem chave válida (ou modo escrito errado) BLOQUEIA — não volta para o legado
+  ---
+  duration_ms: 1.503584
+  type: 'test'
+  ...
+# Subtest: modo legado: lê da conta e grava na conta, exatamente como antes (cofre intocado)
+ok 51 - modo legado: lê da conta e grava na conta, exatamente como antes (cofre intocado)
+  ---
+  duration_ms: 0.742661
+  type: 'test'
+  ...
+# Subtest: modo duplo: migra UMA conta de teste, depois as demais; lê do cofre e grava nos DOIS lugares
+ok 52 - modo duplo: migra UMA conta de teste, depois as demais; lê do cofre e grava nos DOIS lugares
+  ---
+  duration_ms: 3.376287
+  type: 'test'
+  ...
+# Subtest: status, migrar, limpar, restaurar e recifrar NUNCA devolvem token
+ok 53 - status, migrar, limpar, restaurar e recifrar NUNCA devolvem token
+  ---
+  duration_ms: 2.615677
+  type: 'test'
+  ...
+# Subtest: modo cofre: gravação vai para o cofre e só MARCADOR para a conta; marcador nunca é usado como token
+ok 54 - modo cofre: gravação vai para o cofre e só MARCADOR para a conta; marcador nunca é usado como token
+  ---
+  duration_ms: 0.927192
+  type: 'test'
+  ...
+# Subtest: modo cofre: conta sem id (objeto montado no OAuth) é localizada por ml_user_id + plataforma
+ok 55 - modo cofre: conta sem id (objeto montado no OAuth) é localizada por ml_user_id + plataforma
+  ---
+  duration_ms: 0.721366
+  type: 'test'
+  ...
+# Subtest: PENDÊNCIA: cofre falha depois da renovação → token NÃO vai para a tabela, conta bloqueada, alerta crítico; grava depois
+ok 56 - PENDÊNCIA: cofre falha depois da renovação → token NÃO vai para a tabela, conta bloqueada, alerta crítico; grava depois
+  ---
+  duration_ms: 2.059937
+  type: 'test'
+  ...
+# Subtest: modo cofre: conta ainda não migrada é migrada no primeiro uso (nenhuma conexão cai) e a tabela é protegida
+ok 57 - modo cofre: conta ainda não migrada é migrada no primeiro uso (nenhuma conexão cai) e a tabela é protegida
+  ---
+  duration_ms: 0.443008
+  type: 'test'
+  ...
+# Subtest: TRAVA (mesmo processo): 5 renovações simultâneas da mesma conta = 1 chamada ao marketplace
+ok 58 - TRAVA (mesmo processo): 5 renovações simultâneas da mesma conta = 1 chamada ao marketplace
+  ---
+  duration_ms: 31.836493
+  type: 'test'
+  ...
+# Subtest: TRAVA (duas instâncias do Railway): só uma renova; a outra espera e usa o token novo (sem refresh_token velho)
+ok 59 - TRAVA (duas instâncias do Railway): só uma renova; a outra espera e usa o token novo (sem refresh_token velho)
+  ---
+  duration_ms: 64.535513
+  type: 'test'
+  ...
+# Subtest: TRAVA: renovação "perto de vencer" que chega depois de outra instância já ter renovado só usa o token novo
+ok 60 - TRAVA: renovação "perto de vencer" que chega depois de outra instância já ter renovado só usa o token novo
+  ---
+  duration_ms: 0.90885
+  type: 'test'
+  ...
+# Subtest: ROTAÇÃO DE CHAVE: chave nova + anterior → lê as duas → recifra → funciona só com a nova
+ok 61 - ROTAÇÃO DE CHAVE: chave nova + anterior → lê as duas → recifra → funciona só com a nova
+  ---
+  duration_ms: 1.5811
+  type: 'test'
+  ...
+# Subtest: limpar-legado: só no modo cofre e só contas conferidas; restaurar-legado só no modo duplo
+ok 62 - limpar-legado: só no modo cofre e só contas conferidas; restaurar-legado só no modo duplo
+  ---
+  duration_ms: 1.210529
+  type: 'test'
+  ...
+# Subtest: limpar-legado não põe token em filtro de consulta (logs do PostgREST)
+ok 63 - limpar-legado não põe token em filtro de consulta (logs do PostgREST)
+  ---
+  duration_ms: 0.480241
+  type: 'test'
+  ...
+# Subtest: VERIF. 1a — instância que caiu com a trava: depois de 30 s outra instância assume e renova
+ok 64 - VERIF. 1a — instância que caiu com a trava: depois de 30 s outra instância assume e renova
+  ---
+  duration_ms: 0.609546
+  type: 'test'
+  ...
+# Subtest: VERIF. 1b — trava viva de outra instância: espera com limite, NÃO renova junto e devolve erro claro
+ok 65 - VERIF. 1b — trava viva de outra instância: espera com limite, NÃO renova junto e devolve erro claro
+  ---
+  duration_ms: 63.814451
+  type: 'test'
+  ...
+# Subtest: VERIF. 1c — trava expirada e DUAS instâncias ao mesmo tempo: só uma renova
+ok 66 - VERIF. 1c — trava expirada e DUAS instâncias ao mesmo tempo: só uma renova
+  ---
+  duration_ms: 43.295455
+  type: 'test'
+  ...
+# Subtest: VERIF. 2 — backend reinicia com token pendente: conta BLOQUEADA, pede reconexão, refresh velho nunca é usado
+ok 67 - VERIF. 2 — backend reinicia com token pendente: conta BLOQUEADA, pede reconexão, refresh velho nunca é usado
+  ---
+  duration_ms: 2.843281
+  type: 'test'
+  ...
+# Subtest: VERIF. 2b — marketplace recusa o refresh: ML invalid_grant bloqueia na hora; Shopee após 2 recusas seguidas
+ok 68 - VERIF. 2b — marketplace recusa o refresh: ML invalid_grant bloqueia na hora; Shopee após 2 recusas seguidas
+  ---
+  duration_ms: 1.488887
+  type: 'test'
+  ...
+# Subtest: VERIF. 5 — piloto numa conta só: as demais contas (e o cofre delas) ficam intocadas
+ok 69 - VERIF. 5 — piloto numa conta só: as demais contas (e o cofre delas) ficam intocadas
+  ---
+  duration_ms: 0.465507
+  type: 'test'
+  ...
+# Subtest: REVISÃO 1 — modo cofre + cofre indisponível + token na tabela: NENHUMA operação recebe o token da tabela
+ok 70 - REVISÃO 1 — modo cofre + cofre indisponível + token na tabela: NENHUMA operação recebe o token da tabela
+  ---
+  duration_ms: 0.454247
+  type: 'test'
+  ...
+# Subtest: REVISÃO 2 — renovação com gravação pendente: NENHUM chamador recebe o token novo; depois da gravação, volta ao normal
+ok 71 - REVISÃO 2 — renovação com gravação pendente: NENHUM chamador recebe o token novo; depois da gravação, volta ao normal
+  ---
+  duration_ms: 21.499057
+  type: 'test'
+  ...
+# Subtest: REVISÃO 2b — modo duplo: se nada for persistido (cofre e tabela), o token também não é entregue e fica pendente
+ok 72 - REVISÃO 2b — modo duplo: se nada for persistido (cofre e tabela), o token também não é entregue e fica pendente
+  ---
+  duration_ms: 1.018044
+  type: 'test'
+  ...
+# Subtest: REVISÃO 2c — modo legado continua IDÊNTICO ao TMP10 original (falha de gravação não muda nada)
+ok 73 - REVISÃO 2c — modo legado continua IDÊNTICO ao TMP10 original (falha de gravação não muda nada)
+  ---
+  duration_ms: 0.196612
+  type: 'test'
+  ...
+# Subtest: VERIF. 2c — SINAL DE VIDA: enquanto a instância que guarda o token tenta gravar, as outras NUNCA pedem reconexão; se ela cair, após 5 min pedem
+ok 74 - VERIF. 2c — SINAL DE VIDA: enquanto a instância que guarda o token tenta gravar, as outras NUNCA pedem reconexão; se ela cair, após 5 min pedem
+  ---
+  duration_ms: 3.590483
+  type: 'test'
+  ...
+# Subtest: VERIF. 2d — A volta depois que B marcou "reconectar": a gravação de A vale e a conta volta a operar sozinha
+ok 75 - VERIF. 2d — A volta depois que B marcou "reconectar": a gravação de A vale e a conta volta a operar sozinha
+  ---
+  duration_ms: 0.679634
+  type: 'test'
+  ...
+# Subtest: VERIF. 4 — RESTAURAÇÃO: cópia do cofre + MESMA chave recupera as conexões; outra chave não abre; impressão identifica a chave
+ok 76 - VERIF. 4 — RESTAURAÇÃO: cópia do cofre + MESMA chave recupera as conexões; outra chave não abre; impressão identifica a chave
+  ---
+  duration_ms: 0.57681
+  type: 'test'
+  ...
+# Subtest: REVISÃO 4 — primeiro uso no modo cofre: se a tabela não puder ser protegida, a operação NÃO recebe o token
+ok 77 - REVISÃO 4 — primeiro uso no modo cofre: se a tabela não puder ser protegida, a operação NÃO recebe o token
+  ---
+  duration_ms: 0.35676
+  type: 'test'
+  ...
+# Subtest: REVISÃO 4b — primeiro uso concorrente com renovação mais nova: o token antigo da tabela NÃO sobrescreve o do cofre
+ok 78 - REVISÃO 4b — primeiro uso concorrente com renovação mais nova: o token antigo da tabela NÃO sobrescreve o do cofre
+  ---
+  duration_ms: 0.312293
+  type: 'test'
+  ...
+# Subtest: REVISÃO 5 — A renova, não consegue persistir e solta a trava; B tenta renovar: B NÃO chama o marketplace nem recebe token antigo
+ok 79 - REVISÃO 5 — A renova, não consegue persistir e solta a trava; B tenta renovar: B NÃO chama o marketplace nem recebe token antigo
+  ---
+  duration_ms: 1.305826
+  type: 'test'
+  ...
+# Subtest: REV3-1a — renovar(): conta PENDENTE (outra instância) com token válido e forcado:false NÃO devolve token
+ok 80 - REV3-1a — renovar(): conta PENDENTE (outra instância) com token válido e forcado:false NÃO devolve token
+  ---
+  duration_ms: 1.066032
+  type: 'test'
+  ...
+# Subtest: REV3-1b — renovar(): conta RECONECTAR com token válido (forcado:false e forcado:true) NÃO devolve token
+ok 81 - REV3-1b — renovar(): conta RECONECTAR com token válido (forcado:false e forcado:true) NÃO devolve token
+  ---
+  duration_ms: 0.987273
+  type: 'test'
+  ...
+# Subtest: REV3-1c — ESPERA por outra instância: se a outra deixar a conta PENDENTE, quem espera NÃO recebe token
+ok 82 - REV3-1c — ESPERA por outra instância: se a outra deixar a conta PENDENTE, quem espera NÃO recebe token
+  ---
+  duration_ms: 6.666725
+  type: 'test'
+  ...
+# Subtest: REV3-2a — gravar(): cofre grava, mas a tabela continua com credencial real → conta BLOQUEADA; depois protege e libera
+ok 83 - REV3-2a — gravar(): cofre grava, mas a tabela continua com credencial real → conta BLOQUEADA; depois protege e libera
+  ---
+  duration_ms: 1.219615
+  type: 'test'
+  ...
+# Subtest: REV3-2b — descarregarPendente(): cofre volta mas a tabela não → continua BLOQUEADA até proteger
+ok 84 - REV3-2b — descarregarPendente(): cofre volta mas a tabela não → continua BLOQUEADA até proteger
+  ---
+  duration_ms: 0.964158
+  type: 'test'
+  ...
+# Subtest: REV3-3a — REFRESH real isolado na tabela (access vazio) também é protegido antes de liberar
+ok 85 - REV3-3a — REFRESH real isolado na tabela (access vazio) também é protegido antes de liberar
+  ---
+  duration_ms: 0.473321
+  type: 'test'
+  ...
+# Subtest: REV3-3b — proteção por VERSÃO atômica: se a linha muda entre a leitura e a gravação, não sobrescreve às cegas; relê e confere
+ok 86 - REV3-3b — proteção por VERSÃO atômica: se a linha muda entre a leitura e a gravação, não sobrescreve às cegas; relê e confere
+  ---
+  duration_ms: 0.878159
+  type: 'test'
+  ...
+# Subtest: REV3-4 — PRIMEIRA renovação, cofre sem linha, DUAS instâncias ao mesmo tempo: só UMA chama o marketplace
+ok 87 - REV3-4 — PRIMEIRA renovação, cofre sem linha, DUAS instâncias ao mesmo tempo: só UMA chama o marketplace
+  ---
+  duration_ms: 86.030854
+  type: 'test'
+  ...
+# Subtest: CONS-1 — troca de chave PRESERVA o estado: conta reconectar/pendente continua bloqueada depois de recifrar
+ok 88 - CONS-1 — troca de chave PRESERVA o estado: conta reconectar/pendente continua bloqueada depois de recifrar
+  ---
+  duration_ms: 1.269331
+  type: 'test'
+  ...
+# Subtest: CONS-2 — troca de chave NÃO sobrescreve renovação feita no meio (comparação de atualizado_em)
+ok 89 - CONS-2 — troca de chave NÃO sobrescreve renovação feita no meio (comparação de atualizado_em)
+  ---
+  duration_ms: 1.258896
+  type: 'test'
+  ...
+# Subtest: CONS-3 — migrar NUNCA sobrescreve o cofre (renovação mais nova ou conta pendente): só relata divergência
+ok 90 - CONS-3 — migrar NUNCA sobrescreve o cofre (renovação mais nova ou conta pendente): só relata divergência
+  ---
+  duration_ms: 0.499558
+  type: 'test'
+  ...
+# Subtest: CONS-4 — restaurar-legado: não leva token VELHO (pendente/reconectar) para a tabela e não sobrescreve mudança no meio
+ok 91 - CONS-4 — restaurar-legado: não leva token VELHO (pendente/reconectar) para a tabela e não sobrescreve mudança no meio
+  ---
+  duration_ms: 0.505516
+  type: 'test'
+  ...
+# Subtest: CONS-5 — RECONCILIAÇÃO depois de REINICIAR (sem memória): protege a tabela e transforma pendência perdida em reconectar
+ok 92 - CONS-5 — RECONCILIAÇÃO depois de REINICIAR (sem memória): protege a tabela e transforma pendência perdida em reconectar
+  ---
+  duration_ms: 1.063291
+  type: 'test'
+  ...
+# Subtest: CONS-6 — reconciliação NÃO marca reconectar a pendência DESTA instância (ela ainda guarda o token)
+ok 93 - CONS-6 — reconciliação NÃO marca reconectar a pendência DESTA instância (ela ainda guarda o token)
+  ---
+  duration_ms: 1.27007
+  type: 'test'
+  ...
+# Subtest: CONS-7 — modo legado: reconciliação não faz NADA (nenhuma leitura/escrita extra)
+ok 94 - CONS-7 — modo legado: reconciliação não faz NADA (nenhuma leitura/escrita extra)
+  ---
+  duration_ms: 0.189602
+  type: 'test'
+  ...
+# Subtest: log diz desligada (Central e testemunha); nenhuma rotina extra (16 da Etapa 0)
+ok 95 - log diz desligada (Central e testemunha); nenhuma rotina extra (16 da Etapa 0)
+  ---
+  duration_ms: 0.654733
+  type: 'test'
+  ...
+# Subtest: todas as rotas /api/comandos respondem 503 "desligada" sem consultar o banco nem a sessão
+ok 96 - todas as rotas /api/comandos respondem 503 "desligada" sem consultar o banco nem a sessão
+  ---
+  duration_ms: 33.343462
+  type: 'test'
+  ...
+# Subtest: página /central avisa que está desligada
+ok 97 - página /central avisa que está desligada
+  ---
+  duration_ms: 2.211114
+  type: 'test'
+  ...
+# Subtest: rotas antigas continuam respondendo (ex.: raiz)
+ok 98 - rotas antigas continuam respondendo (ex.: raiz)
+  ---
+  duration_ms: 1.96929
+  type: 'test'
+  ...
+# Subtest: força do PIN: 6–12 números; repetido e sequência recusados
+ok 99 - força do PIN: 6–12 números; repetido e sequência recusados
+  ---
+  duration_ms: 1.630209
+  type: 'test'
+  ...
+# Subtest: hash: formato scrypt$sal$hash, sal diferente a cada vez, confere só o PIN certo
+ok 100 - hash: formato scrypt$sal$hash, sal diferente a cada vez, confere só o PIN certo
+  ---
+  duration_ms: 184.018623
+  type: 'test'
+  ...
+# Subtest: 5 erradas SEQUENCIAIS → bloqueio de 15 min decidido pelo banco; vence; contagem recomeça; empresa errada não vale; log sem PIN
+ok 101 - 5 erradas SEQUENCIAIS → bloqueio de 15 min decidido pelo banco; vence; contagem recomeça; empresa errada não vale; log sem PIN
+  ---
+  duration_ms: 317.461106
+  type: 'test'
+  ...
+# Subtest: erros do banco NÃO são ignorados: falha ao ler, registrar erro, liberar ou gravar → exceção 500
+ok 102 - erros do banco NÃO são ignorados: falha ao ler, registrar erro, liberar ou gravar → exceção 500
+  ---
+  duration_ms: 171.076433
+  type: 'test'
+  ...
+# Subtest: inicialização: Central ligada no log, página /central sem dados, rotas registradas
+ok 103 - inicialização: Central ligada no log, página /central sem dados, rotas registradas
+  ---
+  duration_ms: 16.39322
+  type: 'test'
+  ...
+# Subtest: autenticação: sem sessão 401, sessão inválida 401, usuário inativo 403
+ok 104 - autenticação: sem sessão 401, sessão inválida 401, usuário inativo 403
+  ---
+  duration_ms: 8.985395
+  type: 'test'
+  ...
+# Subtest: empresa fora do piloto e vendedor externo não usam a Central
+ok 105 - empresa fora do piloto e vendedor externo não usam a Central
+  ---
+  duration_ms: 3.691275
+  type: 'test'
+  ...
+# Subtest: padrão: admin começa só com as CONSULTAS; funcionário sem nada; ações em simulação
+ok 106 - padrão: admin começa só com as CONSULTAS; funcionário sem nada; ações em simulação
+  ---
+  duration_ms: 8.797615
+  type: 'test'
+  ...
+# Subtest: consulta: estoque do SKU — conclui na hora, lê só o TMP10, auditoria completa
+ok 107 - consulta: estoque do SKU — conclui na hora, lê só o TMP10, auditoria completa
+  ---
+  duration_ms: 17.346837
+  type: 'test'
+  ...
+# Subtest: isolamento entre empresas: dados, contas e pedidos da empresa B são invisíveis para A
+ok 108 - isolamento entre empresas: dados, contas e pedidos da empresa B são invisíveis para A
+  ---
+  duration_ms: 135.174515
+  type: 'test'
+  ...
+# Subtest: validação: ação/campo desconhecido, segredo, origem/empresa no corpo e chave ruim — recusados SEM gravar
+ok 109 - validação: ação/campo desconhecido, segredo, origem/empresa no corpo e chave ruim — recusados SEM gravar
+  ---
+  duration_ms: 13.737819
+  type: 'test'
+  ...
+# Subtest: PIN: cadastro exige a SENHA de login; PIN fraco recusado; nunca volta na resposta
+ok 110 - PIN: cadastro exige a SENHA de login; PIN fraco recusado; nunca volta na resposta
+  ---
+  duration_ms: 51.881223
+  type: 'test'
+  ...
+# Subtest: permissões: funcionário sem permissão é RECUSADO (auditado); admin concede só com PIN
+ok 111 - permissões: funcionário sem permissão é RECUSADO (auditado); admin concede só com PIN
+  ---
+  duration_ms: 115.422289
+  type: 'test'
+  ...
+# Subtest: alteração: prévia + aguardando aprovação; nada muda no TMP10
+ok 112 - alteração: prévia + aguardando aprovação; nada muda no TMP10
+  ---
+  duration_ms: 3.607905
+  type: 'test'
+  ...
+# Subtest: aprovação humana: quem pediu não aprova; admin sem "estoque.aprovar" não aprova; prévia diferente recusada
+ok 113 - aprovação humana: quem pediu não aprova; admin sem "estoque.aprovar" não aprova; prévia diferente recusada
+  ---
+  duration_ms: 55.824153
+  type: 'test'
+  ...
+# Subtest: PIN errado: conta as tentativas; 5 erradas → BLOQUEIO de 15 min (até o PIN certo é recusado)
+ok 114 - PIN errado: conta as tentativas; 5 erradas → BLOQUEIO de 15 min (até o PIN certo é recusado)
+  ---
+  duration_ms: 200.249819
+  type: 'test'
+  ...
+# Subtest: aprovado com PIN → SIMULADO: nada enviado, nada alterado, prova gravada, não aprova 2 vezes
+ok 115 - aprovado com PIN → SIMULADO: nada enviado, nada alterado, prova gravada, não aprova 2 vezes
+  ---
+  duration_ms: 40.680545
+  type: 'test'
+  ...
+# Subtest: AUTOAPROVAÇÃO: admin que pediu NÃO aprova o próprio pedido, mesmo com "estoque.aprovar" e PIN certo
+ok 116 - AUTOAPROVAÇÃO: admin que pediu NÃO aprova o próprio pedido, mesmo com "estoque.aprovar" e PIN certo
+  ---
+  duration_ms: 42.239135
+  type: 'test'
+  ...
+# Subtest: OUTRO usuário autorizado (com "estoque.aprovar" e PIN) aprova o pedido do admin normalmente
+ok 117 - OUTRO usuário autorizado (com "estoque.aprovar" e PIN) aprova o pedido do admin normalmente
+  ---
+  duration_ms: 109.253132
+  type: 'test'
+  ...
+# Subtest: idempotência: repetir = MESMO comando; chave com outros parâmetros = 409; 6 chamadas SIMULTÂNEAS = 1 comando
+ok 118 - idempotência: repetir = MESMO comando; chave com outros parâmetros = 409; 6 chamadas SIMULTÂNEAS = 1 comando
+  ---
+  duration_ms: 12.345418
+  type: 'test'
+  ...
+# Subtest: pagamento: sempre recusado; nunca chega a aprovado
+ok 119 - pagamento: sempre recusado; nunca chega a aprovado
+  ---
+  duration_ms: 37.1103
+  type: 'test'
+  ...
+# Subtest: modo: piloto/ativo (execução real) recusados; "desligado" recusa novos pedidos
+ok 120 - modo: piloto/ativo (execução real) recusados; "desligado" recusa novos pedidos
+  ---
+  duration_ms: 191.368626
+  type: 'test'
+  ...
+# Subtest: ação desligada DEPOIS do pedido: aprovação não simula — encerra sem executar
+ok 121 - ação desligada DEPOIS do pedido: aprovação não simula — encerra sem executar
+  ---
+  duration_ms: 115.264337
+  type: 'test'
+  ...
+# Subtest: pausa geral: ligar sem PIN; bloqueia pedidos e aprovações; desligar só com PIN
+ok 122 - pausa geral: ligar sem PIN; bloqueia pedidos e aprovações; desligar só com PIN
+  ---
+  duration_ms: 82.949629
+  type: 'test'
+  ...
+# Subtest: prévia vencida: aprovação recusada e pedido EXPIRADO (auditado); rotina expira os vencidos
+ok 123 - prévia vencida: aprovação recusada e pedido EXPIRADO (auditado); rotina expira os vencidos
+  ---
+  duration_ms: 3.215865
+  type: 'test'
+  ...
+# Subtest: cancelar: quem pediu cancela; outro funcionário não vê nem cancela
+ok 124 - cancelar: quem pediu cancela; outro funcionário não vê nem cancela
+  ---
+  duration_ms: 42.038852
+  type: 'test'
+  ...
+# Subtest: auditoria: detalhe traz a sequência de eventos do pedido
+ok 125 - auditoria: detalhe traz a sequência de eventos do pedido
+  ---
+  duration_ms: 1.583534
+  type: 'test'
+  ...
+# Subtest: falhas: auditoria indisponível interrompe o pedido; erro interno nunca é devolvido cru
+ok 126 - falhas: auditoria indisponível interrompe o pedido; erro interno nunca é devolvido cru
+  ---
+  duration_ms: 2.866762
+  type: 'test'
+  ...
+# Subtest: SEGREDOS: nenhuma resposta, log, evento ou prévia contém token, PIN ou senha
+ok 127 - SEGREDOS: nenhuma resposta, log, evento ou prévia contém token, PIN ou senha
+  ---
+  duration_ms: 0.498867
+  type: 'test'
+  ...
+# Subtest: sem sessão → 401 (me, criar, editar)
+ok 128 - sem sessão → 401 (me, criar, editar)
+  ---
+  duration_ms: 23.55848
+  type: 'test'
+  ...
+# Subtest: sessão inválida → 401
+ok 129 - sessão inválida → 401
+  ---
+  duration_ms: 6.423235
+  type: 'test'
+  ...
+# Subtest: sessão válida mas sem cadastro no TMP10 → 403
+ok 130 - sessão válida mas sem cadastro no TMP10 → 403
+  ---
+  duration_ms: 2.660872
+  type: 'test'
+  ...
+# Subtest: usuário desativado → 403
+ok 131 - usuário desativado → 403
+  ---
+  duration_ms: 2.17039
+  type: 'test'
+  ...
+# Subtest: /api/conta/me devolve usuário e empresa da sessão, sem senha
+ok 132 - /api/conta/me devolve usuário e empresa da sessão, sem senha
+  ---
+  duration_ms: 4.869655
+  type: 'test'
+  ...
+# Subtest: admin cria usuário na PRÓPRIA empresa (empresa_id do navegador ignorado)
+ok 133 - admin cria usuário na PRÓPRIA empresa (empresa_id do navegador ignorado)
+  ---
+  duration_ms: 3.512534
+  type: 'test'
+  ...
+# Subtest: admin cria usuário com senha inicial → conta criada no Auth, senha NÃO vai para users
+ok 134 - admin cria usuário com senha inicial → conta criada no Auth, senha NÃO vai para users
+  ---
+  duration_ms: 2.220824
+  type: 'test'
+  ...
+# Subtest: operador NÃO pode criar usuário → 403
+ok 135 - operador NÃO pode criar usuário → 403
+  ---
+  duration_ms: 1.534741
+  type: 'test'
+  ...
+# Subtest: vendedor externo (mesmo com papel admin) NÃO pode criar usuário → 403
+ok 136 - vendedor externo (mesmo com papel admin) NÃO pode criar usuário → 403
+  ---
+  duration_ms: 1.586343
+  type: 'test'
+  ...
+# Subtest: e-mail repetido → 409, sem criar conta no Auth
+ok 137 - e-mail repetido → 409, sem criar conta no Auth
+  ---
+  duration_ms: 1.744075
+  type: 'test'
+  ...
+# Subtest: dados inválidos → 400 (nome, e-mail, senha curta, papel desconhecido vira employee)
+ok 138 - dados inválidos → 400 (nome, e-mail, senha curta, papel desconhecido vira employee)
+  ---
+  duration_ms: 5.170955
+  type: 'test'
+  ...
+# Subtest: se gravar em users falhar, a conta criada no Auth é desfeita
+ok 139 - se gravar em users falhar, a conta criada no Auth é desfeita
+  ---
+  duration_ms: 1.567677
+  type: 'test'
+  ...
+# Subtest: empresa A NÃO edita usuário da empresa B → 404 e nada muda
+ok 140 - empresa A NÃO edita usuário da empresa B → 404 e nada muda
+  ---
+  duration_ms: 1.993532
+  type: 'test'
+  ...
+# Subtest: empresa A NÃO cria usuário dentro da empresa B, mesmo mandando empresa_id
+ok 141 - empresa A NÃO cria usuário dentro da empresa B, mesmo mandando empresa_id
+  ---
+  duration_ms: 1.716147
+  type: 'test'
+  ...
+# Subtest: operador NÃO edita usuário → 403
+ok 142 - operador NÃO edita usuário → 403
+  ---
+  duration_ms: 1.497777
+  type: 'test'
+  ...
+# Subtest: admin edita usuário da própria empresa; empresa_id do corpo é ignorado
+ok 143 - admin edita usuário da própria empresa; empresa_id do corpo é ignorado
+  ---
+  duration_ms: 1.611128
+  type: 'test'
+  ...
+# Subtest: desativar = bloqueia login no Auth + active=false; nada é apagado
+ok 144 - desativar = bloqueia login no Auth + active=false; nada é apagado
+  ---
+  duration_ms: 1.496614
+  type: 'test'
+  ...
+# Subtest: reativar = remove o bloqueio no Auth
+ok 145 - reativar = remove o bloqueio no Auth
+  ---
+  duration_ms: 1.529804
+  type: 'test'
+  ...
+# Subtest: empresa bloqueado: NÃO permite criar funcionário (403, nada criado no Auth nem no banco)
+ok 146 - empresa bloqueado: NÃO permite criar funcionário (403, nada criado no Auth nem no banco)
+  ---
+  duration_ms: 1.902944
+  type: 'test'
+  ...
+# Subtest: empresa inativo: NÃO permite criar funcionário (403, nada criado no Auth nem no banco)
+ok 147 - empresa inativo: NÃO permite criar funcionário (403, nada criado no Auth nem no banco)
+  ---
+  duration_ms: 1.496449
+  type: 'test'
+  ...
+# Subtest: empresa cancelado: NÃO permite criar funcionário (403, nada criado no Auth nem no banco)
+ok 148 - empresa cancelado: NÃO permite criar funcionário (403, nada criado no Auth nem no banco)
+  ---
+  duration_ms: 1.365329
+  type: 'test'
+  ...
+# Subtest: empresa ativa: permite criar funcionário normalmente
+ok 149 - empresa ativa: permite criar funcionário normalmente
+  ---
+  duration_ms: 1.954947
+  type: 'test'
+  ...
+# Subtest: empresa em trial válido: permite criar funcionário normalmente
+ok 150 - empresa em trial válido: permite criar funcionário normalmente
+  ---
+  duration_ms: 1.645083
+  type: 'test'
+  ...
+# Subtest: empresa em tolerância (status ativo, fatura vencida há 3 dias): permite criar funcionário normalmente
+ok 151 - empresa em tolerância (status ativo, fatura vencida há 3 dias): permite criar funcionário normalmente
+  ---
+  duration_ms: 1.524487
+  type: 'test'
+  ...
+# Subtest: empresa bloqueado: funcionário NÃO pode ser reativado (403, nada muda no Auth nem no banco)
+ok 152 - empresa bloqueado: funcionário NÃO pode ser reativado (403, nada muda no Auth nem no banco)
+  ---
+  duration_ms: 5.086099
+  type: 'test'
+  ...
+# Subtest: empresa inativo: funcionário NÃO pode ser reativado (403, nada muda no Auth nem no banco)
+ok 153 - empresa inativo: funcionário NÃO pode ser reativado (403, nada muda no Auth nem no banco)
+  ---
+  duration_ms: 1.368796
+  type: 'test'
+  ...
+# Subtest: empresa cancelado: funcionário NÃO pode ser reativado (403, nada muda no Auth nem no banco)
+ok 154 - empresa cancelado: funcionário NÃO pode ser reativado (403, nada muda no Auth nem no banco)
+  ---
+  duration_ms: 1.579898
+  type: 'test'
+  ...
+# Subtest: empresa bloqueada: o resto do 0.4 continua igual (desativar e editar nome funcionam; reativar em empresa ativa também)
+ok 155 - empresa bloqueada: o resto do 0.4 continua igual (desativar e editar nome funcionam; reativar em empresa ativa também)
+  ---
+  duration_ms: 2.658137
+  type: 'test'
+  ...
+# Subtest: trocar senha vai para o Auth e NÃO para a tabela users
+ok 156 - trocar senha vai para o Auth e NÃO para a tabela users
+  ---
+  duration_ms: 1.575498
+  type: 'test'
+  ...
+# Subtest: admin não desativa nem rebaixa a si mesmo
+ok 157 - admin não desativa nem rebaixa a si mesmo
+  ---
+  duration_ms: 2.790707
+  type: 'test'
+  ...
+# Subtest: trocar e-mail para um já usado → 409
+ok 158 - trocar e-mail para um já usado → 409
+  ---
+  duration_ms: 1.425598
+  type: 'test'
+  ...
+# Subtest: rotas da conta não gravam em nenhuma tabela além de users
+ok 159 - rotas da conta não gravam em nenhuma tabela além de users
+  ---
+  duration_ms: 2.530677
+  type: 'test'
+  ...
+# Subtest: sessão de cliente (mesmo admin da empresa) NÃO abre rotas administrativas da plataforma
+ok 160 - sessão de cliente (mesmo admin da empresa) NÃO abre rotas administrativas da plataforma
+  ---
+  duration_ms: 8.024916
+  type: 'test'
+  ...
+# Subtest: CORS: /api/conta/* aceita só os endereços oficiais do TMP10
+ok 161 - CORS: /api/conta/* aceita só os endereços oficiais do TMP10
+  ---
+  duration_ms: 4.940768
+  type: 'test'
+  ...
+# Subtest: CORS: as outras rotas — modo report (padrão) ainda permite origem desconhecida, mas registra no log
+ok 162 - CORS: as outras rotas — modo report (padrão) ainda permite origem desconhecida, mas registra no log
+  ---
+  duration_ms: 2.183355
+  type: 'test'
+  ...
+# Subtest: depois do logout (token revogado no Supabase), /api/conta/* recusa → 401
+ok 163 - depois do logout (token revogado no Supabase), /api/conta/* recusa → 401
+  ---
+  duration_ms: 1.217288
+  type: 'test'
+  ...
+# Subtest: webhook ML de um user_id desconhecido é IGNORADO (antes caía na conta [0], que podia ser de outra empresa)
+ok 164 - webhook ML de um user_id desconhecido é IGNORADO (antes caía na conta [0], que podia ser de outra empresa)
+  ---
+  duration_ms: 101.489123
+  type: 'test'
+  ...
+# Subtest: webhook ML de cancelamento (conta certa): marca cancelado e devolve o estoque pelo serviço, com referência do pedido
+ok 165 - webhook ML de cancelamento (conta certa): marca cancelado e devolve o estoque pelo serviço, com referência do pedido
+  ---
+  duration_ms: 128.235297
+  type: 'test'
+  ...
+# Subtest: venda nova do ML (não Full): baixa pelo serviço oficial, com a referência do pedido (não usa mais a função antiga)
+ok 166 - venda nova do ML (não Full): baixa pelo serviço oficial, com a referência do pedido (não usa mais a função antiga)
+  ---
+  duration_ms: 5.957104
+  type: 'test'
+  ...
+# Subtest: importar produtos do ML: produto que já existe NÃO tem o estoque sobrescrito; produto novo nasce SEM estoque oficial (pendente de contagem)
+ok 167 - importar produtos do ML: produto que já existe NÃO tem o estoque sobrescrito; produto novo nasce SEM estoque oficial (pendente de contagem)
+  ---
+  duration_ms: 311.081489
+  type: 'test'
+  ...
+# Subtest: /api/sync-estoque com sessão confere SÓ a empresa da sessão (não grava divergência em massa de todas)
+ok 168 - /api/sync-estoque com sessão confere SÓ a empresa da sessão (não grava divergência em massa de todas)
+  ---
+  duration_ms: 104.560081
+  type: 'test'
+  ...
+# Subtest: rotas /api/estoque exigem sessão de administrador
+ok 169 - rotas /api/estoque exigem sessão de administrador
+  ---
+  duration_ms: 5.018188
+  type: 'test'
+  ...
+# Subtest: Sincronizar Agora: prévia só lê; confirmar grava a fila em LOTE (1 chamada ao banco, não 1 por anúncio)
+ok 170 - Sincronizar Agora: prévia só lê; confirmar grava a fila em LOTE (1 chamada ao banco, não 1 por anúncio)
+  ---
+  duration_ms: 5.359896
+  type: 'test'
+  ...
+# Subtest: nenhum segredo escrito no código
+ok 171 - nenhum segredo escrito no código
+  ---
+  duration_ms: 2.812625
+  type: 'test'
+  ...
+# Subtest: .env nunca vai para o Git
+ok 172 - .env nunca vai para o Git
+  ---
+  duration_ms: 0.223693
+  type: 'test'
+  ...
+# Subtest: servidor NÃO inicia sem as variáveis obrigatórias (e não imprime valores)
+ok 173 - servidor NÃO inicia sem as variáveis obrigatórias (e não imprime valores)
+  ---
+  duration_ms: 130.66713
+  type: 'test'
+  ...
+# Subtest: config: ADMIN_API_TOKEN curto é recusado
+ok 174 - config: ADMIN_API_TOKEN curto é recusado
+  ---
+  duration_ms: 0.576426
+  type: 'test'
+  ...
+# Subtest: config: modo inválido é recusado
+ok 175 - config: modo inválido é recusado
+  ---
+  duration_ms: 0.172213
+  type: 'test'
+  ...
+# Subtest: as 57 rotas continuam registradas e todas estão classificadas
+ok 176 - as 57 rotas continuam registradas e todas estão classificadas
+  ---
+  duration_ms: 0.480679
+  type: 'test'
+  ...
+# Subtest: 03/12 — POST /api/shopee/completar-fotos-variacao sem sessão → 401 (não executa nada)
+ok 177 - 03/12 — POST /api/shopee/completar-fotos-variacao sem sessão → 401 (não executa nada)
+  ---
+  duration_ms: 19.983127
+  type: 'test'
+  ...
+# Subtest: admin GET /api/faturamento/medir-armazenamento/emp-1: sem token → 401
+ok 178 - admin GET /api/faturamento/medir-armazenamento/emp-1: sem token → 401
+  ---
+  duration_ms: 7.267537
+  type: 'test'
+  ...
+# Subtest: admin GET /api/faturamento/medir-armazenamento/emp-1: token errado → 403
+ok 179 - admin GET /api/faturamento/medir-armazenamento/emp-1: token errado → 403
+  ---
+  duration_ms: 2.540093
+  type: 'test'
+  ...
+# Subtest: admin GET /api/faturamento/medir-armazenamento/emp-1: token certo → executa
+ok 180 - admin GET /api/faturamento/medir-armazenamento/emp-1: token certo → executa
+  ---
+  duration_ms: 3.113322
+  type: 'test'
+  ...
+# Subtest: admin GET /api/faturamento/medir-todas: sem token → 401
+ok 181 - admin GET /api/faturamento/medir-todas: sem token → 401
+  ---
+  duration_ms: 4.753949
+  type: 'test'
+  ...
+# Subtest: admin GET /api/faturamento/medir-todas: token errado → 403
+ok 182 - admin GET /api/faturamento/medir-todas: token errado → 403
+  ---
+  duration_ms: 1.660823
+  type: 'test'
+  ...
+# Subtest: admin GET /api/faturamento/medir-todas: token certo → executa
+ok 183 - admin GET /api/faturamento/medir-todas: token certo → executa
+  ---
+  duration_ms: 1.938298
+  type: 'test'
+  ...
+# Subtest: admin GET /api/faturamento/processar-fechamentos: sem token → 401
+ok 184 - admin GET /api/faturamento/processar-fechamentos: sem token → 401
+  ---
+  duration_ms: 1.519495
+  type: 'test'
+  ...
+# Subtest: admin GET /api/faturamento/processar-fechamentos: token errado → 403
+ok 185 - admin GET /api/faturamento/processar-fechamentos: token errado → 403
+  ---
+  duration_ms: 2.224509
+  type: 'test'
+  ...
+# Subtest: admin GET /api/faturamento/processar-fechamentos: token certo → executa
+ok 186 - admin GET /api/faturamento/processar-fechamentos: token certo → executa
+  ---
+  duration_ms: 1.742384
+  type: 'test'
+  ...
+# Subtest: admin GET /api/faturamento/gerar-fatura/emp-1: sem token → 401
+ok 187 - admin GET /api/faturamento/gerar-fatura/emp-1: sem token → 401
+  ---
+  duration_ms: 1.335843
+  type: 'test'
+  ...
+# Subtest: admin GET /api/faturamento/gerar-fatura/emp-1: token errado → 403
+ok 188 - admin GET /api/faturamento/gerar-fatura/emp-1: token errado → 403
+  ---
+  duration_ms: 1.438623
+  type: 'test'
+  ...
+# Subtest: admin GET /api/faturamento/gerar-fatura/emp-1: token certo → executa
+ok 189 - admin GET /api/faturamento/gerar-fatura/emp-1: token certo → executa
+  ---
+  duration_ms: 1.420635
+  type: 'test'
+  ...
+# Subtest: admin GET /api/faturamento/status/emp-1: sem token → 401
+ok 190 - admin GET /api/faturamento/status/emp-1: sem token → 401
+  ---
+  duration_ms: 1.311386
+  type: 'test'
+  ...
+# Subtest: admin GET /api/faturamento/status/emp-1: token errado → 403
+ok 191 - admin GET /api/faturamento/status/emp-1: token errado → 403
+  ---
+  duration_ms: 1.264078
+  type: 'test'
+  ...
+# Subtest: admin GET /api/faturamento/status/emp-1: token certo → executa
+ok 192 - admin GET /api/faturamento/status/emp-1: token certo → executa
+  ---
+  duration_ms: 1.499617
+  type: 'test'
+  ...
+# Subtest: admin GET /api/faturamento/verificar-fatura/emp-1: sem token → 401
+ok 193 - admin GET /api/faturamento/verificar-fatura/emp-1: sem token → 401
+  ---
+  duration_ms: 1.391421
+  type: 'test'
+  ...
+# Subtest: admin GET /api/faturamento/verificar-fatura/emp-1: token errado → 403
+ok 194 - admin GET /api/faturamento/verificar-fatura/emp-1: token errado → 403
+  ---
+  duration_ms: 1.191907
+  type: 'test'
+  ...
+# Subtest: admin GET /api/faturamento/verificar-fatura/emp-1: token certo → executa
+ok 195 - admin GET /api/faturamento/verificar-fatura/emp-1: token certo → executa
+  ---
+  duration_ms: 1.370206
+  type: 'test'
+  ...
+# Subtest: admin POST /api/fin/gerar-recorrencias: sem token → 401
+ok 196 - admin POST /api/fin/gerar-recorrencias: sem token → 401
+  ---
+  duration_ms: 1.206805
+  type: 'test'
+  ...
+# Subtest: admin POST /api/fin/gerar-recorrencias: token errado → 403
+ok 197 - admin POST /api/fin/gerar-recorrencias: token errado → 403
+  ---
+  duration_ms: 1.189374
+  type: 'test'
+  ...
+# Subtest: admin POST /api/fin/gerar-recorrencias: token certo → executa
+ok 198 - admin POST /api/fin/gerar-recorrencias: token certo → executa
+  ---
+  duration_ms: 1.619817
+  type: 'test'
+  ...
+# Subtest: admin POST /api/fin/gerar-faturas: sem token → 401
+ok 199 - admin POST /api/fin/gerar-faturas: sem token → 401
+  ---
+  duration_ms: 1.270782
+  type: 'test'
+  ...
+# Subtest: admin POST /api/fin/gerar-faturas: token errado → 403
+ok 200 - admin POST /api/fin/gerar-faturas: token errado → 403
+  ---
+  duration_ms: 1.337518
+  type: 'test'
+  ...
+# Subtest: admin POST /api/fin/gerar-faturas: token certo → executa
+ok 201 - admin POST /api/fin/gerar-faturas: token certo → executa
+  ---
+  duration_ms: 1.519989
+  type: 'test'
+  ...
+# Subtest: admin POST /api/fin/alertar-vencimento: sem token → 401
+ok 202 - admin POST /api/fin/alertar-vencimento: sem token → 401
+  ---
+  duration_ms: 1.210231
+  type: 'test'
+  ...
+# Subtest: admin POST /api/fin/alertar-vencimento: token errado → 403
+ok 203 - admin POST /api/fin/alertar-vencimento: token errado → 403
+  ---
+  duration_ms: 1.075291
+  type: 'test'
+  ...
+# Subtest: admin POST /api/fin/alertar-vencimento: token certo → executa
+ok 204 - admin POST /api/fin/alertar-vencimento: token certo → executa
+  ---
+  duration_ms: 1.457028
+  type: 'test'
+  ...
+# Subtest: admin POST /api/recalcular-todo-historico: sem token → 401
+ok 205 - admin POST /api/recalcular-todo-historico: sem token → 401
+  ---
+  duration_ms: 1.341056
+  type: 'test'
+  ...
+# Subtest: admin POST /api/recalcular-todo-historico: token errado → 403
+ok 206 - admin POST /api/recalcular-todo-historico: token errado → 403
+  ---
+  duration_ms: 1.399905
+  type: 'test'
+  ...
+# Subtest: admin POST /api/recalcular-todo-historico: token certo → executa
+ok 207 - admin POST /api/recalcular-todo-historico: token certo → executa
+  ---
+  duration_ms: 1.505236
+  type: 'test'
+  ...
+# Subtest: admin GET /api/recalcular-todo-historico/status: sem token → 401
+ok 208 - admin GET /api/recalcular-todo-historico/status: sem token → 401
+  ---
+  duration_ms: 1.179768
+  type: 'test'
+  ...
+# Subtest: admin GET /api/recalcular-todo-historico/status: token errado → 403
+ok 209 - admin GET /api/recalcular-todo-historico/status: token errado → 403
+  ---
+  duration_ms: 1.145642
+  type: 'test'
+  ...
+# Subtest: admin GET /api/recalcular-todo-historico/status: token certo → executa
+ok 210 - admin GET /api/recalcular-todo-historico/status: token certo → executa
+  ---
+  duration_ms: 1.101926
+  type: 'test'
+  ...
+# Subtest: admin GET /api/recalcular-um/123: sem token → 401
+ok 211 - admin GET /api/recalcular-um/123: sem token → 401
+  ---
+  duration_ms: 1.171097
+  type: 'test'
+  ...
+# Subtest: admin GET /api/recalcular-um/123: token errado → 403
+ok 212 - admin GET /api/recalcular-um/123: token errado → 403
+  ---
+  duration_ms: 1.173492
+  type: 'test'
+  ...
+# Subtest: admin GET /api/recalcular-um/123: token certo → executa
+ok 213 - admin GET /api/recalcular-um/123: token certo → executa
+  ---
+  duration_ms: 1.354629
+  type: 'test'
+  ...
+# Subtest: admin POST /api/recalcular-um/123: sem token → 401
+ok 214 - admin POST /api/recalcular-um/123: sem token → 401
+  ---
+  duration_ms: 1.192966
+  type: 'test'
+  ...
+# Subtest: admin POST /api/recalcular-um/123: token errado → 403
+ok 215 - admin POST /api/recalcular-um/123: token errado → 403
+  ---
+  duration_ms: 1.193969
+  type: 'test'
+  ...
+# Subtest: admin POST /api/recalcular-um/123: token certo → executa
+ok 216 - admin POST /api/recalcular-um/123: token certo → executa
+  ---
+  duration_ms: 1.271955
+  type: 'test'
+  ...
+# Subtest: admin POST /api/reclassify: sem token → 401
+ok 217 - admin POST /api/reclassify: sem token → 401
+  ---
+  duration_ms: 1.168968
+  type: 'test'
+  ...
+# Subtest: admin POST /api/reclassify: token errado → 403
+ok 218 - admin POST /api/reclassify: token errado → 403
+  ---
+  duration_ms: 1.238165
+  type: 'test'
+  ...
+# Subtest: admin POST /api/reclassify: token certo → executa
+ok 219 - admin POST /api/reclassify: token certo → executa
+  ---
+  duration_ms: 1.36252
+  type: 'test'
+  ...
+# Subtest: admin POST /api/backfill-tracking: sem token → 401
+ok 220 - admin POST /api/backfill-tracking: sem token → 401
+  ---
+  duration_ms: 6.032974
+  type: 'test'
+  ...
+# Subtest: admin POST /api/backfill-tracking: token errado → 403
+ok 221 - admin POST /api/backfill-tracking: token errado → 403
+  ---
+  duration_ms: 1.207008
+  type: 'test'
+  ...
+# Subtest: admin POST /api/backfill-tracking: token certo → executa
+ok 222 - admin POST /api/backfill-tracking: token certo → executa
+  ---
+  duration_ms: 2.156726
+  type: 'test'
+  ...
+# Subtest: admin GET /api/backfill-tracking/status: sem token → 401
+ok 223 - admin GET /api/backfill-tracking/status: sem token → 401
+  ---
+  duration_ms: 2.05862
+  type: 'test'
+  ...
+# Subtest: admin GET /api/backfill-tracking/status: token errado → 403
+ok 224 - admin GET /api/backfill-tracking/status: token errado → 403
+  ---
+  duration_ms: 1.508156
+  type: 'test'
+  ...
+# Subtest: admin GET /api/backfill-tracking/status: token certo → executa
+ok 225 - admin GET /api/backfill-tracking/status: token certo → executa
+  ---
+  duration_ms: 4.762262
+  type: 'test'
+  ...
+# Subtest: admin GET /api/ml/accounts?empresa_id=emp-1: sem token → 401
+ok 226 - admin GET /api/ml/accounts?empresa_id=emp-1: sem token → 401
+  ---
+  duration_ms: 2.393791
+  type: 'test'
+  ...
+# Subtest: admin GET /api/ml/accounts?empresa_id=emp-1: token errado → 403
+ok 227 - admin GET /api/ml/accounts?empresa_id=emp-1: token errado → 403
+  ---
+  duration_ms: 1.580455
+  type: 'test'
+  ...
+# Subtest: admin GET /api/ml/accounts?empresa_id=emp-1: token certo → executa
+ok 228 - admin GET /api/ml/accounts?empresa_id=emp-1: token certo → executa
+  ---
+  duration_ms: 1.14119
+  type: 'test'
+  ...
+# Subtest: admin GET /api/orders: sem token → 401
+ok 229 - admin GET /api/orders: sem token → 401
+  ---
+  duration_ms: 0.977166
+  type: 'test'
+  ...
+# Subtest: admin GET /api/orders: token errado → 403
+ok 230 - admin GET /api/orders: token errado → 403
+  ---
+  duration_ms: 2.661942
+  type: 'test'
+  ...
+# Subtest: admin GET /api/orders: token certo → executa
+ok 231 - admin GET /api/orders: token certo → executa
+  ---
+  duration_ms: 1.615315
+  type: 'test'
+  ...
+# Subtest: admin PATCH /api/orders/abc: sem token → 401
+ok 232 - admin PATCH /api/orders/abc: sem token → 401
+  ---
+  duration_ms: 1.090802
+  type: 'test'
+  ...
+# Subtest: admin PATCH /api/orders/abc: token errado → 403
+ok 233 - admin PATCH /api/orders/abc: token errado → 403
+  ---
+  duration_ms: 1.003104
+  type: 'test'
+  ...
+# Subtest: admin PATCH /api/orders/abc: token certo → executa
+ok 234 - admin PATCH /api/orders/abc: token certo → executa
+  ---
+  duration_ms: 5.078709
+  type: 'test'
+  ...
+# Subtest: admin GET /api/stats: sem token → 401
+ok 235 - admin GET /api/stats: sem token → 401
+  ---
+  duration_ms: 1.083292
+  type: 'test'
+  ...
+# Subtest: admin GET /api/stats: token errado → 403
+ok 236 - admin GET /api/stats: token errado → 403
+  ---
+  duration_ms: 1.109045
+  type: 'test'
+  ...
+# Subtest: admin GET /api/stats: token certo → executa
+ok 237 - admin GET /api/stats: token certo → executa
+  ---
+  duration_ms: 1.090482
+  type: 'test'
+  ...
+# Subtest: admin GET /api/seguranca/tokens/status: sem token → 401
+ok 238 - admin GET /api/seguranca/tokens/status: sem token → 401
+  ---
+  duration_ms: 1.042985
+  type: 'test'
+  ...
+# Subtest: admin GET /api/seguranca/tokens/status: token errado → 403
+ok 239 - admin GET /api/seguranca/tokens/status: token errado → 403
+  ---
+  duration_ms: 1.634585
+  type: 'test'
+  ...
+# Subtest: admin GET /api/seguranca/tokens/status: token certo → executa
+ok 240 - admin GET /api/seguranca/tokens/status: token certo → executa
+  ---
+  duration_ms: 1.311691
+  type: 'test'
+  ...
+# Subtest: admin POST /api/seguranca/tokens/migrar: sem token → 401
+ok 241 - admin POST /api/seguranca/tokens/migrar: sem token → 401
+  ---
+  duration_ms: 0.977499
+  type: 'test'
+  ...
+# Subtest: admin POST /api/seguranca/tokens/migrar: token errado → 403
+ok 242 - admin POST /api/seguranca/tokens/migrar: token errado → 403
+  ---
+  duration_ms: 1.057758
+  type: 'test'
+  ...
+# Subtest: admin POST /api/seguranca/tokens/migrar: token certo → executa
+ok 243 - admin POST /api/seguranca/tokens/migrar: token certo → executa
+  ---
+  duration_ms: 1.270112
+  type: 'test'
+  ...
+# Subtest: admin POST /api/seguranca/tokens/limpar-legado: sem token → 401
+ok 244 - admin POST /api/seguranca/tokens/limpar-legado: sem token → 401
+  ---
+  duration_ms: 1.000142
+  type: 'test'
+  ...
+# Subtest: admin POST /api/seguranca/tokens/limpar-legado: token errado → 403
+ok 245 - admin POST /api/seguranca/tokens/limpar-legado: token errado → 403
+  ---
+  duration_ms: 1.059735
+  type: 'test'
+  ...
+# Subtest: admin POST /api/seguranca/tokens/limpar-legado: token certo → executa
+ok 246 - admin POST /api/seguranca/tokens/limpar-legado: token certo → executa
+  ---
+  duration_ms: 1.088305
+  type: 'test'
+  ...
+# Subtest: admin POST /api/seguranca/tokens/restaurar-legado: sem token → 401
+ok 247 - admin POST /api/seguranca/tokens/restaurar-legado: sem token → 401
+  ---
+  duration_ms: 0.936698
+  type: 'test'
+  ...
+# Subtest: admin POST /api/seguranca/tokens/restaurar-legado: token errado → 403
+ok 248 - admin POST /api/seguranca/tokens/restaurar-legado: token errado → 403
+  ---
+  duration_ms: 0.983455
+  type: 'test'
+  ...
+# Subtest: admin POST /api/seguranca/tokens/restaurar-legado: token certo → executa
+ok 249 - admin POST /api/seguranca/tokens/restaurar-legado: token certo → executa
+  ---
+  duration_ms: 1.172259
+  type: 'test'
+  ...
+# Subtest: admin POST /api/seguranca/tokens/recifrar: sem token → 401
+ok 250 - admin POST /api/seguranca/tokens/recifrar: sem token → 401
+  ---
+  duration_ms: 1.001364
+  type: 'test'
+  ...
+# Subtest: admin POST /api/seguranca/tokens/recifrar: token errado → 403
+ok 251 - admin POST /api/seguranca/tokens/recifrar: token errado → 403
+  ---
+  duration_ms: 0.966099
+  type: 'test'
+  ...
+# Subtest: admin POST /api/seguranca/tokens/recifrar: token certo → executa
+ok 252 - admin POST /api/seguranca/tokens/recifrar: token certo → executa
+  ---
+  duration_ms: 2.785672
+  type: 'test'
+  ...
+# Subtest: token não é aceito pela URL (só pelo cabeçalho)
+ok 253 - token não é aceito pela URL (só pelo cabeçalho)
+  ---
+  duration_ms: 1.076184
+  type: 'test'
+  ...
+# Subtest: PATCH /api/orders sem token não grava nada
+ok 254 - PATCH /api/orders sem token não grava nada
+  ---
+  duration_ms: 1.301046
+  type: 'test'
+  ...
+# Subtest: ERP GET /: continua acessível (sem 401/403)
+ok 255 - ERP GET /: continua acessível (sem 401/403)
+  ---
+  duration_ms: 1.139574
+  type: 'test'
+  ...
+# Subtest: ERP POST /api/push/subscribe: continua acessível (sem 401/403)
+ok 256 - ERP POST /api/push/subscribe: continua acessível (sem 401/403)
+  ---
+  duration_ms: 1.422012
+  type: 'test'
+  ...
+# Subtest: ERP POST /api/push/unsubscribe: continua acessível (sem 401/403)
+ok 257 - ERP POST /api/push/unsubscribe: continua acessível (sem 401/403)
+  ---
+  duration_ms: 1.126402
+  type: 'test'
+  ...
+# Subtest: ERP POST /api/push/notificar-venda: continua acessível (sem 401/403)
+ok 258 - ERP POST /api/push/notificar-venda: continua acessível (sem 401/403)
+  ---
+  duration_ms: 1.202872
+  type: 'test'
+  ...
+# Subtest: ERP POST /api/push/notificar-mensagem: continua acessível (sem 401/403)
+ok 259 - ERP POST /api/push/notificar-mensagem: continua acessível (sem 401/403)
+  ---
+  duration_ms: 1.234041
+  type: 'test'
+  ...
+# Subtest: ERP GET /api/push/chave-publica: continua acessível (sem 401/403)
+ok 260 - ERP GET /api/push/chave-publica: continua acessível (sem 401/403)
+  ---
+  duration_ms: 1.012605
+  type: 'test'
+  ...
+# Subtest: ERP POST /ml/notifications: continua acessível (sem 401/403)
+ok 261 - ERP POST /ml/notifications: continua acessível (sem 401/403)
+  ---
+  duration_ms: 2.527364
+  type: 'test'
+  ...
+# Subtest: modo report: deixa passar e registra no log
+ok 262 - modo report: deixa passar e registra no log
+  ---
+  duration_ms: 0.327896
+  type: 'test'
+  ...
+# Subtest: as 12 rotinas automáticas (cron) continuam registradas + 1 do Super Admin + 2 do Estoque Central (conferência Shopee e fila)
+ok 263 - as 12 rotinas automáticas (cron) continuam registradas + 1 do Super Admin + 2 do Estoque Central (conferência Shopee e fila)
+  ---
+  duration_ms: 0.052839
+  type: 'test'
+  ...
+# Subtest: syncPerguntas grava empresa_id da conta
+ok 264 - syncPerguntas grava empresa_id da conta
+  ---
+  duration_ms: 52.618695
+  type: 'test'
+  ...
+# Subtest: linha digitável: valor e vencimento exatos, com a virada do fator de 2025
+ok 265 - linha digitável: valor e vencimento exatos, com a virada do fator de 2025
+  ---
+  duration_ms: 1.754224
+  type: 'test'
+  ...
+# Subtest: linha com UM número errado é recusada (não inventa)
+ok 266 - linha com UM número errado é recusada (não inventa)
+  ---
+  duration_ms: 0.291932
+  type: 'test'
+  ...
+# Subtest: conta de consumo (arrecadação, 48 números) valida os 4 blocos e o valor
+ok 267 - conta de consumo (arrecadação, 48 números) valida os 4 blocos e o valor
+  ---
+  duration_ms: 0.305664
+  type: 'test'
+  ...
+# Subtest: CNPJ: numérico e alfanumérico conferidos; valores e datas em português
+ok 268 - CNPJ: numérico e alfanumérico conferidos; valores e datas em português
+  ---
+  duration_ms: 0.778527
+  type: 'test'
+  ...
+# Subtest: TESTE 1 — leitura de UM boleto: empresa, valor e vencimento; o código manda no valor
+ok 269 - TESTE 1 — leitura de UM boleto: empresa, valor e vencimento; o código manda no valor
+  ---
+  duration_ms: 0.872647
+  type: 'test'
+  ...
+# Subtest: TESTE 2 — três boletos da mesma empresa (vários arquivos) somam R$ 1.500,00
+ok 270 - TESTE 2 — três boletos da mesma empresa (vários arquivos) somam R$ 1.500,00
+  ---
+  duration_ms: 0.350495
+  type: 'test'
+  ...
+# Subtest: TESTE 3 — nota fiscal vinculada aos boletos; aviso se a soma não bate com a nota
+ok 271 - TESTE 3 — nota fiscal vinculada aos boletos; aviso se a soma não bate com a nota
+  ---
+  duration_ms: 1.779702
+  type: 'test'
+  ...
+# Subtest: ilegível ou duvidoso: NÃO inventa — fica vazio e marcado para conferir
+ok 272 - ilegível ou duvidoso: NÃO inventa — fica vazio e marcado para conferir
+  ---
+  duration_ms: 0.308998
+  type: 'test'
+  ...
+# Subtest: valor impresso diferente do código: usa o código e avisa
+ok 273 - valor impresso diferente do código: usa o código e avisa
+  ---
+  duration_ms: 0.291531
+  type: 'test'
+  ...
+# Subtest: sem IA: lê de graça a linha do PDF e o código de barras da câmera
+ok 274 - sem IA: lê de graça a linha do PDF e o código de barras da câmera
+  ---
+  duration_ms: 0.391369
+  type: 'test'
+  ...
+# Subtest: a IA leu errado mas a câmera leu o código certo: usa o código conferido
+ok 275 - a IA leu errado mas a câmera leu o código certo: usa o código conferido
+  ---
+  duration_ms: 0.161243
+  type: 'test'
+  ...
+# Subtest: TESTE 5 (parte 1) — o mesmo boleto enviado 2 vezes (foto + PDF) fica marcado como repetido
+ok 276 - TESTE 5 (parte 1) — o mesmo boleto enviado 2 vezes (foto + PDF) fica marcado como repetido
+  ---
+  duration_ms: 0.123475
+  type: 'test'
+  ...
+# Subtest: resposta da IA com texto em volta ainda é lida; lixo é recusado
+ok 277 - resposta da IA com texto em volta ainda é lida; lixo é recusado
+  ---
+  duration_ms: 0.0949
+  type: 'test'
+  ...
+# Subtest: TESTE 4 — fornecedor EXISTENTE é achado pelo CNPJ; fornecedor NOVO vem sem cadastro
+ok 278 - TESTE 4 — fornecedor EXISTENTE é achado pelo CNPJ; fornecedor NOVO vem sem cadastro
+  ---
+  duration_ms: 52.199957
+  type: 'test'
+  ...
+# Subtest: TESTE 5 (parte 2) — boleto JÁ cadastrado no banco volta marcado (não será gravado de novo); outra empresa não conta
+ok 279 - TESTE 5 (parte 2) — boleto JÁ cadastrado no banco volta marcado (não será gravado de novo); outra empresa não conta
+  ---
+  duration_ms: 5.251287
+  type: 'test'
+  ...
+# Subtest: TESTE 9 — isolamento: arquivo de outra empresa, sem login, vendedor externo e tipo estranho são recusados
+ok 280 - TESTE 9 — isolamento: arquivo de outra empresa, sem login, vendedor externo e tipo estranho são recusados
+  ---
+  duration_ms: 23.722971
+  type: 'test'
+  ...
+# Subtest: sem chave da IA: a rota funciona com as pistas grátis e não chama a IA
+ok 281 - sem chave da IA: a rota funciona com as pistas grátis e não chama a IA
+  ---
+  duration_ms: 3.240918
+  type: 'test'
+  ...
+# Subtest: TESTE 7 — aviso de vencimento: o mesmo aviso, agora com vencimento e nº do boleto
+ok 282 - TESTE 7 — aviso de vencimento: o mesmo aviso, agora com vencimento e nº do boleto
+  ---
+  duration_ms: 0.471025
+  type: 'test'
+  ...
+# Subtest: pedido grande (texto de PDF enorme): a tela encurta antes; o servidor também corta o texto recebido
+ok 283 - pedido grande (texto de PDF enorme): a tela encurta antes; o servidor também corta o texto recebido
+  ---
+  duration_ms: 7.391748
+  type: 'test'
+  ...
+# Subtest: a lista de status SEM ACESSO do 0.4 é a mesma do V4 (não podem divergir)
+ok 284 - a lista de status SEM ACESSO do 0.4 é a mesma do V4 (não podem divergir)
+  ---
+  duration_ms: 1.26978
+  type: 'test'
+  ...
+# Subtest: Super Admin BLOQUEIA (V4) → o ERP (0.4) não cria nem reativa funcionário; ATIVAR (V4) → volta a permitir
+ok 285 - Super Admin BLOQUEIA (V4) → o ERP (0.4) não cria nem reativa funcionário; ATIVAR (V4) → volta a permitir
+  ---
+  duration_ms: 43.956691
+  type: 'test'
+  ...
+# Subtest: Super Admin muda para INATIVO e CANCELADO (V4) → o ERP (0.4) recusa criar funcionário
+ok 286 - Super Admin muda para INATIVO e CANCELADO (V4) → o ERP (0.4) recusa criar funcionário
+  ---
+  duration_ms: 12.034597
+  type: 'test'
+  ...
+# Subtest: rotas convivem: sessão de cliente não abre o Super Admin; sessão do Super Admin (fora de users) não abre a conta do ERP
+ok 287 - rotas convivem: sessão de cliente não abre o Super Admin; sessão do Super Admin (fora de users) não abre a conta do ERP
+  ---
+  duration_ms: 5.948004
+  type: 'test'
+  ...
+# Subtest: CORS: /api/superadmin só o painel; /api/conta só ERP e site; o resto continua aberto
+ok 288 - CORS: /api/superadmin só o painel; /api/conta só ERP e site; o resto continua aberto
+  ---
+  duration_ms: 8.573779
+  type: 'test'
+  ...
+# Subtest: log de inicialização: modo legado, sem bloqueio
+ok 289 - log de inicialização: modo legado, sem bloqueio
+  ---
+  duration_ms: 1.125151
+  type: 'test'
+  ...
+# Subtest: webhook com token vencido: renova pela TABELA (refresh da tabela) e grava na tabela — cofre intocado
+ok 290 - webhook com token vencido: renova pela TABELA (refresh da tabela) e grava na tabela — cofre intocado
+  ---
+  duration_ms: 25.750988
+  type: 'test'
+  ...
+# Subtest: rota de migração no modo legado: recusada (V01), nada gravado no cofre, no controle nem nas contas
+ok 291 - rota de migração no modo legado: recusada (V01), nada gravado no cofre, no controle nem nas contas
+  ---
+  duration_ms: 9.653432
+  type: 'test'
+  ...
+# Subtest: rotas da migração exigem X-Admin-Token
+ok 292 - rotas da migração exigem X-Admin-Token
+  ---
+  duration_ms: 30.407481
+  type: 'test'
+  ...
+# Subtest: migrar/reverter exigem {"confirmar": true}, UMA conta e id válido
+ok 293 - migrar/reverter exigem {"confirmar": true}, UMA conta e id válido
+  ---
+  duration_ms: 12.137242
+  type: 'test'
+  ...
+# Subtest: FLUXO COMPLETO pelas rotas: plano → pré → migrar → webhook usa o cofre só na piloto → pós → histórico → reverter
+ok 294 - FLUXO COMPLETO pelas rotas: plano → pré → migrar → webhook usa o cofre só na piloto → pós → histórico → reverter
+  ---
+  duration_ms: 30.307735
+  type: 'test'
+  ...
+# Subtest: conta da TMP10 pela rota: recusada (fora de TOKENS_CONTAS_COFRE) e nada gravado
+ok 295 - conta da TMP10 pela rota: recusada (fora de TOKENS_CONTAS_COFRE) e nada gravado
+  ---
+  duration_ms: 1.910158
+  type: 'test'
+  ...
+# Subtest: rota antiga /tokens/migrar SEM conta_id respeita o escopo: só a piloto pode ser copiada (e não vira "migrada")
+ok 296 - rota antiga /tokens/migrar SEM conta_id respeita o escopo: só a piloto pode ser copiada (e não vira "migrada")
+  ---
+  duration_ms: 3.400318
+  type: 'test'
+  ...
+# Subtest: OAuth ML de conta da TMP10 (fora do escopo): conecta como antes, token só na tabela, cofre intocado
+ok 297 - OAuth ML de conta da TMP10 (fora do escopo): conecta como antes, token só na tabela, cofre intocado
+  ---
+  duration_ms: 3.383667
+  type: 'test'
+  ...
+# Subtest: OAuth ML da conta piloto (no escopo, já migrada): token novo nos DOIS lugares e o backend passa a usá-lo
+ok 298 - OAuth ML da conta piloto (no escopo, já migrada): token novo nos DOIS lugares e o backend passa a usá-lo
+  ---
+  duration_ms: 4.582975
+  type: 'test'
+  ...
+# Subtest: ACHADO: sem escopo (Etapa 0), ligar o modo duplo faz a 1ª renovação de QUALQUER conta entrar no cofre sozinha
+ok 299 - ACHADO: sem escopo (Etapa 0), ligar o modo duplo faz a 1ª renovação de QUALQUER conta entrar no cofre sozinha
+  ---
+  duration_ms: 4.711003
+  type: 'test'
+  ...
+# Subtest: ESCOPO VAZIO no modo duplo: nenhuma conta toca o cofre (lê, grava e RENOVA só na tabela, como no legado)
+ok 300 - ESCOPO VAZIO no modo duplo: nenhuma conta toca o cofre (lê, grava e RENOVA só na tabela, como no legado)
+  ---
+  duration_ms: 1.370909
+  type: 'test'
+  ...
+# Subtest: MODO LEGADO: nada muda (escopo ignorado) e a migração é recusada sem gravar no cofre nem nas contas
+ok 301 - MODO LEGADO: nada muda (escopo ignorado) e a migração é recusada sem gravar no cofre nem nas contas
+  ---
+  duration_ms: 1.637744
+  type: 'test'
+  ...
+# Subtest: CONFIGURAÇÃO: modo cofre com lista parcial e escopo inválido = falha fechada; vazio no cofre = todas; legado só avisa
+ok 302 - CONFIGURAÇÃO: modo cofre com lista parcial e escopo inválido = falha fechada; vazio no cofre = todas; legado só avisa
+  ---
+  duration_ms: 0.455433
+  type: 'test'
+  ...
+# Subtest: PLANO: conta piloto primeiro, depois a TMP10 (ML antes de Shopee); Shopee sem credencial fica de fora; sem token
+ok 303 - PLANO: conta piloto primeiro, depois a TMP10 (ML antes de Shopee); Shopee sem credencial fica de fora; sem token
+  ---
+  duration_ms: 8.127615
+  type: 'test'
+  ...
+# Subtest: D1 MIGRAÇÃO BEM-SUCEDIDA da conta piloto: cifra, confere, lê pelo obter() oficial; as outras contas ficam intocadas
+ok 304 - D1 MIGRAÇÃO BEM-SUCEDIDA da conta piloto: cifra, confere, lê pelo obter() oficial; as outras contas ficam intocadas
+  ---
+  duration_ms: 3.283055
+  type: 'test'
+  ...
+# Subtest: D2 FALHA NA GRAVAÇÃO do cofre: situação "falhou", conta continua lendo da tabela; nova tentativa depois conclui
+ok 305 - D2 FALHA NA GRAVAÇÃO do cofre: situação "falhou", conta continua lendo da tabela; nova tentativa depois conclui
+  ---
+  duration_ms: 2.137535
+  type: 'test'
+  ...
+# Subtest: D3 FALHA DE CRIPTOGRAFIA: nada é gravado no cofre (cifra ANTES de gravar); pacote inválido também é recusado
+ok 306 - D3 FALHA DE CRIPTOGRAFIA: nada é gravado no cofre (cifra ANTES de gravar); pacote inválido também é recusado
+  ---
+  duration_ms: 1.242415
+  type: 'test'
+  ...
+# Subtest: D4 TOKEN INCOMPLETO (só access, só refresh ou marcador): pré-verificação recusa, nada é gravado
+ok 307 - D4 TOKEN INCOMPLETO (só access, só refresh ou marcador): pré-verificação recusa, nada é gravado
+  ---
+  duration_ms: 1.612916
+  type: 'test'
+  ...
+# Subtest: D4b TOKEN INCOMPLETO no MEIO da migração (credencial some entre a pré-verificação e a gravação): falha segura
+ok 308 - D4b TOKEN INCOMPLETO no MEIO da migração (credencial some entre a pré-verificação e a gravação): falha segura
+  ---
+  duration_ms: 0.639913
+  type: 'test'
+  ...
+# Subtest: D5 CONTA SEM CREDENCIAIS (Shopee de teste): recusada mesmo estando no escopo; nada é gravado
+ok 309 - D5 CONTA SEM CREDENCIAIS (Shopee de teste): recusada mesmo estando no escopo; nada é gravado
+  ---
+  duration_ms: 0.320398
+  type: 'test'
+  ...
+# Subtest: D6 REEXECUÇÃO: conta já migrada só é CONFERIDA (nenhuma gravação no cofre); chamadas simultâneas = 1 execução
+ok 310 - D6 REEXECUÇÃO: conta já migrada só é CONFERIDA (nenhuma gravação no cofre); chamadas simultâneas = 1 execução
+  ---
+  duration_ms: 1.597221
+  type: 'test'
+  ...
+# Subtest: D6b DUPLICIDADE entre instâncias: migração em andamento em OUTRA instância → recusada; trava vencida → continua
+ok 311 - D6b DUPLICIDADE entre instâncias: migração em andamento em OUTRA instância → recusada; trava vencida → continua
+  ---
+  duration_ms: 4.064715
+  type: 'test'
+  ...
+# Subtest: D6e BACKEND REINICIOU no meio da migração (registro preso em "em_andamento"): conta segue na tabela; depois de a trava vencer, retoma
+ok 312 - D6e BACKEND REINICIOU no meio da migração (registro preso em "em_andamento"): conta segue na tabela; depois de a trava vencer, retoma
+  ---
+  duration_ms: 0.91106
+  type: 'test'
+  ...
+# Subtest: D6c DUPLICIDADE: usuário/loja repetido em outra linha (outra empresa) → recusada (V12)
+ok 313 - D6c DUPLICIDADE: usuário/loja repetido em outra linha (outra empresa) → recusada (V12)
+  ---
+  duration_ms: 0.263707
+  type: 'test'
+  ...
+# Subtest: D6d RENOVAÇÃO NO MEIO da migração: a migração percebe a versão nova, confere de novo e migra o token MAIS NOVO
+ok 314 - D6d RENOVAÇÃO NO MEIO da migração: a migração percebe a versão nova, confere de novo e migra o token MAIS NOVO
+  ---
+  duration_ms: 10.478387
+  type: 'test'
+  ...
+# Subtest: D7 FALHA NA CONFERÊNCIA DE INTEGRIDADE (refresh diferente / pacote de outra conta): não vira "migrada", segue na tabela
+ok 315 - D7 FALHA NA CONFERÊNCIA DE INTEGRIDADE (refresh diferente / pacote de outra conta): não vira "migrada", segue na tabela
+  ---
+  duration_ms: 2.409978
+  type: 'test'
+  ...
+# Subtest: D7b LEITURA OFICIAL não confirma (cofre muda de estado logo depois de marcar "migrada"): volta na hora para a tabela
+ok 316 - D7b LEITURA OFICIAL não confirma (cofre muda de estado logo depois de marcar "migrada"): volta na hora para a tabela
+  ---
+  duration_ms: 0.780858
+  type: 'test'
+  ...
+# Subtest: D7c AUDITORIA INDISPONÍVEL no início: não migra (nada no cofre)
+ok 317 - D7c AUDITORIA INDISPONÍVEL no início: não migra (nada no cofre)
+  ---
+  duration_ms: 0.568575
+  type: 'test'
+  ...
+# Subtest: D8 ISOLAMENTO ENTRE EMPRESAS: empresa ou apelido errados, conta fora do escopo e pacote de uma conta noutra
+ok 318 - D8 ISOLAMENTO ENTRE EMPRESAS: empresa ou apelido errados, conta fora do escopo e pacote de uma conta noutra
+  ---
+  duration_ms: 3.500794
+  type: 'test'
+  ...
+# Subtest: D9 PRESERVAÇÃO DAS CONEXÕES: durante e depois do piloto, renovação/OAuth das contas da TMP10 seguem como no legado
+ok 319 - D9 PRESERVAÇÃO DAS CONEXÕES: durante e depois do piloto, renovação/OAuth das contas da TMP10 seguem como no legado
+  ---
+  duration_ms: 1.330731
+  type: 'test'
+  ...
+# Subtest: D9b COFRE RECUSA gravação DEPOIS da migração: a conta volta a ler da tabela (que tem o token novo) — nada se perde
+ok 320 - D9b COFRE RECUSA gravação DEPOIS da migração: a conta volta a ler da tabela (que tem o token novo) — nada se perde
+  ---
+  duration_ms: 0.913279
+  type: 'test'
+  ...
+# Subtest: REVERSÃO: conta migrada volta a ler da tabela na hora; reverter de novo é recusado
+ok 321 - REVERSÃO: conta migrada volta a ler da tabela na hora; reverter de novo é recusado
+  ---
+  duration_ms: 1.078872
+  type: 'test'
+  ...
+# Subtest: RECUPERAÇÃO: tabela recusou o token novo (cofre mais novo) → a reversão traz o token do cofre para a tabela antes
+ok 322 - RECUPERAÇÃO: tabela recusou o token novo (cofre mais novo) → a reversão traz o token do cofre para a tabela antes
+  ---
+  duration_ms: 1.282401
+  type: 'test'
+  ...
+# Subtest: R1 COFRE E CONTROLE FALHAM JUNTOS (situação fica "migrada", cofre VELHO): a reversão NÃO copia o cofre velho por cima da tabela nova
+ok 323 - R1 COFRE E CONTROLE FALHAM JUNTOS (situação fica "migrada", cofre VELHO): a reversão NÃO copia o cofre velho por cima da tabela nova
+  ---
+  duration_ms: 1.136549
+  type: 'test'
+  ...
+# Subtest: REVERSÃO AMBÍGUA (credenciais diferentes e validades iguais): recusa e não altera nada
+ok 324 - REVERSÃO AMBÍGUA (credenciais diferentes e validades iguais): recusa e não altera nada
+  ---
+  duration_ms: 3.231706
+  type: 'test'
+  ...
+# Subtest: REMIGRAÇÃO com linha VELHA no cofre (depois de uma reversão): a linha velha nunca é usada e é realinhada pela tabela
+ok 325 - REMIGRAÇÃO com linha VELHA no cofre (depois de uma reversão): a linha velha nunca é usada e é realinhada pela tabela
+  ---
+  duration_ms: 1.552222
+  type: 'test'
+  ...
+# Subtest: R8 CHAVE PERDIDA/TROCADA: conta migrada passa a ler da tabela (duplo), reverte sem bloquear e remigra com a chave nova
+ok 326 - R8 CHAVE PERDIDA/TROCADA: conta migrada passa a ler da tabela (duplo), reverte sem bloquear e remigra com a chave nova
+  ---
+  duration_ms: 3.269183
+  type: 'test'
+  ...
+# Subtest: PRÉ-VERIFICAÇÃO: "todas" não é aceito na migração conta por conta; cofre pendente/reconectar bloqueia
+ok 327 - PRÉ-VERIFICAÇÃO: "todas" não é aceito na migração conta por conta; cofre pendente/reconectar bloqueia
+  ---
+  duration_ms: 0.328437
+  type: 'test'
+  ...
+# Subtest: AUDITORIA: limpar() remove qualquer token que escape para detalhes ou mensagens
+ok 328 - AUDITORIA: limpar() remove qualquer token que escape para detalhes ou mensagens
+  ---
+  duration_ms: 0.143446
+  type: 'test'
+  ...
+# Subtest: R0 — preparação: anúncios e desconto. NENHUM PIN e NENHUMA permissão cadastrada para pedir/confirmar
+ok 329 - R0 — preparação: anúncios e desconto. NENHUM PIN e NENHUMA permissão cadastrada para pedir/confirmar
+  ---
+  duration_ms: 168.365097
+  type: 'test'
+  ...
+# Subtest: R1 — modo padrão SIMULAÇÃO: confirmar não envia nada; a tela avisa
+ok 330 - R1 — modo padrão SIMULAÇÃO: confirmar não envia nada; a tela avisa
+  ---
+  duration_ms: 28.701374
+  type: 'test'
+  ...
+# Subtest: R2 — modo "ativo" (configuração única do admin na Central): só para "Ativar promoções"
+ok 331 - R2 — modo "ativo" (configuração única do admin na Central): só para "Ativar promoções"
+  ---
+  duration_ms: 125.129152
+  type: 'test'
+  ...
+# Subtest: R3 — FLUXO NORMAL real: preparar → confirmar (um clique, sem PIN, sem 2ª pessoa) → envia cada anúncio UMA vez → PARCIAL (1 recusado pelo ML)
+ok 332 - R3 — FLUXO NORMAL real: preparar → confirmar (um clique, sem PIN, sem 2ª pessoa) → envia cada anúncio UMA vez → PARCIAL (1 recusado pelo ML)
+  ---
+  duration_ms: 31.071334
+  type: 'test'
+  ...
+# Subtest: R4 — ALERTA DE PREJUÍZO: mostra valores e motivo; sem confirmar o prejuízo NADA é enviado; confirmado → envia
+ok 333 - R4 — ALERTA DE PREJUÍZO: mostra valores e motivo; sem confirmar o prejuízo NADA é enviado; confirmado → envia
+  ---
+  duration_ms: 23.589932
+  type: 'test'
+  ...
+# Subtest: R5 — BLOQUEIO pelo limite: acima do limite POR ANÚNCIO fica fora sempre; acima do limite DO LOTE a confirmação é recusada (mesmo aceitando o prejuízo)
+ok 334 - R5 — BLOQUEIO pelo limite: acima do limite POR ANÚNCIO fica fora sempre; acima do limite DO LOTE a confirmação é recusada (mesmo aceitando o prejuízo)
+  ---
+  duration_ms: 21.726406
+  type: 'test'
+  ...
+# Subtest: R6 — NADA é enviado sem confirmação explícita: lote pronto parado, corpo sem "confirmar", impressão digital errada
+ok 335 - R6 — NADA é enviado sem confirmação explícita: lote pronto parado, corpo sem "confirmar", impressão digital errada
+  ---
+  duration_ms: 319.978295
+  type: 'test'
+  ...
+# Subtest: R7 — FUNCIONÁRIO com a permissão de ativar confirma sozinho (sem PIN e sem aprovador)
+ok 336 - R7 — FUNCIONÁRIO com a permissão de ativar confirma sozinho (sem PIN e sem aprovador)
+  ---
+  duration_ms: 55.258847
+  type: 'test'
+  ...
+# Subtest: R8 — PAUSAR no meio do envio: para antes do próximo anúncio, o resto fica pendente; RETOMAR termina sem duplicar
+ok 337 - R8 — PAUSAR no meio do envio: para antes do próximo anúncio, o resto fica pendente; RETOMAR termina sem duplicar
+  ---
+  duration_ms: 1953.891023
+  type: 'test'
+  ...
+# Subtest: R9 — servidor SEM permissão de execução real: modo ativo, confirmação aceita mas nada é enviado (pedido encerrado)
+ok 338 - R9 — servidor SEM permissão de execução real: modo ativo, confirmação aceita mas nada é enviado (pedido encerrado)
+  ---
+  duration_ms: 12.252785
+  type: 'test'
+  ...
+# Subtest: R10 — retomada depois de queda do servidor: não reenvia o que já está no ML
+ok 339 - R10 — retomada depois de queda do servidor: não reenvia o que já está no ML
+  ---
+  duration_ms: 12.901418
+  type: 'test'
+  ...
+# Subtest: V7-A — anúncio com 409 do ML na conferência SAI do lote; os outros seguem e são enviados (antes travava o lote inteiro)
+ok 340 - V7-A — anúncio com 409 do ML na conferência SAI do lote; os outros seguem e são enviados (antes travava o lote inteiro)
+  ---
+  duration_ms: 15.826379
+  type: 'test'
+  ...
+# Subtest: V7-B — falha GERAL do ML (5xx) na conferência continua sem enviar nada e sem cancelar o lote
+ok 341 - V7-B — falha GERAL do ML (5xx) na conferência continua sem enviar nada e sem cancelar o lote
+  ---
+  duration_ms: 1514.210874
+  type: 'test'
+  ...
+# Subtest: V7-C — recusa do ML por credibilidade vira mensagem clara no anúncio
+ok 342 - V7-C — recusa do ML por credibilidade vira mensagem clara no anúncio
+  ---
+  duration_ms: 17.263123
+  type: 'test'
+  ...
+# Subtest: R11 — página: entrada direta pelo ERP; sem "digite ASSUMO O PREJUIZO"; envio só pelo botão Confirmar
+ok 343 - R11 — página: entrada direta pelo ERP; sem "digite ASSUMO O PREJUIZO"; envio só pelo botão Confirmar
+  ---
+  duration_ms: 2.102348
+  type: 'test'
+  ...
+# Subtest: 1 — margem 15% com mínima 10%: APROVADO
+ok 344 - 1 — margem 15% com mínima 10%: APROVADO
+  ---
+  duration_ms: 1.7116
+  type: 'test'
+  ...
+# Subtest: 2 — margem 6,6% com mínima 10%: BLOQUEADO, com o motivo
+ok 345 - 2 — margem 6,6% com mínima 10%: BLOQUEADO, com o motivo
+  ---
+  duration_ms: 0.303083
+  type: 'test'
+  ...
+# Subtest: 3 — margem EXATAMENTE 10% com mínima 10%: APROVADO (regra: margem ≥ mínima)
+ok 346 - 3 — margem EXATAMENTE 10% com mínima 10%: APROVADO (regra: margem ≥ mínima)
+  ---
+  duration_ms: 0.107545
+  type: 'test'
+  ...
+# Subtest: 4 — sem custo (zero, vazio, negativo ou sem produto vinculado): BLOQUEADO "custo do produto não cadastrado"; nunca estimado
+ok 347 - 4 — sem custo (zero, vazio, negativo ou sem produto vinculado): BLOQUEADO "custo do produto não cadastrado"; nunca estimado
+  ---
+  duration_ms: 0.325589
+  type: 'test'
+  ...
+# Subtest: autorização de prejuízo NÃO libera a margem mínima; sem mínima configurada, continua valendo como antes
+ok 348 - autorização de prejuízo NÃO libera a margem mínima; sem mínima configurada, continua valendo como antes
+  ---
+  duration_ms: 0.152389
+  type: 'test'
+  ...
+# Subtest: recalcular com custos atuais usa a MESMA fórmula (sem divergência tela × servidor)
+ok 349 - recalcular com custos atuais usa a MESMA fórmula (sem divergência tela × servidor)
+  ---
+  duration_ms: 0.188894
+  type: 'test'
+  ...
+# Subtest: preparação: sincroniza a conta (SEM cadastrar PIN e SEM permissões pela Central), mínima 10% e desconto 10%
+ok 350 - preparação: sincroniza a conta (SEM cadastrar PIN e SEM permissões pela Central), mínima 10% e desconto 10%
+  ---
+  duration_ms: 69.873234
+  type: 'test'
+  ...
+# Subtest: 1–4 no SERVIDOR (cálculo da tela): aprovado/bloqueado e motivo vêm do servidor
+ok 351 - 1–4 no SERVIDOR (cálculo da tela): aprovado/bloqueado e motivo vêm do servidor
+  ---
+  duration_ms: 8.909676
+  type: 'test'
+  ...
+# Subtest: validação já na SELEÇÃO: o servidor informa quantos selecionados estão sem custo (a seleção é mantida)
+ok 352 - validação já na SELEÇÃO: o servidor informa quantos selecionados estão sem custo (a seleção é mantida)
+  ---
+  duration_ms: 4.982747
+  type: 'test'
+  ...
+# Subtest: 5 — selecionado INDIVIDUALMENTE abaixo da margem: bloqueado no lote
+ok 353 - 5 — selecionado INDIVIDUALMENTE abaixo da margem: bloqueado no lote
+  ---
+  duration_ms: 10.086895
+  type: 'test'
+  ...
+# Subtest: 6 e 10 — selecionado POR PÁGINA: lote misto, válidos aprovados e inválidos bloqueados com motivo
+ok 354 - 6 e 10 — selecionado POR PÁGINA: lote misto, válidos aprovados e inválidos bloqueados com motivo
+  ---
+  duration_ms: 17.631359
+  type: 'test'
+  ...
+# Subtest: 7 — seleção EM MASSA (todos do filtro): todos os abaixo da margem e sem custo bloqueados
+ok 355 - 7 — seleção EM MASSA (todos do filtro): todos os abaixo da margem e sem custo bloqueados
+  ---
+  duration_ms: 23.938997
+  type: 'test'
+  ...
+# Subtest: 8 — dados alterados no navegador não contornam a regra: o servidor ignora e recalcula
+ok 356 - 8 — dados alterados no navegador não contornam a regra: o servidor ignora e recalcula
+  ---
+  duration_ms: 11.281921
+  type: 'test'
+  ...
+# Subtest: 9a — PREÇO mudou no ML depois da seleção: o lote usa o preço ATUAL e revalida
+ok 357 - 9a — PREÇO mudou no ML depois da seleção: o lote usa o preço ATUAL e revalida
+  ---
+  duration_ms: 6.611657
+  type: 'test'
+  ...
+# Subtest: 9b — CUSTO mudou depois de preparar: a revalidação final no servidor recusa o envio, cancela o lote e mantém a seleção
+ok 358 - 9b — CUSTO mudou depois de preparar: a revalidação final no servidor recusa o envio, cancela o lote e mantém a seleção
+  ---
+  duration_ms: 21.830898
+  type: 'test'
+  ...
+# Subtest: 9c — MARGEM MÍNIMA mudou depois de preparar: envio recusado até preparar de novo
+ok 359 - 9c — MARGEM MÍNIMA mudou depois de preparar: envio recusado até preparar de novo
+  ---
+  duration_ms: 12.869725
+  type: 'test'
+  ...
+# Subtest: 11 e 12 — sem duplicar lote nem pedido; confirmação SEM PIN e SEM segunda pessoa; modo simulação → SIMULADO
+ok 360 - 11 e 12 — sem duplicar lote nem pedido; confirmação SEM PIN e SEM segunda pessoa; modo simulação → SIMULADO
+  ---
+  duration_ms: 16.905462
+  type: 'test'
+  ...
+# Subtest: defesa em profundidade: item bloqueado gravado direto no banco é recusado pela prévia da Central e pelo executor
+ok 361 - defesa em profundidade: item bloqueado gravado direto no banco é recusado pela prévia da Central e pelo executor
+  ---
+  duration_ms: 5.615628
+  type: 'test'
+  ...
+# Subtest: 9d — PREÇO mudou no ML entre a preparação e o envio (ainda atende): recalcula, informa e cancela para aprovar os números reais
+ok 362 - 9d — PREÇO mudou no ML entre a preparação e o envio (ainda atende): recalcula, informa e cancela para aprovar os números reais
+  ---
+  duration_ms: 9.796618
+  type: 'test'
+  ...
+# Subtest: 9e — PREÇO caiu até o promocional: deixa de atender
+ok 363 - 9e — PREÇO caiu até o promocional: deixa de atender
+  ---
+  duration_ms: 13.498807
+  type: 'test'
+  ...
+# Subtest: 9f — STATUS mudou (anúncio pausado no ML): deixa de atender, inelegível
+ok 364 - 9f — STATUS mudou (anúncio pausado no ML): deixa de atender, inelegível
+  ---
+  duration_ms: 12.681317
+  type: 'test'
+  ...
+# Subtest: 9g — FRETE mudou (passou a ter frete grátis pago pela loja): recalcula lucro e margem e bloqueia pela margem mínima
+ok 365 - 9g — FRETE mudou (passou a ter frete grátis pago pela loja): recalcula lucro e margem e bloqueia pela margem mínima
+  ---
+  duration_ms: 9.0051
+  type: 'test'
+  ...
+# Subtest: 9h — CAMPANHA ativada no ML no intervalo: deixa de atender (conflito)
+ok 366 - 9h — CAMPANHA ativada no ML no intervalo: deixa de atender (conflito)
+  ---
+  duration_ms: 10.636331
+  type: 'test'
+  ...
+# Subtest: 9i — ML fora do ar na hora do envio: nada vai para a Central e o lote NÃO é cancelado
+ok 367 - 9i — ML fora do ar na hora do envio: nada vai para a Central e o lote NÃO é cancelado
+  ---
+  duration_ms: 1517.045726
+  type: 'test'
+  ...
+# Subtest: S1 — anúncio em campanha COM convite para outra campanha continua INELEGÍVEL (campanha ML, compartilhado, vendedor)
+ok 368 - S1 — anúncio em campanha COM convite para outra campanha continua INELEGÍVEL (campanha ML, compartilhado, vendedor)
+  ---
+  duration_ms: 11.146364
+  type: 'test'
+  ...
+# Subtest: S2 — "Selecionar só elegíveis" marca SOMENTE aprovados (nenhum em campanha, sem custo ou abaixo da margem)
+ok 369 - S2 — "Selecionar só elegíveis" marca SOMENTE aprovados (nenhum em campanha, sem custo ou abaixo da margem)
+  ---
+  duration_ms: 14.444788
+  type: 'test'
+  ...
+# Subtest: S3 — seleção GERAL (todos do filtro) e "sem promoção": só aprovados; os já marcados à mão são preservados
+ok 370 - S3 — seleção GERAL (todos do filtro) e "sem promoção": só aprovados; os já marcados à mão são preservados
+  ---
+  duration_ms: 19.30893
+  type: 'test'
+  ...
+# Subtest: S4 — seleção por PÁGINA: só aprovados da página; bloqueados (campanha, compartilhado, vendedor) ficam de fora
+ok 371 - S4 — seleção por PÁGINA: só aprovados da página; bloqueados (campanha, compartilhado, vendedor) ficam de fora
+  ---
+  duration_ms: 3.574815
+  type: 'test'
+  ...
+# Subtest: S5 — seleção INDIVIDUAL pode marcar bloqueado, mas ele NÃO entra no lote
+ok 372 - S5 — seleção INDIVIDUAL pode marcar bloqueado, mas ele NÃO entra no lote
+  ---
+  duration_ms: 6.633184
+  type: 'test'
+  ...
+# Subtest: S6 — sem desconto geral definido, a seleção automática não marca nada e avisa
+ok 373 - S6 — sem desconto geral definido, a seleção automática não marca nada e avisa
+  ---
+  duration_ms: 5.618095
+  type: 'test'
+  ...
+# Subtest: E0 — estoque disponível: só available_quantity; ausente/inválido = sem informação (null)
+ok 374 - E0 — estoque disponível: só available_quantity; ausente/inválido = sem informação (null)
+  ---
+  duration_ms: 0.168916
+  type: 'test'
+  ...
+# Subtest: E1 — sincronização grava o estoque disponível certo: positivo, zero e sem informação
+ok 375 - E1 — sincronização grava o estoque disponível certo: positivo, zero e sem informação
+  ---
+  duration_ms: 8.54734
+  type: 'test'
+  ...
+# Subtest: E2 — pesquisa com estoque / sem estoque em TODAS as páginas; sem informação não entra em nenhum dos dois
+ok 376 - E2 — pesquisa com estoque / sem estoque em TODAS as páginas; sem informação não entra em nenhum dos dois
+  ---
+  duration_ms: 30.918507
+  type: 'test'
+  ...
+# Subtest: E3 — "Selecionar só elegíveis" + com estoque: só APROVADOS com estoque > 0
+ok 377 - E3 — "Selecionar só elegíveis" + com estoque: só APROVADOS com estoque > 0
+  ---
+  duration_ms: 9.352585
+  type: 'test'
+  ...
+# Subtest: E4 — sem estoque + margem mínima + campanha: seleção GERAL marca só os aprovados e conta os motivos
+ok 378 - E4 — sem estoque + margem mínima + campanha: seleção GERAL marca só os aprovados e conta os motivos
+  ---
+  duration_ms: 5.482155
+  type: 'test'
+  ...
+# Subtest: E5 — seleção por PÁGINA com o filtro de estoque: só aprovados da página filtrada
+ok 379 - E5 — seleção por PÁGINA com o filtro de estoque: só aprovados da página filtrada
+  ---
+  duration_ms: 9.347667
+  type: 'test'
+  ...
+# Subtest: R1 — faixa de preço, estoque a reservar, janela de horário
+ok 380 - R1 — faixa de preço, estoque a reservar, janela de horário
+  ---
+  duration_ms: 14.835152
+  type: 'test'
+  ...
+# Subtest: R2 — cálculo no preço da oferta (mesma fórmula da Central)
+ok 381 - R2 — cálculo no preço da oferta (mesma fórmula da Central)
+  ---
+  duration_ms: 0.568517
+  type: 'test'
+  ...
+# Subtest: R3 — SIMULAÇÃO: só entra quem dá lucro com margem ≥ 10%; nada vai ao ML; simulação registrada uma vez
+ok 382 - R3 — SIMULAÇÃO: só entra quem dá lucro com margem ≥ 10%; nada vai ao ML; simulação registrada uma vez
+  ---
+  duration_ms: 5.544043
+  type: 'test'
+  ...
+# Subtest: R4 — ENVIO REAL: corpo da API correto, maior lucro primeiro, não reenvia na rodada seguinte
+ok 383 - R4 — ENVIO REAL: corpo da API correto, maior lucro primeiro, não reenvia na rodada seguinte
+  ---
+  duration_ms: 1.498847
+  type: 'test'
+  ...
+# Subtest: R5 — limites: por rodada e por dia
+ok 384 - R5 — limites: por rodada e por dia
+  ---
+  duration_ms: 1.228779
+  type: 'test'
+  ...
+# Subtest: R6 — recusa do ML e erro incerto ficam registrados; erro incerto não é reenviado às cegas
+ok 385 - R6 — recusa do ML e erro incerto ficam registrados; erro incerto não é reenviado às cegas
+  ---
+  duration_ms: 1.827612
+  type: 'test'
+  ...
+# Subtest: R7 — configuração: validação, pausa e automático só nas contas ligadas, no horário
+ok 386 - R7 — configuração: validação, pausa e automático só nas contas ligadas, no horário
+  ---
+  duration_ms: 2.656862
+  type: 'test'
+  ...
+# Subtest: R8 — só avaliar nunca envia, mesmo com o envio real ligado
+ok 387 - R8 — só avaliar nunca envia, mesmo com o envio real ligado
+  ---
+  duration_ms: 0.384975
+  type: 'test'
+  ...
+# Subtest: arredonda o preço promocional PARA BAIXO: o caso do Sifão (R$ 158,10 a 5%) vira R$ 150,19 = 5,003%
+ok 388 - arredonda o preço promocional PARA BAIXO: o caso do Sifão (R$ 158,10 a 5%) vira R$ 150,19 = 5,003%
+  ---
+  duration_ms: 0.646626
+  type: 'test'
+  ...
+# Subtest: em 20 mil combinações o desconto REAL nunca fica abaixo do digitado e o preço não cai mais de 1 centavo
+ok 389 - em 20 mil combinações o desconto REAL nunca fica abaixo do digitado e o preço não cai mais de 1 centavo
+  ---
+  duration_ms: 5.811971
+  type: 'test'
+  ...
+# Subtest: faixa do ML: 5% a 79,99% calculam; 1%, 4,99% e 80% ficam bloqueados com motivo; 0% (preço de hoje) continua calculando
+ok 390 - faixa do ML: 5% a 79,99% calculam; 1%, 4,99% e 80% ficam bloqueados com motivo; 0% (preço de hoje) continua calculando
+  ---
+  duration_ms: 1.073195
+  type: 'test'
+  ...
+# Subtest: REGRA DA LOJA: sem variável configurada, NENHUM prejuízo passa — nem confirmado
+ok 391 - REGRA DA LOJA: sem variável configurada, NENHUM prejuízo passa — nem confirmado
+  ---
+  duration_ms: 0.45344
+  type: 'test'
+  ...
+# Subtest: mensagens do ML em português claro (mantendo o texto original)
+ok 392 - mensagens do ML em português claro (mantendo o texto original)
+  ---
+  duration_ms: 0.311623
+  type: 'test'
+  ...
+# Subtest: cálculo: conta exata — preço 100, 10% → lucro R$ 20,30 e margem 22,56% (todos os custos, sem duplicar)
+ok 393 - cálculo: conta exata — preço 100, 10% → lucro R$ 20,30 e margem 22,56% (todos os custos, sem duplicar)
+  ---
+  duration_ms: 1.010634
+  type: 'test'
+  ...
+# Subtest: cálculo: aporte do Mercado Livre entra como receita (não é descontado do lucro da loja)
+ok 394 - cálculo: aporte do Mercado Livre entra como receita (não é descontado do lucro da loja)
+  ---
+  duration_ms: 0.151068
+  type: 'test'
+  ...
+# Subtest: cálculo: dado faltando → indisponível, sem lucro "definitivo" (imposto, custo, comissão, frete)
+ok 395 - cálculo: dado faltando → indisponível, sem lucro "definitivo" (imposto, custo, comissão, frete)
+  ---
+  duration_ms: 0.263498
+  type: 'test'
+  ...
+# Subtest: cálculo: cores — prejuízo, abaixo da margem mínima e lucro; tarifa lida da resposta oficial
+ok 396 - cálculo: cores — prejuízo, abaixo da margem mínima e lucro; tarifa lida da resposta oficial
+  ---
+  duration_ms: 0.890049
+  type: 'test'
+  ...
+# Subtest: classificação: distingue sem promoção, desconto próprio, campanha, benefício do ML, compartilhado, convite e encerrada
+ok 397 - classificação: distingue sem promoção, desconto próprio, campanha, benefício do ML, compartilhado, convite e encerrada
+  ---
+  duration_ms: 0.52969
+  type: 'test'
+  ...
+# Subtest: página /promocoes sem dados; rotas exigem sessão; vendedor externo não entra; Shopee aparece como não suportada
+ok 398 - página /promocoes sem dados; rotas exigem sessão; vendedor externo não entra; Shopee aparece como não suportada
+  ---
+  duration_ms: 37.721755
+  type: 'test'
+  ...
+# Subtest: TESTE 1 — Pesquisa: sincroniza pela API, pesquisa, separa sem promoção / promovidos / campanhas / elegíveis
+ok 399 - TESTE 1 — Pesquisa: sincroniza pela API, pesquisa, separa sem promoção / promovidos / campanhas / elegíveis
+  ---
+  duration_ms: 194.613195
+  type: 'test'
+  ...
+# Subtest: TESTE 2 — Seleção automática (filtro e página) só acrescenta APROVADOS; individual pode marcar bloqueado; remover/limpar continuam
+ok 400 - TESTE 2 — Seleção automática (filtro e página) só acrescenta APROVADOS; individual pode marcar bloqueado; remover/limpar continuam
+  ---
+  duration_ms: 95.249502
+  type: 'test'
+  ...
+# Subtest: TESTE 3 — Desconto geral: 50 produtos a 10%, todos recebem o geral
+ok 401 - TESTE 3 — Desconto geral: 50 produtos a 10%, todos recebem o geral
+  ---
+  duration_ms: 9.493202
+  type: 'test'
+  ...
+# Subtest: TESTE 4 — Desconto individual: um a 20%, outro a 5%, os demais continuam em 10%; trocar o geral pede confirmação
+ok 402 - TESTE 4 — Desconto individual: um a 20%, outro a 5%, os demais continuam em 10%; trocar o geral pede confirmação
+  ---
+  duration_ms: 17.878094
+  type: 'test'
+  ...
+# Subtest: TESTE 5 — Cálculo financeiro no servidor: custo, comissão, taxas, frete, embalagem, impostos, lucro e margem
+ok 403 - TESTE 5 — Cálculo financeiro no servidor: custo, comissão, taxas, frete, embalagem, impostos, lucro e margem
+  ---
+  duration_ms: 4.534978
+  type: 'test'
+  ...
+# Subtest: TESTE 6 — Prejuízo: alerta na linha, corrige no próprio campo, autorização consciente registrada
+ok 404 - TESTE 6 — Prejuízo: alerta na linha, corrige no próprio campo, autorização consciente registrada
+  ---
+  duration_ms: 19.529972
+  type: 'test'
+  ...
+# Subtest: TESTE 7 — ATIVAR: revalida, limite de prejuízo, ALERTA com valores, confirmação EXPLÍCITA sem PIN e sem 2ª pessoa; SIMULADO (nada vai ao ML)
+ok 405 - TESTE 7 — ATIVAR: revalida, limite de prejuízo, ALERTA com valores, confirmação EXPLÍCITA sem PIN e sem 2ª pessoa; SIMULADO (nada vai ao ML)
+  ---
+  duration_ms: 48.705985
+  type: 'test'
+  ...
+# Subtest: TESTE 7b/8 — Executor (envio real, NÃO ligado a rota): ativa, grava a resposta, falha isolada, retomada sem duplicar
+ok 406 - TESTE 7b/8 — Executor (envio real, NÃO ligado a rota): ativa, grava a resposta, falha isolada, retomada sem duplicar
+  ---
+  duration_ms: 2.236186
+  type: 'test'
+  ...
+# Subtest: TESTE 9 — Isolamento: cada conta só nos próprios anúncios; tokens nunca saem; empresa B não vê nada de A
+ok 407 - TESTE 9 — Isolamento: cada conta só nos próprios anúncios; tokens nunca saem; empresa B não vê nada de A
+  ---
+  duration_ms: 18.522188
+  type: 'test'
+  ...
+# Subtest: desligada: sem PROMOCOES_HABILITADO as rotas respondem 503 sem tocar em nada
+ok 408 - desligada: sem PROMOCOES_HABILITADO as rotas respondem 503 sem tocar em nada
+  ---
+  duration_ms: 1.987132
+  type: 'test'
+  ...
+# Subtest: 1-3 — ATIVO, TRIAL válido e EM TOLERÂNCIA: login permitido (backend informa e a verificação diária não suspende)
+ok 409 - 1-3 — ATIVO, TRIAL válido e EM TOLERÂNCIA: login permitido (backend informa e a verificação diária não suspende)
+  ---
+  duration_ms: 20.159711
+  type: 'test'
+  ...
+# Subtest: 4 — BLOQUEADO por inadimplência: login bloqueado (6º dia → bloqueio automático + suspensão; já bloqueada → suspensão reaplicada)
+ok 410 - 4 — BLOQUEADO por inadimplência: login bloqueado (6º dia → bloqueio automático + suspensão; já bloqueada → suspensão reaplicada)
+  ---
+  duration_ms: 4.359395
+  type: 'test'
+  ...
+# Subtest: 5 — BLOQUEADO por inadimplência + pagamento → volta para ATIVO e o login é liberado
+ok 411 - 5 — BLOQUEADO por inadimplência + pagamento → volta para ATIVO e o login é liberado
+  ---
+  duration_ms: 8.077271
+  type: 'test'
+  ...
+# Subtest: 6 — BLOQUEADO manualmente + pagamento → continua BLOQUEADO (manual)
+ok 412 - 6 — BLOQUEADO manualmente + pagamento → continua BLOQUEADO (manual)
+  ---
+  duration_ms: 3.046072
+  type: 'test'
+  ...
+# Subtest: 7 — BLOQUEADO manualmente + botão ATIVAR → ATIVO, origem e data limpas, login liberado
+ok 413 - 7 — BLOQUEADO manualmente + botão ATIVAR → ATIVO, origem e data limpas, login liberado
+  ---
+  duration_ms: 2.909236
+  type: 'test'
+  ...
+# Subtest: 8 — INATIVO: login bloqueado (a verificação suspende os usuários SEM mudar a empresa no banco; mudar para inativo pelo painel também suspende)
+ok 414 - 8 — INATIVO: login bloqueado (a verificação suspende os usuários SEM mudar a empresa no banco; mudar para inativo pelo painel também suspende)
+  ---
+  duration_ms: 7.485721
+  type: 'test'
+  ...
+# Subtest: 9 — INATIVO + pagamento → continua INATIVO e o login continua suspenso
+ok 415 - 9 — INATIVO + pagamento → continua INATIVO e o login continua suspenso
+  ---
+  duration_ms: 8.482807
+  type: 'test'
+  ...
+# Subtest: 10 — CANCELADO: login bloqueado (verificação e mudança pelo painel)
+ok 416 - 10 — CANCELADO: login bloqueado (verificação e mudança pelo painel)
+  ---
+  duration_ms: 5.889088
+  type: 'test'
+  ...
+# Subtest: 11 — CANCELADO + pagamento → continua CANCELADO; só o Super Admin reativa (Ativar ou mudar o status)
+ok 417 - 11 — CANCELADO + pagamento → continua CANCELADO; só o Super Admin reativa (Ativar ou mudar o status)
+  ---
+  duration_ms: 5.144596
+  type: 'test'
+  ...
+# Subtest: 12 — geração de faturas: BLOQUEADO continua gerando; CANCELADO e INATIVO não geram; histórico intacto
+ok 418 - 12 — geração de faturas: BLOQUEADO continua gerando; CANCELADO e INATIVO não geram; histórico intacto
+  ---
+  duration_ms: 4.946868
+  type: 'test'
+  ...
+# Subtest: 12b — geração manual (rota de manutenção) também não cria fatura para empresa CANCELADA; para bloqueada cria
+ok 419 - 12b — geração manual (rota de manutenção) também não cria fatura para empresa CANCELADA; para bloqueada cria
+  ---
+  duration_ms: 5.797253
+  type: 'test'
+  ...
+# Subtest: 13 — fatura já paga não pode ser paga novamente
+ok 420 - 13 — fatura já paga não pode ser paga novamente
+  ---
+  duration_ms: 3.313454
+  type: 'test'
+  ...
+# Subtest: 15 — nenhum dado é apagado pelo bloqueio, desbloqueio, inativação ou pagamento
+ok 421 - 15 — nenhum dado é apagado pelo bloqueio, desbloqueio, inativação ou pagamento
+  ---
+  duration_ms: 6.450892
+  type: 'test'
+  ...
+# Subtest: ROTINAS — cron: o 2º e o 3º disparo com a rotina rodando são PULADOS (aviso); depois que termina, roda de novo
+ok 422 - ROTINAS — cron: o 2º e o 3º disparo com a rotina rodando são PULADOS (aviso); depois que termina, roda de novo
+  ---
+  duration_ms: 121.803315
+  type: 'test'
+  ...
+# Subtest: ROTINAS — disparo MANUAL com a rotina rodando ESPERA a execução em andamento (não inicia outra) e recebe o resultado dela
+ok 423 - ROTINAS — disparo MANUAL com a rotina rodando ESPERA a execução em andamento (não inicia outra) e recebe o resultado dela
+  ---
+  duration_ms: 100.614086
+  type: 'test'
+  ...
+# Subtest: ROTINAS — ERRO libera a trava (cron e manual), inclusive erro lançado na hora (função não-async); o erro vai para o log
+ok 424 - ROTINAS — ERRO libera a trava (cron e manual), inclusive erro lançado na hora (função não-async); o erro vai para o log
+  ---
+  duration_ms: 1.215092
+  type: 'test'
+  ...
+# Subtest: ROTINAS — PRESA por mais de 15 min (simulados) e que NÃO atende o cancelamento: NENHUMA 2ª execução; cancelamento pedido; erro no log a cada disparo; só libera quando ela realmente termina
+ok 425 - ROTINAS — PRESA por mais de 15 min (simulados) e que NÃO atende o cancelamento: NENHUMA 2ª execução; cancelamento pedido; erro no log a cada disparo; só libera quando ela realmente termina
+  ---
+  duration_ms: 21.910936
+  type: 'test'
+  ...
+# Subtest: ROTINAS — CANCELAMENTO real: rotina que atende o AbortSignal para no limite, libera a trava e o próximo disparo roda; o manual que esperava recebe { cancelada: true }
+ok 426 - ROTINAS — CANCELAMENTO real: rotina que atende o AbortSignal para no limite, libera a trava e o próximo disparo roda; o manual que esperava recebe { cancelada: true }
+  ---
+  duration_ms: 5.149217
+  type: 'test'
+  ...
+# Subtest: ROTINAS — cancelamento NUNCA interrompe um trecho que não pode ser dividido (gravar pedido + baixar estoque): a rotina termina o trecho e para no próximo ponto seguro
+ok 427 - ROTINAS — cancelamento NUNCA interrompe um trecho que não pode ser dividido (gravar pedido + baixar estoque): a rotina termina o trecho e para no próximo ponto seguro
+  ---
+  duration_ms: 6.18257
+  type: 'test'
+  ...
+# Subtest: ROTINAS — rotinas DIFERENTES continuam independentes (como antes); o temporizador de limite é desligado quando a rotina termina
+ok 428 - ROTINAS — rotinas DIFERENTES continuam independentes (como antes); o temporizador de limite é desligado quando a rotina termina
+  ---
+  duration_ms: 46.25801
+  type: 'test'
+  ...
+# Subtest: app2 desligado: link e callback recusados; sync/renovação ignoram a loja do app2; a principal segue normal
+ok 429 - app2 desligado: link e callback recusados; sync/renovação ignoram a loja do app2; a principal segue normal
+  ---
+  duration_ms: 34.090244
+  type: 'test'
+  ...
+# Subtest: apps: conta sem a coluna (como hoje) = app PRINCIPAL com assinatura IDÊNTICA à de antes
+ok 430 - apps: conta sem a coluna (como hoje) = app PRINCIPAL com assinatura IDÊNTICA à de antes
+  ---
+  duration_ms: 1.575525
+  type: 'test'
+  ...
+# Subtest: link: a loja principal continua com o link de sempre; a conta do app2 recebe o link do app2
+ok 431 - link: a loja principal continua com o link de sempre; a conta do app2 recebe o link do app2
+  ---
+  duration_ms: 27.298125
+  type: 'test'
+  ...
+# Subtest: callback app2: troca o code COM AS CREDENCIAIS DO APP2 e grava só na conta nova; a principal fica idêntica
+ok 432 - callback app2: troca o code COM AS CREDENCIAIS DO APP2 e grava só na conta nova; a principal fica idêntica
+  ---
+  duration_ms: 6.142409
+  type: 'test'
+  ...
+# Subtest: callback app2: TRAVAS — nenhuma delas grava nada nem chama a Shopee
+ok 433 - callback app2: TRAVAS — nenhuma delas grava nada nem chama a Shopee
+  ---
+  duration_ms: 14.397316
+  type: 'test'
+  ...
+# Subtest: callback do app PRINCIPAL nunca grava na conta do app2
+ok 434 - callback do app PRINCIPAL nunca grava na conta do app2
+  ---
+  duration_ms: 2.248717
+  type: 'test'
+  ...
+# Subtest: renovação e chamadas: loja do app2 renova e lê com o app2; a principal continua com o app de sempre
+ok 435 - renovação e chamadas: loja do app2 renova e lê com o app2; a principal continua com o app de sempre
+  ---
+  duration_ms: 606.921002
+  type: 'test'
+  ...
+# Subtest: estoque: o cliente Shopee assina cada loja com o app dela (principal idêntico ao de antes)
+ok 436 - estoque: o cliente Shopee assina cada loja com o app dela (principal idêntico ao de antes)
+  ---
+  duration_ms: 1.766976
+  type: 'test'
+  ...
+# Subtest: rastreio: a loja do pedido é procurada DENTRO da empresa do pedido (mesmo apelido em outra empresa não vale)
+ok 437 - rastreio: a loja do pedido é procurada DENTRO da empresa do pedido (mesmo apelido em outra empresa não vale)
+  ---
+  duration_ms: 303.581881
+  type: 'test'
+  ...
+# Subtest: pedidos: cada loja é sincronizada com o SEU app e cada pedido fica com a SUA conta (sem mistura)
+ok 438 - pedidos: cada loja é sincronizada com o SEU app e cada pedido fica com a SUA conta (sem mistura)
+  ---
+  duration_ms: 4.842416
+  type: 'test'
+  ...
+# Subtest: T5 — sem token ou token inválido → 401 em todas as rotas
+ok 439 - T5 — sem token ou token inválido → 401 em todas as rotas
+  ---
+  duration_ms: 42.998627
+  type: 'test'
+  ...
+# Subtest: T6/T10 — cliente logado (admin de empresa) → 403 em todas as rotas; nada muda
+ok 440 - T6/T10 — cliente logado (admin de empresa) → 403 em todas as rotas; nada muda
+  ---
+  duration_ms: 14.104236
+  type: 'test'
+  ...
+# Subtest: separação: conta da lista que também é usuário de empresa (public.users) → 403
+ok 441 - separação: conta da lista que também é usuário de empresa (public.users) → 403
+  ---
+  duration_ms: 2.487219
+  type: 'test'
+  ...
+# Subtest: SUPERADMIN_AUTH_IDS: aceita vários ids, ignora valores inválidos; vazia → ninguém entra
+ok 442 - SUPERADMIN_AUTH_IDS: aceita vários ids, ignora valores inválidos; vazia → ninguém entra
+  ---
+  duration_ms: 1.043555
+  type: 'test'
+  ...
+# Subtest: T7 — Super Admin lista todas as empresas
+ok 443 - T7 — Super Admin lista todas as empresas
+  ---
+  duration_ms: 18.942764
+  type: 'test'
+  ...
+# Subtest: T8 — Super Admin cria empresa (só campos permitidos; status padrão trial)
+ok 444 - T8 — Super Admin cria empresa (só campos permitidos; status padrão trial)
+  ---
+  duration_ms: 5.565272
+  type: 'test'
+  ...
+# Subtest: T9 — Super Admin edita, ativa, bloqueia e confirma pagamento (status)
+ok 445 - T9 — Super Admin edita, ativa, bloqueia e confirma pagamento (status)
+  ---
+  duration_ms: 6.435252
+  type: 'test'
+  ...
+# Subtest: T14 — campos proibidos no PATCH são recusados e NADA é alterado
+ok 446 - T14 — campos proibidos no PATCH são recusados e NADA é alterado
+  ---
+  duration_ms: 6.356481
+  type: 'test'
+  ...
+# Subtest: T11 — faturas: lista, marca vencidas no servidor, enviada, paga (com validação)
+ok 447 - T11 — faturas: lista, marca vencidas no servidor, enviada, paga (com validação)
+  ---
+  duration_ms: 10.035547
+  type: 'test'
+  ...
+# Subtest: T12 — WhatsApp e Pix: lê, salva, cria a linha que falta; outras chaves bloqueadas
+ok 448 - T12 — WhatsApp e Pix: lê, salva, cria a linha que falta; outras chaves bloqueadas
+  ---
+  duration_ms: 5.189141
+  type: 'test'
+  ...
+# Subtest: T13 — ciclo atual pela rota do Super Admin (sem token de admin no navegador); rota antiga continua exigindo o token
+ok 449 - T13 — ciclo atual pela rota do Super Admin (sem token de admin no navegador); rota antiga continua exigindo o token
+  ---
+  duration_ms: 10.001969
+  type: 'test'
+  ...
+# Subtest: CORS: /api/superadmin/* só aceita o endereço do painel
+ok 450 - CORS: /api/superadmin/* só aceita o endereço do painel
+  ---
+  duration_ms: 2.337792
+  type: 'test'
+  ...
+# Subtest: T16 — nenhuma resposta da API contém chave secreta
+ok 451 - T16 — nenhuma resposta da API contém chave secreta
+  ---
+  duration_ms: 1.638284
+  type: 'test'
+  ...
+# Subtest: log diz que a testemunha está LIGADA, sem mostrar a chave
+ok 452 - log diz que a testemunha está LIGADA, sem mostrar a chave
+  ---
+  duration_ms: 0.6353
+  type: 'test'
+  ...
+# Subtest: rotas da testemunha exigem X-Admin-Token
+ok 453 - rotas da testemunha exigem X-Admin-Token
+  ---
+  duration_ms: 29.34082
+  type: 'test'
+  ...
+# Subtest: situação com token: responde por empresa, sem segredo
+ok 454 - situação com token: responde por empresa, sem segredo
+  ---
+  duration_ms: 3.644349
+  type: 'test'
+  ...
+# Subtest: confirmar com texto que não é recibo → 400; recibo adulterado → 409
+ok 455 - confirmar com texto que não é recibo → 400; recibo adulterado → 409
+  ---
+  duration_ms: 5.222888
+  type: 'test'
+  ...
+1..455
+# tests 455
+# suites 0
+# pass 455
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 16813.148316
