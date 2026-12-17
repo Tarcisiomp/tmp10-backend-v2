@@ -333,7 +333,10 @@ function criarRelampago({ sb, ml, servico, log = console.log, agora = () => Date
     if (error) {
       // índice único: outra rodada já está enviando/enviou este anúncio nesta oferta → não envia de novo
       if (error.code === '23505') return { estado: 'ja_na_oferta', mensagem: 'outra rodada já tratou este anúncio nesta oferta' }
-      throw falhaBanco(error, 'registrar a adesão')
+      // não registrou → NADA foi enviado ao ML; o anúncio fica como erro e a rodada segue com os outros
+      // (antes a rodada inteira parava sem guardar o resumo — visto em 17/12/2026 com as campanhas sem estoque)
+      log(`[RELAMPAGO] ${conta.nickname} ${a.item_id}: não foi possível registrar a adesão (${error.message}) — nada enviado`)
+      return { estado: 'erro', mensagem: `não foi possível registrar no banco (nada enviado ao ML): ${String(error.message || '').slice(0, 150)}` }
     }
     const id = Array.isArray(data) ? data[0] && data[0].id : data && data.id
     if (!real) return { estado: 'simulado', mensagem: 'SIMULAÇÃO: aprovado, nada enviado (envio real desligado no servidor)' }
