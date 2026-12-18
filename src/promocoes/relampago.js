@@ -220,6 +220,23 @@ function criarRelampago({ sb, ml, servico, log = console.log, agora = () => Date
     try { f = await freteDaLoja(conta, { item_id, frete_gratis: !!(vivo.shipping && vivo.shipping.free_shipping) }) } catch (e) { f = null }
     const k = calcularNoPreco({ precoOriginal: precoBase, precoFinal: preco, produto, impostoPct: imposto, tarifa: t, frete: f, aporteMarketplace: aporte, margemMinimaPct: num(cfg.margem_minima) })
     r.calculo = { ...k, tipo, frete_origem: f && f.origem ? f.origem : null, oferta: { faixa, estoque_min: cand.estoque_min, estoque_max: cand.estoque_max, meli_pct: meli, offer_id: r.offer_id } }
+    // Plano B para "preço não confiável" (ERROR_CREDIBILITY_DISCOUNTED_PRICE, visto em 17–18/12/2026): o ML recusa o
+    // MAIOR preço da faixa quando o anúncio vendeu mais barato há pouco; o preço SUGERIDO por ele costuma passar.
+    // Alternativas: o sugerido e degraus de 5% abaixo, nunca abaixo do mínimo da faixa; cada uma é recalculada antes
+    // de enviar e para assim que a margem ficaria abaixo da mínima (nunca prejuízo). No máximo 3 tentativas extras.
+    if (def.preco === 'faixa') {
+      const piso = faixa ? faixa[0] : 0
+      const alt = [num(cand.preco_sugerido), precoBase * 0.85, precoBase * 0.80, precoBase * 0.75]
+        .filter((x) => x !== null && x > 0).map(centavosParaBaixo).filter((x) => x < preco && x >= piso)
+      r.alternativas = [...new Set(alt)].sort((a, b) => b - a).slice(0, 3)
+      r.margemRetry = Math.max(num(cfg.margem_minima) || 0, PADRAO.margem_minima)
+      r.recalcular = async (novo) => {
+        let t2 = null
+        try { t2 = await tarifa(conta, { preco: novo, categoria: vivo.category_id, tipoAnuncio: vivo.listing_type_id, fresca: true }) } catch (e) { t2 = null }
+        const k2 = calcularNoPreco({ precoOriginal: precoBase, precoFinal: novo, produto, impostoPct: imposto, tarifa: t2, frete: f, aporteMarketplace: 0, margemMinimaPct: r.margemRetry })
+        return { k: k2, calculo: { ...k2, tipo, frete_origem: f && f.origem ? f.origem : null, oferta: { ...r.calculo.oferta, plano_b: true } } }
+      }
+    }
     r.lucro = k.lucro; r.margem_pct = k.margem_pct
     // REGRA: nenhum prejuízo, margem ≥ mínima da conta, custo e dados completos
     const av = avaliarBloqueio(k, { margemMinimaPct: num(cfg.margem_minima), prejuizoAutorizado: false, limites: { maxItemPct: 0, maxLote: 0 } })
@@ -314,7 +331,7 @@ function criarRelampago({ sb, ml, servico, log = console.log, agora = () => Date
         } catch (e) { linha = { item_id, situacao: 'bloqueado', motivo: `erro ao consultar o Mercado Livre (${String(e.message || 'falha').slice(0, 120)})` } }
         if (linha.situacao !== 'aprovado') { resultado.push({ item_id, estado: linha.situacao === 'ja_na_oferta' ? 'ja_na_oferta' : 'bloqueado', mensagem: linha.motivo, preco_oferta: linha.preco_oferta || null, lucro: linha.lucro, margem_pct: linha.margem_pct }); continue }
         const r = await aderir({ empresaId, conta, a: linha, real, origem: 'manual', usuario })
-        resultado.push({ item_id, estado: r.estado, mensagem: r.mensagem, preco_oferta: linha.preco_oferta, lucro: linha.lucro, margem_pct: linha.margem_pct })
+        resultado.push({ item_id, estado: r.estado, mensagem: r.mensagem, preco_oferta: r.preco_oferta || linha.preco_oferta, lucro: r.lucro !== undefined ? r.lucro : linha.lucro, margem_pct: r.margem_pct !== undefined ? r.margem_pct : linha.margem_pct })
       }
       const ativados = resultado.filter((x) => x.estado === 'ativado').map((x) => x.item_id)
       if (ativados.length && servico && servico.atualizarEspelhoDosItens) { try { await servico.atualizarEspelhoDosItens(empresaId, conta, ativados) } catch (e) { /* espelho é só cache */ } }
@@ -423,7 +440,26 @@ function criarRelampago({ sb, ml, servico, log = console.log, agora = () => Date
       await fechar({ estado: 'ativado', resposta: { price: r && r.price, original_price: r && r.original_price } })
       log(`[RELAMPAGO][auditoria] ${conta.nickname} ${a.item_id}: ENTROU em ${def.nome} (${tipo}) ${a.oferta_id || ''} a R$ ${a.preco_oferta}${a.estoque ? ` (${a.estoque} un.)` : ''}, lucro previsto R$ ${a.lucro}, margem ${a.margem_pct}% — ${origem}`)
       return { estado: 'ativado', mensagem: `entrou em ${def.nome} a R$ ${a.preco_oferta}${a.estoque ? ` com ${a.estoque} un.` : ''}` }
-    } catch (e) {
+    } catch (e0) {
+      let e = e0
+      const tipo = a.tipo || 'LIGHTNING', def = TIPOS[tipo]
+      const naoConfiavel = (x) => /CREDIBILITY/i.test(String((x && x.message) || ''))
+      if (naoConfiavel(e) && Array.isArray(a.alternativas) && a.alternativas.length && typeof a.recalcular === 'function') {
+        for (const novo of a.alternativas) {
+          let rc
+          try { rc = await a.recalcular(novo) } catch (er) { break }
+          const av = avaliarBloqueio(rc.k, { margemMinimaPct: a.margemRetry, prejuizoAutorizado: false, limites: { maxItemPct: 0, maxLote: 0 } })
+          if (!av.aprovado) { log(`[RELAMPAGO] ${conta.nickname} ${a.item_id}: plano B parou em R$ ${novo} (${av.motivo})`); break }
+          try {
+            const r2 = tipo === 'LIGHTNING'
+              ? await ml.participarRelampago(conta, a.item_id, { preco: novo, estoque: a.estoque })
+              : await ml.participarCampanha(conta, a.item_id, { promocaoId: a.oferta_id, tipo, preco: novo, ofertaId: null, estoque: def.estoque ? a.estoque : null })
+            await fechar({ estado: 'ativado', preco_oferta: novo, lucro_previsto: rc.k.lucro, margem_prevista: rc.k.margem_pct, calculo: rc.calculo, resposta: { price: r2 && r2.price, original_price: r2 && r2.original_price, plano_b: { recusado: a.preco_oferta, aceito: novo } } })
+            log(`[RELAMPAGO][auditoria] ${conta.nickname} ${a.item_id}: ENTROU em ${def.nome} no plano B a R$ ${novo} (o ML recusou R$ ${a.preco_oferta} como não confiável), lucro R$ ${rc.k.lucro}, margem ${rc.k.margem_pct}% — ${origem}`)
+            return { estado: 'ativado', mensagem: `entrou em ${def.nome} a R$ ${novo} (o ML recusou R$ ${a.preco_oferta}); margem ${rc.k.margem_pct}%`, preco_oferta: novo, lucro: rc.k.lucro, margem_pct: rc.k.margem_pct }
+          } catch (e2) { e = e2; if (!naoConfiavel(e2)) break }
+        }
+      }
       const incerto = e.status === null || e.status === undefined || e.status >= 500
       const msg = String(e.message || 'falha').slice(0, 300)
       // 5xx/rede: resultado incerto — a próxima rodada consulta o anúncio ao vivo e não reenvia se ele já estiver na oferta
