@@ -231,14 +231,14 @@ test('R8 — só avaliar nunca envia, mesmo com o envio real ligado', async () =
 })
 
 // ── campanhas do ML (DEAL, SMART, SELLER_CAMPAIGN, SMART_LIGHTNING) ───────────────────────────────────────
-function montarCampanhas({ tipos, real = true, sql55 = true } = {}) {
+function montarCampanhas({ tipos, real = true, sql55 = true, naoConfiavel = null, custo1 = 20 } = {}) {
   const { db, sb } = criarBanco(UNICOS, { sql55 })
   const posts = []
   // MLB2000001: R$ 100, custo 20 — convidado para DEAL (faixa 50–90), SMART (R$ 85, ML paga 5%) e campanha da loja (faixa 40–95)
   // MLB2000002: R$ 100, custo 70 — DEAL a R$ 90 dá prejuízo → fica fora
   // MLB2000003: R$ 60, custo 10, estoque 30 — SMART_LIGHTNING R$ 50, estoque 5–200 → reserva 30
   const ANUNCIOS = {
-    MLB2000001: { preco: 100, custo: 20, estoque: 50, promos: [
+    MLB2000001: { preco: 100, custo: custo1, estoque: 50, promos: [
       { id: 'P-DEAL1', name: 'Natal', type: 'DEAL', status: 'candidate', original_price: 100, min_discounted_price: 50, max_discounted_price: 90 },
       { id: 'P-SMART1', name: 'Top', type: 'SMART', status: 'candidate', original_price: 100, price: 85, meli_percentage: 5, seller_percentage: 10, offer_id: 'CANDIDATE-MLB2000001-1' },
       { id: 'C-LOJA1', name: 'Parados 90d', type: 'SELLER_CAMPAIGN', status: 'candidate', original_price: 100, min_discounted_price: 40, max_discounted_price: 95 },
@@ -256,7 +256,7 @@ function montarCampanhas({ tipos, real = true, sql55 = true } = {}) {
     },
     detalhes: async (c, ids) => ids.map((i) => ({ id: i, title: 'Anúncio ' + i, price: ANUNCIOS[i].preco, status: 'active', category_id: 'MLB1', listing_type_id: 'gold_special', available_quantity: ANUNCIOS[i].estoque, shipping: { free_shipping: false } })),
     promocoesDoItem: async (c, i) => ANUNCIOS[i].promos.map((p) => (ativos.has(`${i}|${p.id}`) ? { ...p, status: 'started' } : p)),
-    participarCampanha: async (c, i, corpo) => { posts.push({ item: i, ...corpo }); ativos.set(`${i}|${corpo.promocaoId}`, true); return { price: corpo.preco, original_price: ANUNCIOS[i].preco } },
+    participarCampanha: async (c, i, corpo) => { posts.push({ item: i, ...corpo }); if (naoConfiavel && naoConfiavel(i, corpo.preco)) { const e = new Error('Errors: ERROR_CREDIBILITY_DISCOUNTED_PRICE - The discounted price is not credible.'); e.status = 400; throw e } ativos.set(`${i}|${corpo.promocaoId}`, true); return { price: corpo.preco, original_price: ANUNCIOS[i].preco } },
     participarRelampago: async () => { throw new Error('não deveria chamar Relâmpago aqui') }
   }
   const servico = criarServicoFalso()
@@ -327,4 +327,24 @@ test('R12 — escolha manual: lista a campanha, entra só nos escolhidos com luc
   assert.equal(r2[0].estado, 'ja_na_oferta'); assert.equal(posts.length, 1)
   await assert.rejects(r.entrarManual(EMP, ADMIN, CONTA, { campanhaId: 'X', tipo: 'PRICE_DISCOUNT', itens: ['MLB2000001'] }), /não pode ser escolhido/)
   await assert.rejects(r.entrarManual(EMP, ADMIN, CONTA, { campanhaId: 'P-DEAL1', tipo: 'DEAL', itens: [] }), /pelo menos um/)
+})
+
+test('R13 — preço "não confiável": tenta o próximo preço com lucro (plano B) e para antes da margem mínima', async () => {
+  // DEAL do MLB2000001 (R$ 100, custo 20): o ML recusa R$ 90 e R$ 85, aceita R$ 80
+  const { r, db, posts } = montarCampanhas({ tipos: 'DEAL', naoConfiavel: (i, preco) => i === 'MLB2000001' && preco > 80 })
+  const { avaliados } = await r.rodada(EMP, CONTA, { enviar: true, origem: 'manual' })
+  assert.deepEqual(posts.filter((x) => x.item === 'MLB2000001').map((x) => x.preco), [90, 85, 80])
+  const a = db.promocoes_relampago_adesoes.find((x) => x.item_id === 'MLB2000001')
+  assert.equal(a.estado, 'ativado'); assert.equal(a.preco_oferta, 80); assert.ok(a.margem_prevista >= 10)
+  assert.deepEqual(a.resposta.plano_b, { recusado: 90, aceito: 80 })
+  assert.equal(avaliados.find((x) => x.item_id === 'MLB2000001').situacao, 'ativado')
+})
+
+test('R14 — plano B nunca desce abaixo da margem mínima: fica recusado sem nova tentativa', async () => {
+  // custo 42: a R$ 90 sobra ~11,8% (entra na regra); a R$ 85 sobraria ~8,6% (< 10%) → o plano B não tenta
+  const { r, db, posts } = montarCampanhas({ tipos: 'DEAL', custo1: 42, naoConfiavel: (i) => i === 'MLB2000001' })
+  await r.rodada(EMP, CONTA, { enviar: true, origem: 'manual' })
+  assert.deepEqual(posts.filter((x) => x.item === 'MLB2000001').map((x) => x.preco), [90], 'só a primeira tentativa')
+  const a = db.promocoes_relampago_adesoes.find((x) => x.item_id === 'MLB2000001')
+  assert.equal(a.estado, 'recusado'); assert.match(a.erro, /CREDIBILITY/); assert.equal(a.preco_oferta, 90)
 })
