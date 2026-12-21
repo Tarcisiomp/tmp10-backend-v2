@@ -1,0 +1,35 @@
+== 1. Pré-teste (somente leitura)
+  OK    pré-teste: 6 itens ok
+  OK    pré-teste não criou a tabela
+== 2. Aplicar o 56 (e de novo: não duplica)
+  OK    56 aplicado
+  OK    56 aplicado 2ª vez sem erro
+  OK    despesas fixas intactas
+  OK    RLS ligado
+  OK    pré-teste depois do 56 continua ok
+== 3. Lançar, corrigir e excluir (como a tela faz)
+  OK    gasto lançado com a data de hoje (Brasília)
+  OK    gasto com data escolhida
+  OK    correção de valor, data e descrição
+  OK    excluir pela tela = desativar
+  OK    apagar de verdade é bloqueado
+  OK    trocar a empresa do gasto é bloqueado
+  OK    valor zero recusado
+  OK    sem descrição recusado
+== 4. Isolamento entre empresas
+  OK    B não vê gastos de A
+  OK    B não lança gasto na empresa A
+  OK    B não altera gasto de A (0 linhas)
+  OK    vendedor externo de A não vê
+  OK    vendedor externo não lança
+  OK    anônimo não lê
+  OK    A vê os seus 2
+== 5. Reverter (desliga sem apagar) e religar
+  OK    reverter aplicado
+  OK    tabela some do nome usado pelo sistema
+  OK    dados preservados
+  OK    reverter 2ª vez sem erro
+  OK    religar: 56 de novo
+  OK    religado com os mesmos dados
+
+RESULTADO: 28 ok, 0 falha(s)
