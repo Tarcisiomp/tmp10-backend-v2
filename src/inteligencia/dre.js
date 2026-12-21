@@ -216,7 +216,7 @@ function agrupar(linhas, dimensao) {
 }
 
 // Resumo do período (o DRE propriamente dito)
-function resumo(linhas, { despesasFixas = [], gastosDia = [], gastosExternos = [], dias = 1, impostoGlobalPct = null } = {}) {
+function resumo(linhas, { despesasFixas = [], gastosDia = [], gastosExternos = [], freteDevolucao = [], dias = 1, impostoGlobalPct = null } = {}) {
   const v = zero()
   for (const l of linhas) somar(v, l.valores)
   const base = formatar(v, linhas.length)
@@ -224,7 +224,8 @@ function resumo(linhas, { despesasFixas = [], gastosDia = [], gastosExternos = [
   const despesasRateadas = despesasMes / 30 * dias
   const gastos = gastosExternos.reduce((s, g) => s + (n(g.valor) || 0), 0)
   const avulsas = gastosDia.reduce((s, g) => s + (n(g.valor) || 0), 0)
-  const lucroLiquido = v.lucro - despesasRateadas - avulsas - gastos
+  const freteDev = freteDevolucao.reduce((s, f) => s + (n(f.frete_devolucao) || 0), 0)
+  const lucroLiquido = v.lucro - despesasRateadas - avulsas - gastos - freteDev
   const pendencias = new Map()
   for (const l of linhas) for (const p of l.pendencias) pendencias.set(p, (pendencias.get(p) || 0) + 1)
   return {
@@ -232,6 +233,7 @@ function resumo(linhas, { despesasFixas = [], gastosDia = [], gastosExternos = [
     pedidos: linhas.length,
     lucro_operacional: base.lucro,
     despesas_fixas: r2(despesasRateadas), despesas_fixas_mensal: r2(despesasMes), despesas_avulsas: r2(avulsas), gastos_vendas_externas: r2(gastos),
+    frete_devolucao: r2(freteDev),
     despesas: r2(despesasRateadas + avulsas + gastos),
     lucro: r2(lucroLiquido), margem: v.faturamento > 0 ? r2(lucroLiquido / v.faturamento * 100) : null,
     vendas_com_prejuizo: linhas.filter((l) => l.valores.lucro < 0).length,

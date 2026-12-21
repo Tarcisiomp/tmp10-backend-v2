@@ -77,6 +77,18 @@ async function vendasAnuladas(sb, empresaId) {
   }
 }
 
+// Frete de devolução cobrado pelo ML (SQL 58: colunas em ml_devolucoes), no dia em que o ML cobrou.
+// Sem a tabela/colunas → lista vazia (o relatório segue como antes).
+async function fretesDevolucao(sb, empresaId, de, ate) {
+  try {
+    return await lerTudo(() => sb.from('ml_devolucoes').select('ml_order_id, conta_apelido, frete_devolucao, frete_devolucao_data')
+      .eq('empresa_id', empresaId).neq('frete_devolucao', 0).gte('frete_devolucao_data', de).lte('frete_devolucao_data', ate))
+  } catch (e) {
+    if (TABELA_AUSENTE.test(String(e && e.message)) || /42703|column .* does not exist/i.test(String(e && e.message))) return []
+    throw e
+  }
+}
+
 async function vendasExternas(sb, empresaId, { ini, fim, de, ate }) {
   const pedidos = await lerTudo(() => sb.from('revenda_pedidos')
     .select('id, numero_pedido, vendedor_id, cliente_id, valor_total, status, created_at, com_nota_fiscal')
@@ -111,4 +123,4 @@ async function financeiro(sb, empresaId) {
   return { pagar, receber, contas: contas.filter((c) => c.ativo !== false) }
 }
 
-module.exports = { lerTudo, lerPorIds, pedidosMarketplace, produtos, configFinanceira, despesasAvulsas, vendasAnuladas, vendasExternas, anuncios, financeiro, num }
+module.exports = { lerTudo, lerPorIds, pedidosMarketplace, produtos, configFinanceira, despesasAvulsas, vendasAnuladas, fretesDevolucao, vendasExternas, anuncios, financeiro, num }

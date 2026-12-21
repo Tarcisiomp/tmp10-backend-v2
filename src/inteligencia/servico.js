@@ -46,12 +46,13 @@ function criarServico({ sb, envioPush = null, log = console.log, agora = () => n
   // Vendas anuladas no Mercado Livre (devolução reembolsada por inteiro ou cancelamento depois da compra) ficam FORA:
   // não entram no faturamento, na tarifa, no frete, no custo nem no lucro — saem do dia em que foram vendidas.
   async function vendasDaJanela(empresaId, per, { externas = true, marketplace = true } = {}) {
-    const [todos, produtos, fin, gastosDia, listaAnuladas] = await Promise.all([
+    const [todos, produtos, fin, gastosDia, listaAnuladas, fretesDev] = await Promise.all([
       marketplace ? dados.pedidosMarketplace(sb, empresaId, per.ini, per.fim) : Promise.resolve([]),
       dados.produtos(sb, empresaId),
       dados.configFinanceira(sb, empresaId),
       dados.despesasAvulsas(sb, empresaId, per.de, per.ate),
-      marketplace ? dados.vendasAnuladas(sb, empresaId) : Promise.resolve([])
+      marketplace ? dados.vendasAnuladas(sb, empresaId) : Promise.resolve([]),
+      marketplace ? dados.fretesDevolucao(sb, empresaId, per.de, per.ate) : Promise.resolve([])
     ])
     const idsAnulados = new Set((listaAnuladas || []).map((a) => String(a.ml_order_id)))
     const ehAnulado = (o) => String(o.platform || '').toLowerCase() !== 'shopee' && idsAnulados.has(String(o.ml_order_id))
@@ -59,7 +60,7 @@ function criarServico({ sb, envioPush = null, log = console.log, agora = () => n
     const anuladas = todos.filter(ehAnulado).map((o) => ({ pedido: String(o.ml_order_id), conta: o.account_nickname || null, data: o.created_at_ml, valor: Number(o.total_amount) || 0 }))
     const ext = externas ? await dados.vendasExternas(sb, empresaId, per) : null
     const linhas = dre.calcularVendas({ pedidosMarketplace: pedidos, produtos, impostoGlobalPct: fin.impostoGlobalPct, externas: ext })
-    return { linhas, produtos, fin, ext, gastosDia, anuladas }
+    return { linhas, produtos, fin, ext, gastosDia, anuladas, fretesDev: fretesDev || [] }
   }
   const resumoAnuladas = (lista) => ({ qtd: lista.length, valor: Math.round(lista.reduce((s, a) => s + a.valor, 0) * 100) / 100 })
 
@@ -73,7 +74,10 @@ function criarServico({ sb, envioPush = null, log = console.log, agora = () => n
     if (filtros.origem && !ORIGENS.includes(filtros.origem)) throw Object.assign(new Error('Origem inválida.'), { status: 400 })
     const soMarketplace = filtros.origem === 'marketplace' || (filtros.marketplace && filtros.marketplace !== 'venda_externa')
     const soExterna = filtros.origem === 'venda_externa' || filtros.marketplace === 'venda_externa' || !!filtros.vendedor
-    const { linhas, fin, ext, gastosDia, anuladas } = await vendasDaJanela(empresaId, per, { externas: !soMarketplace, marketplace: !soExterna })
+    const { linhas, fin, ext, gastosDia, anuladas, fretesDev } = await vendasDaJanela(empresaId, per, { externas: !soMarketplace, marketplace: !soExterna })
+    // Frete de devolução (custo do ML): no resultado da empresa, do Mercado Livre e de cada conta do ML
+    const semFreteDev = (filtros.marketplace && filtros.marketplace !== 'mercadolivre') || filtros.sku || filtros.anuncio || filtros.tipo_envio || filtros.vendedor
+    const freteDevolucao = semFreteDev ? [] : fretesDev.filter((f) => !filtros.conta || f.conta_apelido === filtros.conta)
     const filtradas = dre.filtrar(linhas, filtros)
     // Despesas fixas: só no resultado "da empresa" (sem filtro de canal único, conta, produto, anúncio, vendedor ou envio).
     // "Mercado Livre + Shopee" (origem=marketplace) também é visão da empresa — é a visão da tela Financeiro.
@@ -84,6 +88,7 @@ function criarServico({ sb, envioPush = null, log = console.log, agora = () => n
       despesasFixas: geral && !filtros.marketplace && filtros.origem !== 'venda_externa' ? fin.despesasFixas : [],
       gastosDia: geral && !filtros.marketplace && filtros.origem !== 'venda_externa' ? gastosDia : [],
       gastosExternos: geral && !soMarketplace && ext ? ext.gastos : [],
+      freteDevolucao,
       dias: per.dias, impostoGlobalPct: fin.impostoGlobalPct
     })
     res.produtos_vendidos = filtradas.reduce((s, l) => s + l.itens.reduce((t, i) => t + i.quantidade, 0), 0)
@@ -126,12 +131,12 @@ function criarServico({ sb, envioPush = null, log = console.log, agora = () => n
     const inicioMes = hoje.slice(0, 8) + '01'
     const de = ontem < inicioMes ? ontem : inicioMes
     const per = { ini: inicioDoDia(de), fim: fimDoDia(hoje), de, ate: hoje, dias: Math.round((fimDoDia(hoje) - inicioDoDia(de) + 1) / 86400000) }
-    const { linhas, fin, ext, gastosDia, anuladas } = await vendasDaJanela(empresaId, per)
+    const { linhas, fin, ext, gastosDia, anuladas, fretesDev } = await vendasDaJanela(empresaId, per)
     const diaDe = (l) => diaBrasilia(new Date(l.data))
     const resumoEntre = (d1, d2) => {
       const ls = linhas.filter((l) => { const d = diaDe(l); return d >= d1 && d <= d2 })
       const dias = Math.round((fimDoDia(d2) - inicioDoDia(d1) + 1) / 86400000)
-      const r = dre.resumo(ls, { despesasFixas: fin.despesasFixas, gastosDia: (gastosDia || []).filter((g) => g.data >= d1 && g.data <= d2), gastosExternos: ((ext && ext.gastos) || []).filter((g) => g.data >= d1 && g.data <= d2), dias, impostoGlobalPct: fin.impostoGlobalPct })
+      const r = dre.resumo(ls, { despesasFixas: fin.despesasFixas, gastosDia: (gastosDia || []).filter((g) => g.data >= d1 && g.data <= d2), gastosExternos: ((ext && ext.gastos) || []).filter((g) => g.data >= d1 && g.data <= d2), freteDevolucao: (fretesDev || []).filter((f) => f.frete_devolucao_data >= d1 && f.frete_devolucao_data <= d2), dias, impostoGlobalPct: fin.impostoGlobalPct })
       r.produtos_vendidos = ls.reduce((t, l) => t + l.itens.reduce((u, i) => u + i.quantidade, 0), 0)
       r.vendas_anuladas = resumoAnuladas((anuladas || []).filter((a) => { const d = diaBrasilia(new Date(a.data)); return d >= d1 && d <= d2 }))
       return { resumo: r, linhas: ls }
