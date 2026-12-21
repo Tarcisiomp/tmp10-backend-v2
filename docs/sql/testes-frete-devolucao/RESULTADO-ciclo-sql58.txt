@@ -1,0 +1,21 @@
+== 1. Pré-teste (somente leitura)
+  OK    pré-teste: 3 itens ok
+  OK    pré-teste não criou colunas
+== 2. Aplicar o 58 (e de novo)
+  OK    58 aplicado
+  OK    58 aplicado 2ª vez sem erro
+  OK    dados existentes intactos
+  OK    colunas novas começam zeradas
+  OK    pré-teste depois do 58 continua ok
+== 3. Backend grava o frete; a tela só lê o da própria empresa
+  OK    A lê o frete
+  OK    B não vê o de A
+  OK    tela não altera o frete
+== 4. Reverter e refazer
+  OK    reverter aplicado
+  OK    colunas removidas
+  OK    resto intacto
+  OK    reverter 2ª vez sem erro
+  OK    refazer o 58
+
+RESULTADO: 15 ok, 0 falha(s)
