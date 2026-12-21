@@ -1,0 +1,29 @@
+== 1. Pré-teste (somente leitura)
+  OK    pré-teste: 6 itens ok
+  OK    pré-teste não criou a tabela
+== 2. Aplicar o 57 (e de novo)
+  OK    57 aplicado
+  OK    57 aplicado 2ª vez sem erro
+  OK    pedidos intactos
+  OK    RLS ligado
+  OK    pré-teste depois do 57 continua ok
+== 3. O backend grava (chave de serviço), inclusive atualizando o mesmo pedido
+  OK    um registro por pedido (upsert atualiza)
+  OK    tipo inválido recusado
+== 4. Pela tela: só leitura e só a própria empresa
+  OK    A vê o seu
+  OK    B vê só o seu
+  OK    vendedor externo não vê
+  OK    tela não grava
+  OK    tela não altera
+  OK    tela não apaga
+  OK    anônimo não lê
+== 5. Reverter (desliga sem apagar) e religar
+  OK    reverter aplicado
+  OK    nome usado pelo sistema some
+  OK    dados preservados
+  OK    reverter 2ª vez sem erro
+  OK    religar: 57 de novo
+  OK    religado com os mesmos dados
+
+RESULTADO: 22 ok, 0 falha(s)
