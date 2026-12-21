@@ -3214,5 +3214,16 @@ app.use(criarRotasFinanceiroDocumentos({ sb, http: axios, env: process.env }))
 const { criarRotasCobrancasML } = require('./src/financeiro/cobrancasML')
 app.use(criarRotasCobrancasML({ sb, http: axios, getToken, env: process.env }))
 
+// ── DEVOLUÇÕES E CANCELAMENTOS DO MERCADO LIVRE — Etapa B (src/financeiro/devolucoesML.js + SQL 57)
+// Lê na API oficial (só GET) as reclamações/devoluções dos últimos 60 dias e grava 1 linha por pedido em ml_devolucoes,
+// marcando a venda como ANULADA quando o pedido foi cancelado ou o reembolso foi total. Não mexe em ml_orders, estoque,
+// lucro nem DRE (Etapa C). Roda às 6h40 e 18h40 (Brasília) e pelo botão do administrador. Desligar: DEVOLUCOES_ML_HABILITADO=0
+const { criarRotasDevolucoesML } = require('./src/financeiro/devolucoesML')
+const devolucoesML = criarRotasDevolucoesML({ sb, http: axios, getToken, env: process.env })
+app.use(devolucoesML.router)
+if (String(process.env.DEVOLUCOES_ML_HABILITADO || '1') !== '0') {
+  cron.schedule('40 6,18 * * *', rotinas.agendada('devolucoes-ml', ({ signal }) => devolucoesML.sincronizarTodas({ signal }), { limiteMs: 30 * 60 * 1000 }), { timezone: 'America/Sao_Paulo' })
+}
+
 // Exportado só para os testes automáticos (test/). Não muda o funcionamento do servidor.
 module.exports = app
