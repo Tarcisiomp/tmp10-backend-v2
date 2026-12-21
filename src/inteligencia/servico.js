@@ -44,14 +44,15 @@ function criarServico({ sb, envioPush = null, log = console.log, agora = () => n
 
   // Todas as vendas (marketplace + vendas externas) de uma janela, já calculadas
   async function vendasDaJanela(empresaId, per, { externas = true, marketplace = true } = {}) {
-    const [pedidos, produtos, fin] = await Promise.all([
+    const [pedidos, produtos, fin, gastosDia] = await Promise.all([
       marketplace ? dados.pedidosMarketplace(sb, empresaId, per.ini, per.fim) : Promise.resolve([]),
       dados.produtos(sb, empresaId),
-      dados.configFinanceira(sb, empresaId)
+      dados.configFinanceira(sb, empresaId),
+      dados.despesasAvulsas(sb, empresaId, per.de, per.ate)
     ])
     const ext = externas ? await dados.vendasExternas(sb, empresaId, per) : null
     const linhas = dre.calcularVendas({ pedidosMarketplace: pedidos, produtos, impostoGlobalPct: fin.impostoGlobalPct, externas: ext })
-    return { linhas, produtos, fin, ext }
+    return { linhas, produtos, fin, ext, gastosDia }
   }
 
   // ── DRE ─────────────────────────────────────────────────────────────────────────────
@@ -64,14 +65,16 @@ function criarServico({ sb, envioPush = null, log = console.log, agora = () => n
     if (filtros.origem && !ORIGENS.includes(filtros.origem)) throw Object.assign(new Error('Origem inválida.'), { status: 400 })
     const soMarketplace = filtros.origem === 'marketplace' || (filtros.marketplace && filtros.marketplace !== 'venda_externa')
     const soExterna = filtros.origem === 'venda_externa' || filtros.marketplace === 'venda_externa' || !!filtros.vendedor
-    const { linhas, fin, ext } = await vendasDaJanela(empresaId, per, { externas: !soMarketplace, marketplace: !soExterna })
+    const { linhas, fin, ext, gastosDia } = await vendasDaJanela(empresaId, per, { externas: !soMarketplace, marketplace: !soExterna })
     const filtradas = dre.filtrar(linhas, filtros)
     // Despesas fixas: só no resultado "da empresa" (sem filtro de canal único, conta, produto, anúncio, vendedor ou envio).
     // "Mercado Livre + Shopee" (origem=marketplace) também é visão da empresa — é a visão da tela Financeiro.
+    // Gastos do dia (despesas avulsas): mesma regra das despesas fixas, contando só os dias do período.
     // Gastos das vendas externas: só quando as vendas externas estão na conta.
     const geral = !filtros.conta && !filtros.vendedor && !filtros.sku && !filtros.anuncio && !filtros.tipo_envio
     const res = dre.resumo(filtradas, {
       despesasFixas: geral && !filtros.marketplace && filtros.origem !== 'venda_externa' ? fin.despesasFixas : [],
+      gastosDia: geral && !filtros.marketplace && filtros.origem !== 'venda_externa' ? gastosDia : [],
       gastosExternos: geral && !soMarketplace && ext ? ext.gastos : [],
       dias: per.dias, impostoGlobalPct: fin.impostoGlobalPct
     })
@@ -111,12 +114,12 @@ function criarServico({ sb, envioPush = null, log = console.log, agora = () => n
     const inicioMes = hoje.slice(0, 8) + '01'
     const de = ontem < inicioMes ? ontem : inicioMes
     const per = { ini: inicioDoDia(de), fim: fimDoDia(hoje), de, ate: hoje, dias: Math.round((fimDoDia(hoje) - inicioDoDia(de) + 1) / 86400000) }
-    const { linhas, fin, ext } = await vendasDaJanela(empresaId, per)
+    const { linhas, fin, ext, gastosDia } = await vendasDaJanela(empresaId, per)
     const diaDe = (l) => diaBrasilia(new Date(l.data))
     const resumoEntre = (d1, d2) => {
       const ls = linhas.filter((l) => { const d = diaDe(l); return d >= d1 && d <= d2 })
       const dias = Math.round((fimDoDia(d2) - inicioDoDia(d1) + 1) / 86400000)
-      const r = dre.resumo(ls, { despesasFixas: fin.despesasFixas, gastosExternos: ((ext && ext.gastos) || []).filter((g) => g.data >= d1 && g.data <= d2), dias, impostoGlobalPct: fin.impostoGlobalPct })
+      const r = dre.resumo(ls, { despesasFixas: fin.despesasFixas, gastosDia: (gastosDia || []).filter((g) => g.data >= d1 && g.data <= d2), gastosExternos: ((ext && ext.gastos) || []).filter((g) => g.data >= d1 && g.data <= d2), dias, impostoGlobalPct: fin.impostoGlobalPct })
       r.produtos_vendidos = ls.reduce((t, l) => t + l.itens.reduce((u, i) => u + i.quantidade, 0), 0)
       return { resumo: r, linhas: ls }
     }

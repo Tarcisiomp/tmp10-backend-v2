@@ -17,7 +17,7 @@ function frasesNumeros(dreHoje, dreMes) {
     dreHoje.pedidos
       ? `Hoje: ${dreHoje.pedidos} venda(s), faturamento ${brl(dreHoje.faturamento)}, lucro das vendas ${brl(dreHoje.lucro_operacional)} (margem ${pct(dreHoje.faturamento ? dreHoje.lucro_operacional / dreHoje.faturamento * 100 : null)}).`
       : 'Hoje ainda não há vendas registradas.',
-    `No mês: ${dreMes.pedidos} venda(s), faturamento ${brl(dreMes.faturamento)}, lucro líquido ${brl(dreMes.lucro)} (margem ${pct(dreMes.margem)}) já descontando despesas fixas rateadas (${brl(dreMes.despesas_fixas)}).`
+    `No mês: ${dreMes.pedidos} venda(s), faturamento ${brl(dreMes.faturamento)}, lucro líquido ${brl(dreMes.lucro)} (margem ${pct(dreMes.margem)}) já descontando despesas fixas rateadas (${brl(dreMes.despesas_fixas)})${dreMes.despesas_avulsas ? ` e gastos do dia (${brl(dreMes.despesas_avulsas)})` : ''}.`
   ]
 }
 // Relatório guardado (análise de até 60 min) com os números de hoje/mês do MOMENTO

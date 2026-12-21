@@ -12,7 +12,7 @@
 //   − outros custos cadastrados no produto (products.custo_outros) × quantidade
 //   = LUCRO DA VENDA
 // Venda externa (vendedores): valor_total − custo dos itens (custo_unitario × qtd) − comissão − % de nota fiscal.
-// No resumo: − despesas fixas (rateadas por dia) − gastos das vendas externas = LUCRO LÍQUIDO.
+// No resumo: − despesas fixas (rateadas por dia) − gastos do dia (na data em que aconteceram) − gastos das vendas externas = LUCRO LÍQUIDO.
 //
 // Nada é inventado: custo que não está cadastrado entra como PENDÊNCIA (e vale 0 na conta, com aviso).
 // Publicidade ainda não vem de nenhuma integração → sempre "Dado não disponível".
@@ -216,22 +216,23 @@ function agrupar(linhas, dimensao) {
 }
 
 // Resumo do período (o DRE propriamente dito)
-function resumo(linhas, { despesasFixas = [], gastosExternos = [], dias = 1, impostoGlobalPct = null } = {}) {
+function resumo(linhas, { despesasFixas = [], gastosDia = [], gastosExternos = [], dias = 1, impostoGlobalPct = null } = {}) {
   const v = zero()
   for (const l of linhas) somar(v, l.valores)
   const base = formatar(v, linhas.length)
   const despesasMes = despesasFixas.reduce((s, d) => s + (n(d.valor) || 0), 0)
   const despesasRateadas = despesasMes / 30 * dias
   const gastos = gastosExternos.reduce((s, g) => s + (n(g.valor) || 0), 0)
-  const lucroLiquido = v.lucro - despesasRateadas - gastos
+  const avulsas = gastosDia.reduce((s, g) => s + (n(g.valor) || 0), 0)
+  const lucroLiquido = v.lucro - despesasRateadas - avulsas - gastos
   const pendencias = new Map()
   for (const l of linhas) for (const p of l.pendencias) pendencias.set(p, (pendencias.get(p) || 0) + 1)
   return {
     ...base,
     pedidos: linhas.length,
     lucro_operacional: base.lucro,
-    despesas_fixas: r2(despesasRateadas), despesas_fixas_mensal: r2(despesasMes), gastos_vendas_externas: r2(gastos),
-    despesas: r2(despesasRateadas + gastos),
+    despesas_fixas: r2(despesasRateadas), despesas_fixas_mensal: r2(despesasMes), despesas_avulsas: r2(avulsas), gastos_vendas_externas: r2(gastos),
+    despesas: r2(despesasRateadas + avulsas + gastos),
     lucro: r2(lucroLiquido), margem: v.faturamento > 0 ? r2(lucroLiquido / v.faturamento * 100) : null,
     vendas_com_prejuizo: linhas.filter((l) => l.valores.lucro < 0).length,
     vendas_com_pendencia: linhas.filter((l) => l.pendencias.length).length,

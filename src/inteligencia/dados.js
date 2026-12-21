@@ -50,6 +50,20 @@ async function configFinanceira(sb, empresaId) {
   return { impostoGlobalPct: num(cfg && cfg.imposto_global), configurado: !!cfg, despesasFixas: desp || [] }
 }
 
+// Gastos do dia (SQL 56: despesas_avulsas) — cada gasto conta só na data em que aconteceu.
+// Se a tabela ainda não foi criada (ou foi desligada pelo 56-reverter), devolve lista vazia:
+// o relatório continua funcionando só com as despesas fixas.
+const TABELA_AUSENTE = /42P01|PGRST205|does not exist|Could not find the table/i
+async function despesasAvulsas(sb, empresaId, de, ate) {
+  try {
+    return await lerTudo(() => sb.from('despesas_avulsas').select('id, data, descricao, valor')
+      .eq('empresa_id', empresaId).eq('ativo', true).gte('data', de).lte('data', ate))
+  } catch (e) {
+    if (TABELA_AUSENTE.test(String(e && e.message))) return []
+    throw e
+  }
+}
+
 async function vendasExternas(sb, empresaId, { ini, fim, de, ate }) {
   const pedidos = await lerTudo(() => sb.from('revenda_pedidos')
     .select('id, numero_pedido, vendedor_id, cliente_id, valor_total, status, created_at, com_nota_fiscal')
@@ -84,4 +98,4 @@ async function financeiro(sb, empresaId) {
   return { pagar, receber, contas: contas.filter((c) => c.ativo !== false) }
 }
 
-module.exports = { lerTudo, lerPorIds, pedidosMarketplace, produtos, configFinanceira, vendasExternas, anuncios, financeiro, num }
+module.exports = { lerTudo, lerPorIds, pedidosMarketplace, produtos, configFinanceira, despesasAvulsas, vendasExternas, anuncios, financeiro, num }
