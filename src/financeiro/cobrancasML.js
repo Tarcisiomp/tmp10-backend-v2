@@ -9,8 +9,12 @@
 //
 // Recursos oficiais usados (documentação "Relatórios de faturamento" e "Gerenciar reclamações/devoluções"):
 //   GET /billing/integration/monthly/periods?group=ML&document_type=BILL                 períodos de faturamento
-//   GET /billing/integration/periods/key/{KEY}/group/ML/details?document_type=BILL|CREDIT_NOTE&limit=1000&from_id=
-//   GET /post-purchase/v1/claims/search?range=date_created:after:..,before:..&offset=&limit=   reclamações do período
+//   GET /billing/integration/periods/key/{KEY}/group/{ML|MP}/details?document_type=BILL|CREDIT_NOTE&limit=1000&from_id=
+//       (o faturamento aceita só 5 consultas por minuto por conta: espaçamos 13 s e, se o ML recusar, esperamos 65 s)
+//   GET /post-purchase/v1/claims/search?players.role=respondent&players.user_id=..&range=date_created:..  reclamações
+//   GET /post-purchase/v2/claims/{CLAIM_ID}/returns                                       a devolução da reclamação
+//   GET /shipments/{SHIPMENT_ID}/costs                                                    quanto o envio da devolução custou
+// Roda em SEGUNDO PLANO (pode levar vários minutos por causa do limite do faturamento): POST inicia, GET acompanha.
 //
 // Segurança: sessão do Supabase → usuário ATIVO → empresa DA SESSÃO → só ADMINISTRADOR (vendedor externo não entra).
 // A conta é sempre conferida como da empresa da sessão. O token vem do cofre pelo getToken já existente e
@@ -67,10 +71,17 @@ function registroSeguro(r) {
   }
 }
 
-function criarDiagnosticoCobrancasML({ sb, http, getToken, log = console.log, esperar = (ms) => new Promise((r) => setTimeout(r, ms)), pausaMs = 250, maxPaginas = 60 }) {
-  async function chamar(conta, caminho, { tentativas = 3 } = {}) {
+function criarDiagnosticoCobrancasML({ sb, http, getToken, log = console.log, esperar = (ms) => new Promise((r) => setTimeout(r, ms)), pausaMs = 250, maxPaginas = 30,
+  intervaloFaturamentoMs = 13000, esperaLimiteMs = 65000, agoraMs = () => Date.now() }) {
+  const ultimaFaturamento = new Map() // conta → instante da última consulta ao faturamento (limite de 5 por minuto)
+  async function chamar(conta, caminho, { tentativas = 3, faturamento = false } = {}) {
     let ultimo
-    for (let i = 0; i < tentativas; i++) {
+    for (let i = 0; i < (faturamento ? 4 : tentativas); i++) {
+      if (faturamento) {
+        const falta = (ultimaFaturamento.get(conta.id) || 0) + intervaloFaturamentoMs - agoraMs()
+        if (falta > 0) await esperar(falta)
+        ultimaFaturamento.set(conta.id, agoraMs())
+      }
       const token = await getToken(conta)
       if (!token) throw Object.assign(new Error('Conta sem autorização válida no Mercado Livre. Reconecte a conta no TMP10.'), { status: 409, semToken: true })
       try {
@@ -82,8 +93,8 @@ function criarDiagnosticoCobrancasML({ sb, http, getToken, log = console.log, es
         const d = e && e.response && e.response.data ? e.response.data : null
         ultimo = Object.assign(new Error(d ? String(d.message || d.error || `erro ${st}`).slice(0, 300) : String((e && e.message) || 'falha de rede').slice(0, 200)),
           { status: st, codigoML: d && (d.error || d.code) ? String(d.error || d.code).slice(0, 80) : null })
-        if (!(st === 429 || st === null || (st >= 500 && st < 600)) || i === tentativas - 1) throw ultimo
-        await esperar(800 * Math.pow(2, i))
+        if (!(st === 429 || st === null || (st >= 500 && st < 600)) || i === (faturamento ? 4 : tentativas) - 1) throw ultimo
+        await esperar(st === 429 && faturamento ? esperaLimiteMs : 800 * Math.pow(2, i))
       }
     }
     throw ultimo
@@ -92,7 +103,7 @@ function criarDiagnosticoCobrancasML({ sb, http, getToken, log = console.log, es
 
   async function periodos(conta, avisos) {
     try {
-      const d = await chamar(conta, '/billing/integration/monthly/periods?group=ML&document_type=BILL&offset=0&limit=12')
+      const d = await chamar(conta, '/billing/integration/monthly/periods?group=ML&document_type=BILL&offset=0&limit=12', { faturamento: true })
       return ((d && d.results) || []).map((p) => ({
         chave: p.key || p.period_key || null,
         de: (p.period && p.period.date_from) || p.date_from || null,
@@ -103,12 +114,12 @@ function criarDiagnosticoCobrancasML({ sb, http, getToken, log = console.log, es
     } catch (e) { avisos.push(erroSeguro('periodos', e)); return [] }
   }
 
-  async function detalhes(conta, chave, tipoDoc, avisos) {
+  async function detalhes(conta, grupo, chave, tipoDoc, avisos) {
     const lista = []
     let fromId = 0, paginas = 0, amostraCrua = null
     for (;;) {
       let d
-      try { d = await chamar(conta, `/billing/integration/periods/key/${encodeURIComponent(chave)}/group/ML/details?document_type=${tipoDoc}&limit=1000&from_id=${fromId}`) } catch (e) { avisos.push(erroSeguro(`detalhes ${chave} ${tipoDoc}`, e)); break }
+      try { d = await chamar(conta, `/billing/integration/periods/key/${encodeURIComponent(chave)}/group/${grupo}/details?document_type=${tipoDoc}&limit=1000&from_id=${fromId}`, { faturamento: true }) } catch (e) { avisos.push(erroSeguro(`detalhes ${grupo} ${chave} ${tipoDoc}`, e)); break }
       const res = (d && d.results) || []
       if (!amostraCrua && res[0]) amostraCrua = Object.keys(res[0]).sort()
       for (const r of res) lista.push(registroSeguro(r))
@@ -116,7 +127,7 @@ function criarDiagnosticoCobrancasML({ sb, http, getToken, log = console.log, es
       const ultimo = res.length ? res[res.length - 1] : null
       const ultimoId = ultimo && ultimo.charge_info ? Number(ultimo.charge_info.detail_id) : null
       if (res.length < 1000 || !ultimoId || ultimoId === fromId) break
-      if (paginas >= maxPaginas) { avisos.push({ etapa: `detalhes ${chave} ${tipoDoc}`, mensagem: `Parou em ${maxPaginas} páginas (limite de segurança).` }); break }
+      if (paginas >= maxPaginas) { avisos.push({ etapa: `detalhes ${grupo} ${chave} ${tipoDoc}`, mensagem: `Parou em ${maxPaginas} páginas (limite de segurança).` }); break }
       fromId = ultimoId
     }
     return { lista, paginas, campos: amostraCrua }
@@ -125,9 +136,10 @@ function criarDiagnosticoCobrancasML({ sb, http, getToken, log = console.log, es
   async function reclamacoes(conta, de, ate, avisos) {
     const lista = []
     const faixa = `date_created:after:${de}T00:00:00.000-03:00,before:${ate}T23:59:59.999-03:00`
+    const filtro = `players.role=respondent&players.user_id=${encodeURIComponent(conta.ml_user_id)}`
     for (let offset = 0, pag = 0; pag < 40; pag++, offset += 50) {
       let d
-      try { d = await chamar(conta, `/post-purchase/v1/claims/search?range=${encodeURIComponent(faixa)}&offset=${offset}&limit=50`) } catch (e) { avisos.push(erroSeguro('reclamacoes', e)); break }
+      try { d = await chamar(conta, `/post-purchase/v1/claims/search?${filtro}&range=${encodeURIComponent(faixa)}&offset=${offset}&limit=50`) } catch (e) { avisos.push(erroSeguro('reclamacoes', e)); break }
       const res = (d && (d.data || d.results)) || []
       for (const c of res) {
         lista.push({
@@ -146,30 +158,62 @@ function criarDiagnosticoCobrancasML({ sb, http, getToken, log = console.log, es
     return lista
   }
 
-  async function diagnosticar(empresaId, { de, ate, contaId = null }) {
+  // Devolução da reclamação + quanto custou o envio de volta (sem endereço nem nome)
+  async function devolucao(conta, claimId, avisos) {
+    let d
+    try { d = await chamar(conta, `/post-purchase/v2/claims/${encodeURIComponent(claimId)}/returns`) } catch (e) { if (e.status !== 404) avisos.push(erroSeguro(`devolucao ${claimId}`, e)); return null }
+    const envios = []
+    for (const s of ((d && d.shipments) || []).slice(0, 4)) {
+      const id = s.shipment_id || s.id
+      let custo = null
+      if (id) {
+        try {
+          const c = await chamar(conta, `/shipments/${encodeURIComponent(id)}/costs`)
+          const sellerId = String(conta.ml_user_id)
+          custo = {
+            bruto: c && c.gross_amount != null ? Number(c.gross_amount) : null,
+            destinatario: c && c.receiver ? { custo: Number(c.receiver.cost) || 0, e_o_vendedor: String(c.receiver.user_id) === sellerId } : null,
+            remetentes: ((c && c.senders) || []).map((x) => ({ custo: Number(x.cost) || 0, e_o_vendedor: String(x.user_id) === sellerId }))
+          }
+        } catch (e) { if (e.status !== 404) avisos.push(erroSeguro(`custo envio ${id}`, e)) }
+      }
+      envios.push({ tipo: s.type || null, situacao: s.status || null, destino: s.destination && s.destination.name ? s.destination.name : null, custo })
+    }
+    return {
+      situacao: (d && d.status) || null, subtipo: (d && d.subtype) || null, tipo: (d && d.type) || null,
+      dinheiro: (d && d.status_money) || null, reembolso_em: (d && d.refund_at) || null,
+      criada: (d && d.date_created) || null, fechada: (d && d.date_closed) || null, envios
+    }
+  }
+
+  async function diagnosticar(empresaId, { de, ate, contaId = null, progresso = () => {} }) {
     const { data: contas, error } = await sb.from('ml_accounts').select('*').eq('empresa_id', empresaId)
     if (error) throw new Error('Não foi possível ler as contas.')
     const alvo = (contas || []).filter((c) => c.active !== false && String(c.platform || '').toLowerCase() !== 'shopee' && (!contaId || c.id === contaId))
     if (contaId && !alvo.length) throw Object.assign(new Error('Conta do Mercado Livre não encontrada nesta empresa.'), { status: 404 })
-    const saida = []
-    for (const conta of alvo) {
+    // contas em paralelo: o limite de 5 consultas/min do faturamento é contado por conta
+    const saida = await Promise.all(alvo.map(async (conta) => {
       const avisos = []
       const r = { conta: conta.id, apelido: conta.nickname || null, avisos }
       try {
         // 1) faturamento: todas as cobranças e estornos do período
         const pers = await periodos(conta, avisos)
         r.periodos_ml = pers.slice(0, 6)
-        const chaves = [...new Set([...pers.filter((p) => p.chave && (!p.ate || p.ate >= de) && (!p.de || p.de <= ate)).map((p) => p.chave), ...chavesDeMes(de, ate)])]
+        const daLista = pers.filter((p) => p.chave && (!p.ate || p.ate >= de) && (!p.de || p.de <= ate)).map((p) => p.chave)
+        const chaves = [...new Set(daLista.length ? daLista : chavesDeMes(de, ate))]
         r.chaves_consultadas = chaves
         const vistos = new Map()
         r.campos_ml = {}
-        for (const chave of chaves) {
-          for (const doc of ['BILL', 'CREDIT_NOTE']) {
-            const d = await detalhes(conta, chave, doc, avisos)
-            if (d.campos) r.campos_ml[doc] = d.campos
-            for (const x of d.lista) {
-              const k = x.detail_id || `${chave}:${doc}:${vistos.size}`
-              if (!vistos.has(k)) vistos.set(k, { ...x, documento: doc })
+        for (const grupo of ['ML', 'MP']) {
+          for (const chave of chaves) {
+            for (const doc of ['BILL', 'CREDIT_NOTE']) {
+              progresso(`${r.apelido}: faturamento ${grupo} ${chave} ${doc}`)
+              const d = await detalhes(conta, grupo, chave, doc, avisos)
+              if (d.campos) r.campos_ml[`${grupo} ${doc}`] = d.campos
+              for (const x of d.lista) {
+                const k = `${grupo}:${x.detail_id || `${chave}:${doc}:${vistos.size}`}`
+                if (!vistos.has(k)) vistos.set(k, { ...x, documento: `${grupo} ${doc}` })
+              }
             }
           }
         }
@@ -179,7 +223,7 @@ function criarDiagnosticoCobrancasML({ sb, http, getToken, log = console.log, es
         const tipos = new Map()
         for (const x of doPeriodo) {
           const k = [x.documento, x.tipo, x.subtipo, x.descricao].join('|')
-          if (!tipos.has(k)) tipos.set(k, { documento: x.documento, tipo: x.tipo, subtipo: x.subtipo, descricao: x.descricao, qtd: 0, total: 0, por_dia: {}, pedidos_exemplo: [], suspeita_devolucao: SUSPEITA_DEVOLUCAO.test(`${x.descricao} ${x.subtipo}`) || x.tipo === 'BONUS' || x.documento === 'CREDIT_NOTE' })
+          if (!tipos.has(k)) tipos.set(k, { documento: x.documento, tipo: x.tipo, subtipo: x.subtipo, descricao: x.descricao, qtd: 0, total: 0, por_dia: {}, pedidos_exemplo: [], suspeita_devolucao: SUSPEITA_DEVOLUCAO.test(`${x.descricao} ${x.subtipo}`) || x.tipo === 'BONUS' || x.documento.endsWith('CREDIT_NOTE') })
           const t = tipos.get(k)
           t.qtd++; t.total += x.valor; t.por_dia[x.data] = r2((t.por_dia[x.data] || 0) + x.valor)
           if (x.pedido && t.pedidos_exemplo.length < 5 && !t.pedidos_exemplo.includes(x.pedido)) t.pedidos_exemplo.push(x.pedido)
@@ -187,6 +231,7 @@ function criarDiagnosticoCobrancasML({ sb, http, getToken, log = console.log, es
         r.tipos = [...tipos.values()].map((t) => ({ ...t, total: r2(t.total) })).sort((a, b) => Math.abs(b.total) - Math.abs(a.total))
 
         // 2) reclamações/devoluções abertas no período e se a venda ainda conta como faturamento no TMP10
+        progresso(`${r.apelido}: reclamações e devoluções`)
         const recl = await reclamacoes(conta, de, ate, avisos)
         const resumoRecl = {}
         for (const c of recl) { const k = `${c.tipo}|${c.etapa}|${c.situacao}|${c.entidades.includes('return') ? 'com devolução' : 'sem devolução'}`; resumoRecl[k] = (resumoRecl[k] || 0) + 1 }
@@ -199,6 +244,18 @@ function criarDiagnosticoCobrancasML({ sb, http, getToken, log = console.log, es
           noTmp.push(...(ords || []))
         }
         const contando = noTmp.filter((o) => o.status !== 'cancelado')
+        const statusTmp = new Map(noTmp.map((o) => [String(o.ml_order_id), o]))
+        const comDev = recl.filter((c) => c.pedido && (c.entidades.includes('return') || c.tipo === 'return')).slice(0, 300)
+        r.devolucoes = []
+        for (const c of comDev) {
+          progresso(`${r.apelido}: devolução ${r.devolucoes.length + 1} de ${comDev.length}`)
+          const dv = await devolucao(conta, c.id, avisos)
+          const o = statusTmp.get(c.pedido)
+          const custoVendedor = dv ? dv.envios.reduce((s, e) => s + (e.custo ? (e.custo.remetentes.filter((x) => x.e_o_vendedor).reduce((t, x) => t + x.custo, 0) + (e.custo.destinatario && e.custo.destinatario.e_o_vendedor ? e.custo.destinatario.custo : 0)) : 0), 0) : null
+          r.devolucoes.push({ reclamacao: c.id, pedido: c.pedido, aberta_em: String(c.criada || '').slice(0, 10), situacao_reclamacao: c.situacao, etapa: c.etapa, motivo: c.motivo, resolucao: c.resolucao,
+            devolucao: dv, custo_envio_vendedor: custoVendedor === null ? null : r2(custoVendedor),
+            no_tmp10: o ? { status: o.status, valor: Number(o.total_amount) || 0, data_venda: String(o.created_at_ml || '').slice(0, 10) } : null })
+        }
         r.devolucoes_x_faturamento = {
           pedidos_com_devolucao: pedidos.length,
           encontrados_no_tmp10: noTmp.length,
@@ -210,20 +267,19 @@ function criarDiagnosticoCobrancasML({ sb, http, getToken, log = console.log, es
         avisos.push(erroSeguro('conta', e))
       }
       log(`[COBRANCAS-ML] diagnóstico empresa ${empresaId} conta ${conta.id}: ${r.registros_no_periodo || 0} registro(s), ${avisos.length} aviso(s)`)
-      saida.push(r)
-    }
+      return r
+    }))
     return { periodo: { de, ate }, somente_leitura: true, contas: saida }
   }
 
   return { diagnosticar, registroSeguro, chavesDeMes }
 }
 
-function criarRotasCobrancasML({ sb, http, getToken, env = process.env, log = console.log, esperar, pausaMs }) {
+function criarRotasCobrancasML({ sb, http, getToken, env = process.env, log = console.log, esperar, pausaMs, opcoesDiagnostico = {} }) {
   const router = express.Router()
   const habilitada = String(env.COBRANCAS_ML_HABILITADO || '1') !== '0'
   const autenticar = criarAutenticar({ sb, log })
-  const diag = criarDiagnosticoCobrancasML({ sb, http, getToken, log, ...(esperar ? { esperar } : {}), ...(pausaMs !== undefined ? { pausaMs } : {}) })
-  const emAndamento = new Set()
+  const diag = criarDiagnosticoCobrancasML({ sb, http, getToken, log, ...(esperar ? { esperar } : {}), ...(pausaMs !== undefined ? { pausaMs } : {}), ...opcoesDiagnostico })
 
   router.use('/api/financeiro/cobrancas-ml', (req, res, next) => {
     if (!habilitada) return res.status(503).json({ ok: false, error: 'A leitura de cobranças do Mercado Livre está desligada neste servidor.' })
@@ -242,22 +298,36 @@ function criarRotasCobrancasML({ sb, http, getToken, env = process.env, log = co
     next()
   }
 
-  // DIAGNÓSTICO (só leitura): ?de=AAAA-MM-DD&ate=AAAA-MM-DD[&conta=<id>] — período máximo de 62 dias
-  router.get('/api/financeiro/cobrancas-ml/diagnostico', autenticar, empresaComAcesso, soAdmin, async (req, res) => {
-    const de = String(req.query.de || ''), ate = String(req.query.ate || '')
-    const conta = req.query.conta ? String(req.query.conta) : null
+  // DIAGNÓSTICO (só leitura), em SEGUNDO PLANO:
+  //   POST /api/financeiro/cobrancas-ml/diagnostico  { de, ate, conta? }  → 202 (começou)  — período máximo de 62 dias
+  //   GET  /api/financeiro/cobrancas-ml/diagnostico                        → situação e, quando terminar, o resultado
+  const trabalhos = new Map() // empresa → { situacao, inicio, fim, etapa, pedido, resultado, erro }
+  router.post('/api/financeiro/cobrancas-ml/diagnostico', express.json({ limit: '10kb' }), autenticar, empresaComAcesso, soAdmin, async (req, res) => {
+    const corpo = req.body || {}
+    const de = String(corpo.de || ''), ate = String(corpo.ate || '')
+    const conta = corpo.conta ? String(corpo.conta) : null
     if (!dataValida(de) || !dataValida(ate) || de > ate) return res.status(400).json({ ok: false, error: 'Informe de e ate no formato AAAA-MM-DD (de ≤ ate).' })
     if ((Date.parse(ate) - Date.parse(de)) / 864e5 > 62) return res.status(400).json({ ok: false, error: 'Período máximo: 62 dias.' })
     if (conta && !/^[0-9a-f-]{36}$/i.test(conta)) return res.status(400).json({ ok: false, error: 'Conta inválida.' })
-    if (emAndamento.has(req.empresaId)) return res.status(409).json({ ok: false, error: 'Já existe um diagnóstico rodando para a sua empresa. Aguarde terminar.' })
-    emAndamento.add(req.empresaId)
-    try {
-      res.json({ ok: true, ...(await diag.diagnosticar(req.empresaId, { de, ate, contaId: conta })) })
-    } catch (e) {
-      const st = e.status || 500
-      if (st >= 500) log(`[COBRANCAS-ML] erro no diagnóstico (empresa ${req.empresaId})`)
-      res.status(st).json({ ok: false, error: st >= 500 ? 'Não foi possível concluir agora. Tente de novo em instantes.' : e.message })
-    } finally { emAndamento.delete(req.empresaId) }
+    if (conta) {
+      const { data: c, error } = await sb.from('ml_accounts').select('id, platform, active').eq('id', conta).eq('empresa_id', req.empresaId).maybeSingle()
+      if (error) return res.status(500).json({ ok: false, error: 'Não foi possível conferir a conta.' })
+      if (!c || c.active === false || String(c.platform || '').toLowerCase() === 'shopee') return res.status(404).json({ ok: false, error: 'Conta do Mercado Livre não encontrada nesta empresa.' })
+    }
+    const atual = trabalhos.get(req.empresaId)
+    if (atual && atual.situacao === 'rodando') return res.status(409).json({ ok: false, error: 'Já existe um diagnóstico rodando para a sua empresa. Aguarde terminar.', etapa: atual.etapa })
+    const t = { situacao: 'rodando', inicio: new Date().toISOString(), fim: null, etapa: 'começando', pedido: { de, ate, conta }, resultado: null, erro: null }
+    trabalhos.set(req.empresaId, t)
+    diag.diagnosticar(req.empresaId, { de, ate, contaId: conta, progresso: (e) => { t.etapa = e } })
+      .then((r) => { t.resultado = r; t.situacao = 'pronto' })
+      .catch((e) => { t.situacao = 'erro'; t.erro = e.status && e.status < 500 ? e.message : 'Não foi possível concluir o diagnóstico.'; log(`[COBRANCAS-ML] erro no diagnóstico (empresa ${req.empresaId})`) })
+      .finally(() => { t.fim = new Date().toISOString() })
+    res.status(202).json({ ok: true, iniciado: true, somente_leitura: true })
+  })
+  router.get('/api/financeiro/cobrancas-ml/diagnostico', autenticar, empresaComAcesso, soAdmin, (req, res) => {
+    const t = trabalhos.get(req.empresaId)
+    if (!t) return res.json({ ok: true, situacao: 'nenhum' })
+    res.json({ ok: true, situacao: t.situacao, inicio: t.inicio, fim: t.fim, etapa: t.etapa, pedido: t.pedido, erro: t.erro, ...(t.situacao === 'pronto' ? t.resultado : {}) })
   })
 
   return router
