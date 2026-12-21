@@ -43,17 +43,25 @@ function criarServico({ sb, envioPush = null, log = console.log, agora = () => n
   }
 
   // Todas as vendas (marketplace + vendas externas) de uma janela, já calculadas
+  // Vendas anuladas no Mercado Livre (devolução reembolsada por inteiro ou cancelamento depois da compra) ficam FORA:
+  // não entram no faturamento, na tarifa, no frete, no custo nem no lucro — saem do dia em que foram vendidas.
   async function vendasDaJanela(empresaId, per, { externas = true, marketplace = true } = {}) {
-    const [pedidos, produtos, fin, gastosDia] = await Promise.all([
+    const [todos, produtos, fin, gastosDia, listaAnuladas] = await Promise.all([
       marketplace ? dados.pedidosMarketplace(sb, empresaId, per.ini, per.fim) : Promise.resolve([]),
       dados.produtos(sb, empresaId),
       dados.configFinanceira(sb, empresaId),
-      dados.despesasAvulsas(sb, empresaId, per.de, per.ate)
+      dados.despesasAvulsas(sb, empresaId, per.de, per.ate),
+      marketplace ? dados.vendasAnuladas(sb, empresaId) : Promise.resolve([])
     ])
+    const idsAnulados = new Set((listaAnuladas || []).map((a) => String(a.ml_order_id)))
+    const ehAnulado = (o) => String(o.platform || '').toLowerCase() !== 'shopee' && idsAnulados.has(String(o.ml_order_id))
+    const pedidos = todos.filter((o) => !ehAnulado(o))
+    const anuladas = todos.filter(ehAnulado).map((o) => ({ pedido: String(o.ml_order_id), conta: o.account_nickname || null, data: o.created_at_ml, valor: Number(o.total_amount) || 0 }))
     const ext = externas ? await dados.vendasExternas(sb, empresaId, per) : null
     const linhas = dre.calcularVendas({ pedidosMarketplace: pedidos, produtos, impostoGlobalPct: fin.impostoGlobalPct, externas: ext })
-    return { linhas, produtos, fin, ext, gastosDia }
+    return { linhas, produtos, fin, ext, gastosDia, anuladas }
   }
+  const resumoAnuladas = (lista) => ({ qtd: lista.length, valor: Math.round(lista.reduce((s, a) => s + a.valor, 0) * 100) / 100 })
 
   // ── DRE ─────────────────────────────────────────────────────────────────────────────
   // Cálculo único do DRE (usado pela Central, pela tela Financeiro e pelo assistente)
@@ -65,7 +73,7 @@ function criarServico({ sb, envioPush = null, log = console.log, agora = () => n
     if (filtros.origem && !ORIGENS.includes(filtros.origem)) throw Object.assign(new Error('Origem inválida.'), { status: 400 })
     const soMarketplace = filtros.origem === 'marketplace' || (filtros.marketplace && filtros.marketplace !== 'venda_externa')
     const soExterna = filtros.origem === 'venda_externa' || filtros.marketplace === 'venda_externa' || !!filtros.vendedor
-    const { linhas, fin, ext, gastosDia } = await vendasDaJanela(empresaId, per, { externas: !soMarketplace, marketplace: !soExterna })
+    const { linhas, fin, ext, gastosDia, anuladas } = await vendasDaJanela(empresaId, per, { externas: !soMarketplace, marketplace: !soExterna })
     const filtradas = dre.filtrar(linhas, filtros)
     // Despesas fixas: só no resultado "da empresa" (sem filtro de canal único, conta, produto, anúncio, vendedor ou envio).
     // "Mercado Livre + Shopee" (origem=marketplace) também é visão da empresa — é a visão da tela Financeiro.
@@ -79,6 +87,10 @@ function criarServico({ sb, envioPush = null, log = console.log, agora = () => n
       dias: per.dias, impostoGlobalPct: fin.impostoGlobalPct
     })
     res.produtos_vendidos = filtradas.reduce((s, l) => s + l.itens.reduce((t, i) => t + i.quantidade, 0), 0)
+    // informativo: vendas do ML do período que foram anuladas (já estão FORA de todos os números acima)
+    const anuladasVisiveis = (filtros.marketplace && filtros.marketplace !== 'mercadolivre') || filtros.sku || filtros.anuncio || filtros.tipo_envio ? []
+      : anuladas.filter((a) => !filtros.conta || a.conta === filtros.conta)
+    res.vendas_anuladas = resumoAnuladas(anuladasVisiveis)
     return { per, filtros, linhas, filtradas, res, ext }
   }
 
@@ -105,7 +117,7 @@ function criarServico({ sb, envioPush = null, log = console.log, agora = () => n
   // Regra única de "vendas/faturamento" usada pela Central (relatório) e pelo Painel Executivo:
   //   · fonte: pedidos do Mercado Livre e da Shopee (ml_orders) + vendas externas (revenda_pedidos);
   //   · dia/mês no horário de Brasília: de 00:00:00.000 até 23:59:59.999 (nada de pedido com data futura);
-  //   · fora: pedidos com status "cancelado" (mesma regra de todas as telas);
+  //   · fora: pedidos com status "cancelado" (mesma regra de todas as telas) e vendas ANULADAS no ML (ml_devolucoes);
   //   · faturamento = valor total do pedido (total_amount / valor_total), sem descontar taxa nem frete.
   // Os números saem de dre.resumo — exatamente os mesmos do DRE da Central para o mesmo período.
   async function indicadores(empresaId) {
@@ -114,19 +126,20 @@ function criarServico({ sb, envioPush = null, log = console.log, agora = () => n
     const inicioMes = hoje.slice(0, 8) + '01'
     const de = ontem < inicioMes ? ontem : inicioMes
     const per = { ini: inicioDoDia(de), fim: fimDoDia(hoje), de, ate: hoje, dias: Math.round((fimDoDia(hoje) - inicioDoDia(de) + 1) / 86400000) }
-    const { linhas, fin, ext, gastosDia } = await vendasDaJanela(empresaId, per)
+    const { linhas, fin, ext, gastosDia, anuladas } = await vendasDaJanela(empresaId, per)
     const diaDe = (l) => diaBrasilia(new Date(l.data))
     const resumoEntre = (d1, d2) => {
       const ls = linhas.filter((l) => { const d = diaDe(l); return d >= d1 && d <= d2 })
       const dias = Math.round((fimDoDia(d2) - inicioDoDia(d1) + 1) / 86400000)
       const r = dre.resumo(ls, { despesasFixas: fin.despesasFixas, gastosDia: (gastosDia || []).filter((g) => g.data >= d1 && g.data <= d2), gastosExternos: ((ext && ext.gastos) || []).filter((g) => g.data >= d1 && g.data <= d2), dias, impostoGlobalPct: fin.impostoGlobalPct })
       r.produtos_vendidos = ls.reduce((t, l) => t + l.itens.reduce((u, i) => u + i.quantidade, 0), 0)
+      r.vendas_anuladas = resumoAnuladas((anuladas || []).filter((a) => { const d = diaBrasilia(new Date(a.data)); return d >= d1 && d <= d2 }))
       return { resumo: r, linhas: ls }
     }
     const h = resumoEntre(hoje, hoje), o = resumoEntre(ontem, ontem), m = resumoEntre(inicioMes, hoje)
     return {
       gerado_em: agora().toISOString(), data: hoje,
-      regra: 'Mercado Livre + Shopee + Vendas Externas; dia no horário de Brasília (00:00–23:59:59); cancelados fora; faturamento = valor total do pedido.',
+      regra: 'Mercado Livre + Shopee + Vendas Externas; dia no horário de Brasília (00:00–23:59:59); cancelados e vendas anuladas no ML (devolução reembolsada/cancelamento) fora; faturamento = valor total do pedido.',
       hoje: h.resumo, ontem: o.resumo, mes: m.resumo,
       canais_hoje: dre.agrupar(h.linhas, 'marketplace'),
       canais_ontem: dre.agrupar(o.linhas, 'marketplace')

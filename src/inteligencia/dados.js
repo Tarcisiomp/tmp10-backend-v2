@@ -64,6 +64,19 @@ async function despesasAvulsas(sb, empresaId, de, ate) {
   }
 }
 
+// Vendas ANULADAS no Mercado Livre (SQL 57: ml_devolucoes, Etapa B das devoluções) — reembolso total ao cliente
+// ou pedido cancelado depois da compra. O ML estorna venda, tarifa e frete: a venda não aconteceu e sai do DRE.
+// Sem a tabela (SQL 57 não rodado ou desligado pelo 57-reverter) → lista vazia: o relatório segue como antes.
+async function vendasAnuladas(sb, empresaId) {
+  try {
+    return await lerTudo(() => sb.from('ml_devolucoes').select('ml_order_id, tipo, valor_venda, conta_apelido')
+      .eq('empresa_id', empresaId).eq('anulada', true))
+  } catch (e) {
+    if (TABELA_AUSENTE.test(String(e && e.message))) return []
+    throw e
+  }
+}
+
 async function vendasExternas(sb, empresaId, { ini, fim, de, ate }) {
   const pedidos = await lerTudo(() => sb.from('revenda_pedidos')
     .select('id, numero_pedido, vendedor_id, cliente_id, valor_total, status, created_at, com_nota_fiscal')
@@ -98,4 +111,4 @@ async function financeiro(sb, empresaId) {
   return { pagar, receber, contas: contas.filter((c) => c.ativo !== false) }
 }
 
-module.exports = { lerTudo, lerPorIds, pedidosMarketplace, produtos, configFinanceira, despesasAvulsas, vendasExternas, anuncios, financeiro, num }
+module.exports = { lerTudo, lerPorIds, pedidosMarketplace, produtos, configFinanceira, despesasAvulsas, vendasAnuladas, vendasExternas, anuncios, financeiro, num }
