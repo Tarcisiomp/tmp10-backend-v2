@@ -14,7 +14,9 @@
 //   GET /post-purchase/v1/claims/search?players.role=respondent&players.user_id=..&range=date_created:..  reclamações
 //   GET /post-purchase/v2/claims/{CLAIM_ID}/returns                                       a devolução da reclamação
 //   GET /shipments/{SHIPMENT_ID}/costs                                                    quanto o envio da devolução custou
-// Roda em SEGUNDO PLANO (pode levar vários minutos por causa do limite do faturamento): POST inicia, GET acompanha.
+// Roda em SEGUNDO PLANO: POST inicia, GET acompanha. O faturamento só é lido com { faturamento: true } (lento).
+// Visto em 21/12/2026: no ML a devolução vem como reclamação do tipo "returns"; o custo do envio de volta sai de
+// /post-purchase/v2/claims/{id}/returns → /shipments/{id}/costs (sem o limite de 5/min do faturamento).
 //
 // Segurança: sessão do Supabase → usuário ATIVO → empresa DA SESSÃO → só ADMINISTRADOR (vendedor externo não entra).
 // A conta é sempre conferida como da empresa da sessão. O token vem do cofre pelo getToken já existente e
@@ -194,7 +196,7 @@ function criarDiagnosticoCobrancasML({ sb, http, getToken, log = console.log, es
     }
   }
 
-  async function diagnosticar(empresaId, { de, ate, contaId = null, progresso = () => {} }) {
+  async function diagnosticar(empresaId, { de, ate, contaId = null, faturamento = false, progresso = () => {} }) {
     const { data: contas, error } = await sb.from('ml_accounts').select('*').eq('empresa_id', empresaId)
     if (error) throw new Error('Não foi possível ler as contas.')
     const alvo = (contas || []).filter((c) => c.active !== false && String(c.platform || '').toLowerCase() !== 'shopee' && (!contaId || c.id === contaId))
@@ -205,11 +207,11 @@ function criarDiagnosticoCobrancasML({ sb, http, getToken, log = console.log, es
       const avisos = []
       const r = { conta: conta.id, apelido: conta.nickname || null, avisos }
       try {
-        // 1) faturamento: todas as cobranças e estornos do período
-        const pers = await periodos(conta, avisos)
+        // 1) faturamento (opcional: { faturamento: true }) — todas as cobranças e estornos do período
+        const pers = faturamento ? await periodos(conta, avisos) : []
         r.periodos_ml = pers.slice(0, 6)
         const daLista = pers.filter((p) => p.chave && (!p.ate || p.ate >= de) && (!p.de || p.de <= ate)).map((p) => p.chave)
-        const chaves = [...new Set(daLista.length ? daLista : chavesDeMes(de, ate))]
+        const chaves = faturamento ? [...new Set(daLista.length ? daLista : chavesDeMes(de, ate))] : []
         r.chaves_consultadas = chaves
         const vistos = new Map()
         r.campos_ml = {}
@@ -243,9 +245,10 @@ function criarDiagnosticoCobrancasML({ sb, http, getToken, log = console.log, es
         progresso(`${r.apelido}: reclamações e devoluções`)
         const recl = await reclamacoes(conta, de, ate, avisos)
         const resumoRecl = {}
-        for (const c of recl) { const k = `${c.tipo}|${c.etapa}|${c.situacao}|${c.entidades.includes('return') ? 'com devolução' : 'sem devolução'}`; resumoRecl[k] = (resumoRecl[k] || 0) + 1 }
+        const ehDevolucao = (c) => c.entidades.includes('return') || c.tipo === 'return' || c.tipo === 'returns'
+        for (const c of recl) { const k = `${c.tipo}|${c.etapa}|${c.situacao}|${ehDevolucao(c) ? 'com devolução' : 'sem devolução'}`; resumoRecl[k] = (resumoRecl[k] || 0) + 1 }
         r.reclamacoes = { total: recl.length, por_tipo: resumoRecl }
-        const pedidos = [...new Set(recl.filter((c) => c.pedido && (c.entidades.includes('return') || c.tipo === 'return')).map((c) => c.pedido))]
+        const pedidos = [...new Set(recl.filter((c) => c.pedido && ehDevolucao(c)).map((c) => c.pedido))]
         const noTmp = []
         for (let i = 0; i < pedidos.length; i += 100) {
           const { data: ords, error: e2 } = await sb.from('ml_orders').select('ml_order_id, status, total_amount, created_at_ml').eq('empresa_id', empresaId).in('ml_order_id', pedidos.slice(i, i + 100))
@@ -254,7 +257,7 @@ function criarDiagnosticoCobrancasML({ sb, http, getToken, log = console.log, es
         }
         const contando = noTmp.filter((o) => o.status !== 'cancelado')
         const statusTmp = new Map(noTmp.map((o) => [String(o.ml_order_id), o]))
-        const comDev = recl.filter((c) => c.pedido && (c.entidades.includes('return') || c.tipo === 'return')).slice(0, 300)
+        const comDev = recl.filter((c) => c.pedido && ehDevolucao(c)).slice(0, 300)
         r.devolucoes = []
         for (const c of comDev) {
           progresso(`${r.apelido}: devolução ${r.devolucoes.length + 1} de ${comDev.length}`)
@@ -315,6 +318,7 @@ function criarRotasCobrancasML({ sb, http, getToken, env = process.env, log = co
     const corpo = req.body || {}
     const de = String(corpo.de || ''), ate = String(corpo.ate || '')
     const conta = corpo.conta ? String(corpo.conta) : null
+    const faturamento = corpo.faturamento === true
     if (!dataValida(de) || !dataValida(ate) || de > ate) return res.status(400).json({ ok: false, error: 'Informe de e ate no formato AAAA-MM-DD (de ≤ ate).' })
     if ((Date.parse(ate) - Date.parse(de)) / 864e5 > 62) return res.status(400).json({ ok: false, error: 'Período máximo: 62 dias.' })
     if (conta && !/^[0-9a-f-]{36}$/i.test(conta)) return res.status(400).json({ ok: false, error: 'Conta inválida.' })
@@ -325,9 +329,9 @@ function criarRotasCobrancasML({ sb, http, getToken, env = process.env, log = co
     }
     const atual = trabalhos.get(req.empresaId)
     if (atual && atual.situacao === 'rodando') return res.status(409).json({ ok: false, error: 'Já existe um diagnóstico rodando para a sua empresa. Aguarde terminar.', etapa: atual.etapa })
-    const t = { situacao: 'rodando', inicio: new Date().toISOString(), fim: null, etapa: 'começando', pedido: { de, ate, conta }, resultado: null, erro: null }
+    const t = { situacao: 'rodando', inicio: new Date().toISOString(), fim: null, etapa: 'começando', pedido: { de, ate, conta, faturamento }, resultado: null, erro: null }
     trabalhos.set(req.empresaId, t)
-    diag.diagnosticar(req.empresaId, { de, ate, contaId: conta, progresso: (e) => { t.etapa = e } })
+    diag.diagnosticar(req.empresaId, { de, ate, contaId: conta, faturamento, progresso: (e) => { t.etapa = e } })
       .then((r) => { t.resultado = r; t.situacao = 'pronto' })
       .catch((e) => { t.situacao = 'erro'; t.erro = e.status && e.status < 500 ? e.message : 'Não foi possível concluir o diagnóstico.'; log(`[COBRANCAS-ML] erro no diagnóstico (empresa ${req.empresaId})`) })
       .finally(() => { t.fim = new Date().toISOString() })
