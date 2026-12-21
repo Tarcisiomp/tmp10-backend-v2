@@ -168,7 +168,8 @@ test('modo report: deixa passar e registra no log', () => {
 
 // ── 6. Rotinas automáticas continuam registradas ────────────────────
 test('as 12 rotinas automáticas (cron) continuam registradas + 1 do Super Admin + 2 do Estoque Central (conferência Shopee e fila)', () => {
-  assert.equal(registro.crons, 16) // + 1 da Etapa 0: cofre-pendencias (só age se houver token pendente)
+  assert.equal(registro.crons, 17) // + 1 da Etapa 0: cofre-pendencias (só age se houver token pendente)
+  // + 1 (21/12/2026): devoluções do ML (src/financeiro/devolucoesML.js), 6h40 e 18h40 — só lê o ML e grava ml_devolucoes
 })
 
 // ── 7. Perguntas passam a gravar a empresa ──────────────────────────
