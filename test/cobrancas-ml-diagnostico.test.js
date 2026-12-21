@@ -76,9 +76,9 @@ function mlFalso({ falharPeriodos = false } = {}) {
       if (u.pathname === '/shipments/555/costs') return { data: { gross_amount: 30, receiver: { user_id: 111, cost: 0 }, senders: [{ user_id: 111, cost: 21.9 }, { user_id: 999, cost: 0 }] } }
       if (u.pathname === '/post-purchase/v1/claims/search') {
         if (!u.searchParams.get('stage')) { const e = new Error('x'); e.response = { status: 400, data: { error: 'bad_request_error', message: 'atLeastOneFilterProvided' } }; throw e }
-        if (u.searchParams.get('stage') !== 'claim') return { data: { paging: { total: 1 }, data: [{ id: 1, type: 'mediations', stage: 'dispute', status: 'closed', resource: 'order', resource_id: 9001, related_entities: ['return'] }] } }
+        if (u.searchParams.get('stage') !== 'claim') return { data: { paging: { total: 1 }, data: [{ id: 1, type: 'returns', stage: 'dispute', status: 'closed', resource: 'order', resource_id: 9001, related_entities: [] }] } }
         return { data: { paging: { total: 3 }, data: [
-          { id: 1, type: 'mediations', stage: 'claim', status: 'closed', resource: 'order', resource_id: 9001, related_entities: ['return'], reason_id: 'PDD1', players: [{ user_id: 5 }] },
+          { id: 1, type: 'returns', stage: 'claim', status: 'closed', resource: 'order', resource_id: 9001, related_entities: [], reason_id: 'PDD1', players: [{ user_id: 5 }] },
           { id: 2, type: 'mediations', stage: 'claim', status: 'opened', resource: 'order', resource_id: 9002, related_entities: ['return'] },
           { id: 3, type: 'mediations', stage: 'claim', status: 'opened', resource: 'order', resource_id: 9003, related_entities: [] }
         ] } }
@@ -100,7 +100,7 @@ const U = '/api/financeiro/cobrancas-ml/diagnostico'
 const iniciar = (url, corpo, tok = 'tok-admin') => fetch(url + U, { method: 'POST', headers: { 'content-type': 'application/json', ...(tok ? { authorization: 'Bearer ' + tok } : {}) }, body: JSON.stringify(corpo) }).then(async (r) => ({ status: r.status, j: await r.json() }))
 const situacao = (url, tok = 'tok-admin') => fetch(url + U, { headers: tok ? { authorization: 'Bearer ' + tok } : {} }).then(async (r) => ({ status: r.status, j: await r.json() }))
 async function get(url, q, tok = 'tok-admin') {
-  const p = Object.fromEntries(new URLSearchParams(q))
+  const p = { ...Object.fromEntries(new URLSearchParams(q)), faturamento: true }
   const r = await iniciar(url, p, tok)
   if (r.status !== 202) return r
   for (let i = 0; i < 200; i++) { const s = await situacao(url, tok); if (s.j.situacao !== 'rodando') return s; await new Promise((ok) => setTimeout(ok, 10)) }
@@ -187,5 +187,20 @@ test('um diagnóstico por vez por empresa; GET mostra a situação', async () =>
     for (let i = 0; i < 200 && (await situacao(s.url)).j.situacao === 'rodando'; i++) await new Promise((ok) => setTimeout(ok, 10))
     assert.equal((await situacao(s.url)).j.situacao, 'pronto')
     assert.deepEqual(s.sb.escritas, [])
+  } finally { s.fechar() }
+})
+
+test('sem { faturamento: true } não consulta o faturamento (rápido) e ainda acha devolução e custo', async () => {
+  const s = await subir()
+  try {
+    await iniciar(s.url, { de: '2026-12-01', ate: '2026-12-20' })
+    let j
+    for (let i = 0; i < 200; i++) { j = (await situacao(s.url)).j; if (j.situacao !== 'rodando') break; await new Promise((ok) => setTimeout(ok, 10)) }
+    assert.equal(j.situacao, 'pronto')
+    assert.ok(!s.ml.chamadas.some((x) => x.url.includes('/billing/')), 'nenhuma consulta ao faturamento')
+    const c = j.contas[0]
+    assert.equal(c.registros_no_periodo, 0)
+    assert.equal(c.devolucoes.find((x) => x.pedido === '9001').custo_envio_vendedor, 21.9)
+    assert.equal(c.devolucoes_x_faturamento.ainda_contam_como_venda, 1)
   } finally { s.fechar() }
 })
