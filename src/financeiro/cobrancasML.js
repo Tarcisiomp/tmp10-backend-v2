@@ -73,14 +73,16 @@ function registroSeguro(r) {
 
 function criarDiagnosticoCobrancasML({ sb, http, getToken, log = console.log, esperar = (ms) => new Promise((r) => setTimeout(r, ms)), pausaMs = 250, maxPaginas = 30,
   intervaloFaturamentoMs = 13000, esperaLimiteMs = 65000, agoraMs = () => Date.now() }) {
-  const ultimaFaturamento = new Map() // conta → instante da última consulta ao faturamento (limite de 5 por minuto)
+  // O limite de 5 consultas/min do faturamento vale para o APLICATIVO inteiro (visto em 20/12/2026: 3 contas juntas = recusa).
+  // Por isso há UM relógio só para todas as contas.
+  let ultimaFaturamento = 0
   async function chamar(conta, caminho, { tentativas = 3, faturamento = false } = {}) {
     let ultimo
     for (let i = 0; i < (faturamento ? 4 : tentativas); i++) {
       if (faturamento) {
-        const falta = (ultimaFaturamento.get(conta.id) || 0) + intervaloFaturamentoMs - agoraMs()
+        const falta = ultimaFaturamento + intervaloFaturamentoMs - agoraMs()
         if (falta > 0) await esperar(falta)
-        ultimaFaturamento.set(conta.id, agoraMs())
+        ultimaFaturamento = agoraMs()
       }
       const token = await getToken(conta)
       if (!token) throw Object.assign(new Error('Conta sem autorização válida no Mercado Livre. Reconecte a conta no TMP10.'), { status: 409, semToken: true })
@@ -93,8 +95,10 @@ function criarDiagnosticoCobrancasML({ sb, http, getToken, log = console.log, es
         const d = e && e.response && e.response.data ? e.response.data : null
         ultimo = Object.assign(new Error(d ? String(d.message || d.error || `erro ${st}`).slice(0, 300) : String((e && e.message) || 'falha de rede').slice(0, 200)),
           { status: st, codigoML: d && (d.error || d.code) ? String(d.error || d.code).slice(0, 80) : null })
-        if (!(st === 429 || st === null || (st >= 500 && st < 600)) || i === (faturamento ? 4 : tentativas) - 1) throw ultimo
-        await esperar(st === 429 && faturamento ? esperaLimiteMs : 800 * Math.pow(2, i))
+        const limite = st === 429 || /code 429|rate limit/i.test(ultimo.message)
+        if (limite) ultimo.status = 429
+        if (!(limite || st === null || (st >= 500 && st < 600)) || i === (faturamento ? 4 : tentativas) - 1) throw ultimo
+        await esperar(limite ? esperaLimiteMs : 800 * Math.pow(2, i))
       }
     }
     throw ultimo
@@ -136,12 +140,15 @@ function criarDiagnosticoCobrancasML({ sb, http, getToken, log = console.log, es
   async function reclamacoes(conta, de, ate, avisos) {
     const lista = []
     const faixa = `date_created:after:${de}T00:00:00.000-03:00,before:${ate}T23:59:59.999-03:00`
-    const filtro = `players.role=respondent&players.user_id=${encodeURIComponent(conta.ml_user_id)}`
+    const vistas = new Set()
+    for (const etapa of ['claim', 'dispute', 'recontact', 'none']) {
     for (let offset = 0, pag = 0; pag < 40; pag++, offset += 50) {
       let d
-      try { d = await chamar(conta, `/post-purchase/v1/claims/search?${filtro}&range=${encodeURIComponent(faixa)}&offset=${offset}&limit=50`) } catch (e) { avisos.push(erroSeguro('reclamacoes', e)); break }
+      try { d = await chamar(conta, `/post-purchase/v1/claims/search?stage=${etapa}&range=${encodeURIComponent(faixa)}&offset=${offset}&limit=50`) } catch (e) { avisos.push(erroSeguro(`reclamacoes ${etapa}`, e)); break }
       const res = (d && (d.data || d.results)) || []
       for (const c of res) {
+        if (c.id != null && vistas.has(String(c.id))) continue
+        if (c.id != null) vistas.add(String(c.id))
         lista.push({
           id: c.id != null ? String(c.id) : null,
           tipo: c.type || null, etapa: c.stage || null, situacao: c.status || null,
@@ -154,6 +161,7 @@ function criarDiagnosticoCobrancasML({ sb, http, getToken, log = console.log, es
       }
       const total = d && d.paging ? Number(d.paging.total) : null
       if (res.length < 50 || (total !== null && offset + 50 >= total)) break
+    }
     }
     return lista
   }
@@ -191,8 +199,9 @@ function criarDiagnosticoCobrancasML({ sb, http, getToken, log = console.log, es
     if (error) throw new Error('Não foi possível ler as contas.')
     const alvo = (contas || []).filter((c) => c.active !== false && String(c.platform || '').toLowerCase() !== 'shopee' && (!contaId || c.id === contaId))
     if (contaId && !alvo.length) throw Object.assign(new Error('Conta do Mercado Livre não encontrada nesta empresa.'), { status: 404 })
-    // contas em paralelo: o limite de 5 consultas/min do faturamento é contado por conta
-    const saida = await Promise.all(alvo.map(async (conta) => {
+    // contas UMA DE CADA VEZ (o limite do faturamento é do aplicativo inteiro)
+    const saida = []
+    for (const conta of alvo) saida.push(await (async () => {
       const avisos = []
       const r = { conta: conta.id, apelido: conta.nickname || null, avisos }
       try {
@@ -268,7 +277,7 @@ function criarDiagnosticoCobrancasML({ sb, http, getToken, log = console.log, es
       }
       log(`[COBRANCAS-ML] diagnóstico empresa ${empresaId} conta ${conta.id}: ${r.registros_no_periodo || 0} registro(s), ${avisos.length} aviso(s)`)
       return r
-    }))
+    })())
     return { periodo: { de, ate }, somente_leitura: true, contas: saida }
   }
 
