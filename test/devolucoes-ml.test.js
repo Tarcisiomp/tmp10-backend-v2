@@ -3,13 +3,13 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const express = require('express')
-const { criarRotasDevolucoesML, situacaoPedido } = require('../src/financeiro/devolucoesML')
+const { criarRotasDevolucoesML, situacaoPedido, extrairCobrancas, freteDevolucao } = require('../src/financeiro/devolucoesML')
 
 const EMP = 'e1000000-0000-4000-8000-000000000001', OUTRA = 'e2000000-0000-4000-8000-000000000002', BLOQ = 'e3000000-0000-4000-8000-000000000003'
 const TOKEN = 'APP_USR-segredo-que-nunca-pode-aparecer'
 const AGORA = Date.parse('2026-12-21T12:00:00Z')
 
-function bancoFalso({ semTabela = false } = {}) {
+function bancoFalso({ semTabela = false, semColunas58 = false } = {}) {
   const escritas = []
   const t = {
     users: [
@@ -36,6 +36,7 @@ function bancoFalso({ semTabela = false } = {}) {
         upsert(linhas, op) {
           escritas.push(['upsert', nome, op])
           if (semTabela && nome === 'ml_devolucoes') return Promise.resolve({ error: { code: 'PGRST205', message: "Could not find the table 'public.ml_devolucoes'" } })
+          if (semColunas58 && linhas.some((l) => 'frete_devolucao' in l)) return Promise.resolve({ error: { code: 'PGRST204', message: "Could not find the 'frete_devolucao' column of 'ml_devolucoes' in the schema cache" } })
           for (const l of linhas) { const i = t[nome].findIndex((x) => x.empresa_id === l.empresa_id && x.ml_order_id === l.ml_order_id); if (i >= 0) t[nome][i] = { ...t[nome][i], ...l }; else t[nome].push({ ...l }) }
           return Promise.resolve({ error: null })
         },
@@ -54,6 +55,7 @@ function bancoFalso({ semTabela = false } = {}) {
 
 function mlFalso() {
   const chamadas = []
+  let limite429 = true
   const claims = {
     claim: [
       { id: 11, type: 'returns', stage: 'claim', status: 'closed', resource: 'order', resource_id: 9001, date_created: '2026-12-15T10:00:00.000-04:00', players: [{ user_id: 5 }] },
@@ -79,6 +81,18 @@ function mlFalso() {
         return { data: { paging: { total: (claims[u.searchParams.get('stage')] || []).length }, data: claims[u.searchParams.get('stage')] || [] } }
       }
       if (u.pathname === '/post-purchase/v2/claims/11/returns') return { data: { status: 'delivered', subtype: 'return_total', status_money: 'refunded', shipments: [{ type: 'return', destination: { name: 'seller_address', shipping_address: { street_name: 'Rua Secreta' } } }] } }
+      if (u.pathname === '/billing/integration/group/ML/order/details') {
+        if (limite429) { limite429 = false; const e = new Error('x'); e.response = { status: 400, data: { message: 'Http status error with code 429' } }; throw e }
+        const ids = (u.searchParams.get('order_ids') || '').split(',')
+        const ch = (id, pedido, data, tipo, sub, desc, valor) => ({ charge_info: { detail_id: id, creation_date_time: data + 'T10:00:00', detail_type: tipo, detail_sub_type: sub, transaction_detail: desc, detail_amount: valor }, sales_info: [{ order_id: pedido, buyer_name: 'COMPRADOR' }] })
+        const todas = [
+          ch(1, 9001, '2026-12-09', 'CHARGE', 'CV', 'Tarifa de venda', 8.18),
+          ch(2, 9001, '2026-12-16', 'CHARGE', 'CXDED', 'Tarifa de devolução por envio externo ou intermunicipal', 12.07),
+          ch(3, 9001, '2026-12-17', 'BONUS', 'BXDED', 'Cancelamento da tarifa de devolução por envio externo ou intermunicipal', 5),
+          ch(4, 9001, '2026-12-16', 'BONUS', 'BV', 'Cancelamento de tarifa de venda', 8.18)
+        ].filter((r) => ids.includes(String(r.sales_info[0].order_id)))
+        return { data: { results: todas } }
+      }
       const m = u.pathname.match(/^\/orders\/(\d+)$/)
       if (m && pedidos[m[1]]) return { data: pedidos[m[1]] }
       const e = new Error('x'); e.response = { status: 404, data: { message: 'not found' } }; throw e
@@ -89,10 +103,11 @@ function mlFalso() {
 
 async function subir(opBanco = {}) {
   const sb = bancoFalso(opBanco); const ml = mlFalso()
+  const esperas = []
   const app = express()
-  const r = criarRotasDevolucoesML({ sb, http: ml.http, getToken: async (c) => c.access_token || null, env: {}, log: () => {}, opcoes: { agora: () => AGORA, esperar: async () => {}, pausaMs: 0 } })
+  const r = criarRotasDevolucoesML({ sb, http: ml.http, getToken: async (c) => c.access_token || null, env: {}, log: () => {}, opcoes: { agora: () => AGORA, esperar: async (ms) => { esperas.push(ms) }, pausaMs: 0 } })
   app.use(r.router)
-  return new Promise((res) => { const s = app.listen(0, () => res({ url: `http://127.0.0.1:${s.address().port}`, fechar: () => s.close(), sb, ml, sincronizarTodas: r.sincronizarTodas })) })
+  return new Promise((res) => { const s = app.listen(0, () => res({ url: `http://127.0.0.1:${s.address().port}`, fechar: () => s.close(), sb, ml, esperas, sincronizarTodas: r.sincronizarTodas })) })
 }
 const U = '/api/financeiro/devolucoes-ml'
 const req = (url, caminho, { metodo = 'GET', corpo, tok = 'tok-admin' } = {}) => fetch(url + caminho, { method: metodo, headers: { 'content-type': 'application/json', ...(tok ? { authorization: 'Bearer ' + tok } : {}) }, body: corpo ? JSON.stringify(corpo) : undefined }).then(async (r) => ({ status: r.status, j: await r.json() }))
@@ -158,8 +173,12 @@ test('lista por período com resumo e por dia', async () => {
     await sincronizar(s)
     const r = await req(s.url, U + '?de=2026-12-01&ate=2026-12-21')
     assert.equal(r.status, 200)
-    assert.deepEqual(r.j.resumo, { pedidos: 4, devolucoes: 1, cancelamentos: 1, anuladas: 2, valor_anulado: 101.09, parciais: 1, valor_reembolsado_parcial: 40 })
-    assert.deepEqual(r.j.por_dia.find((d) => d.dia === '2026-12-14'), { dia: '2026-12-14', pedidos: 1, anuladas: 1, valor_anulado: 71.09 })
+    assert.deepEqual(r.j.resumo, { pedidos: 4, devolucoes: 1, cancelamentos: 1, anuladas: 2, valor_anulado: 101.09, parciais: 1, valor_reembolsado_parcial: 40,
+      frete_devolucao: 7.07, frete_devolucao_instalado: true, devolucoes_sem_cobrancas_lidas: 0 })
+    assert.deepEqual(r.j.por_dia.find((d) => d.dia === '2026-12-14'), { dia: '2026-12-14', pedidos: 1, anuladas: 1, valor_anulado: 71.09, frete_devolucao: 7.07 })
+    const it = r.j.itens.find((i) => i.pedido === '9001')
+    assert.equal(it.frete_devolucao, 7.07); assert.equal(it.frete_devolucao_cobrado, 12.07); assert.equal(it.frete_devolucao_estornado, 5)
+    assert.equal(it.cobrancas.length, 4, 'lista completa das cobranças do pedido para conferência')
     assert.equal((await req(s.url, U + '?de=2026-12-15&ate=2026-12-21')).j.resumo.pedidos, 2)
   } finally { s.fechar() }
 })
@@ -182,5 +201,43 @@ test('rotina diária: todas as empresas ativas com conta ML, pula empresa bloque
     const empresas = [...new Set(s.sb.t.ml_devolucoes.map((l) => l.empresa_id))].sort()
     assert.deepEqual(empresas, [EMP, OUTRA].sort())
     assert.ok(!s.ml.chamadas.some((x) => x.auth === 'Bearer tok-bloq'), 'empresa bloqueada não consulta o ML')
+  } finally { s.fechar() }
+})
+
+test('cobranças: extrai de qualquer formato e separa só o frete de devolução (cobrado − estornado)', () => {
+  const c = extrairCobrancas({ results: [{ order_id: 77, details: [{ charge_info: { detail_id: 1, creation_date_time: '2026-12-10T08:00:00', detail_type: 'CHARGE', detail_sub_type: 'CXDED', transaction_detail: 'Tarifa de devolução por envio externo ou intermunicipal', detail_amount: 12.07 } },
+    { charge_info: { detail_id: 2, creation_date_time: '2026-12-10T08:00:00', detail_type: 'CHARGE', detail_sub_type: 'CXD', transaction_detail: 'Envios no Mercado Livre por sua conta', detail_amount: 16.51 } }] }] })
+  assert.deepEqual(c.map((x) => x.pedido), ['77', '77'])
+  assert.deepEqual(freteDevolucao(c), { frete_devolucao: 12.07, frete_devolucao_cobrado: 12.07, frete_devolucao_estornado: 0, frete_devolucao_data: '2026-12-10' })
+  assert.deepEqual(freteDevolucao([]), { frete_devolucao: 0, frete_devolucao_cobrado: 0, frete_devolucao_estornado: 0, frete_devolucao_data: null })
+})
+
+test('frete de devolução: lê as cobranças do pedido devolvido (faturamento com ritmo e espera do limite) e grava', async () => {
+  const s = await subir()
+  try {
+    const r = await sincronizar(s)
+    const c = r.j.contas.find((x) => x.apelido === 'ADAO MATERIAIS')
+    assert.equal(c.frete_devolucao, 7.07); assert.equal(c.cobrancas_lidas, 1)
+    const l = s.sb.t.ml_devolucoes.find((x) => x.ml_order_id === '9001')
+    assert.deepEqual([l.frete_devolucao, l.frete_devolucao_cobrado, l.frete_devolucao_estornado, l.frete_devolucao_data], [7.07, 12.07, 5, '2026-12-16'])
+    assert.ok(!JSON.stringify(l.cobrancas_ml).includes('COMPRADOR'), 'sem dado do comprador')
+    assert.ok(s.esperas.includes(65000), 'limite do faturamento (400 "code 429"): espera 65 s e tenta de novo')
+    const fat = s.ml.chamadas.filter((x) => x.url.includes('/billing/'))
+    assert.equal(fat.length, 2, 'uma consulta (que levou limite) + a repetição; só o pedido com devolução')
+    assert.ok(fat.every((x) => new URL(x.url).searchParams.get('order_ids') === '9001'))
+    assert.ok(!('frete_devolucao' in s.sb.t.ml_devolucoes.find((x) => x.ml_order_id === '9002')), 'pedido sem devolução não recebe frete')
+  } finally { s.fechar() }
+})
+
+test('sem o SQL 58: grava as devoluções sem o frete e avisa', async () => {
+  const s = await subir({ semColunas58: true })
+  try {
+    const r = await sincronizar(s)
+    assert.equal(r.j.situacao, 'pronto')
+    const c = r.j.contas.find((x) => x.apelido === 'ADAO MATERIAIS')
+    assert.equal(c.frete_devolucao, null)
+    assert.ok(c.avisos.some((a) => /SQL 58/.test(a)))
+    assert.equal(s.sb.t.ml_devolucoes.filter((l) => l.empresa_id === EMP).length, 4, 'as 4 devoluções foram gravadas mesmo assim')
+    assert.ok(!('frete_devolucao' in s.sb.t.ml_devolucoes.find((x) => x.ml_order_id === '9001')))
   } finally { s.fechar() }
 })
