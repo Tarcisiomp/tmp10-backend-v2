@@ -65,7 +65,7 @@ function mlFalso({ falharPeriodos = false } = {}) {
         if (m[1] !== '2026-12-01') { const e = new Error('x'); e.response = { status: 404, data: { message: 'period not found' } }; throw e }
         const doc = u.searchParams.get('document_type'), from = Number(u.searchParams.get('from_id'))
         if (m[2] === 'MP') {
-          if (limite429) { limite429 = false; const e = new Error('x'); e.response = { status: 429, data: { message: 'Rate limit exceeded: 5 requests per minute.' } }; throw e }
+          if (limite429) { limite429 = false; const e = new Error('x'); e.response = { status: 400, data: { message: 'Http status error with code 429' } }; throw e }
           return { data: { results: doc === 'BILL' ? [reg(9000, '2026-12-07', 'CHARGE', 'CDV', 'Custo de envio da devolução', 21.9, '9001')] : [] } }
         }
         if (doc === 'CREDIT_NOTE') return { data: { results: cn } }
@@ -75,7 +75,8 @@ function mlFalso({ falharPeriodos = false } = {}) {
       if (u.pathname === '/post-purchase/v2/claims/2/returns') { const e = new Error('x'); e.response = { status: 404, data: { message: 'not found' } }; throw e }
       if (u.pathname === '/shipments/555/costs') return { data: { gross_amount: 30, receiver: { user_id: 111, cost: 0 }, senders: [{ user_id: 111, cost: 21.9 }, { user_id: 999, cost: 0 }] } }
       if (u.pathname === '/post-purchase/v1/claims/search') {
-        if (u.searchParams.get('players.role') !== 'respondent' || u.searchParams.get('players.user_id') !== '111') { const e = new Error('x'); e.response = { status: 400, data: { error: 'bad_request_error', message: 'atLeastOneFilterProvided' } }; throw e }
+        if (!u.searchParams.get('stage')) { const e = new Error('x'); e.response = { status: 400, data: { error: 'bad_request_error', message: 'atLeastOneFilterProvided' } }; throw e }
+        if (u.searchParams.get('stage') !== 'claim') return { data: { paging: { total: 1 }, data: [{ id: 1, type: 'mediations', stage: 'dispute', status: 'closed', resource: 'order', resource_id: 9001, related_entities: ['return'] }] } }
         return { data: { paging: { total: 3 }, data: [
           { id: 1, type: 'mediations', stage: 'claim', status: 'closed', resource: 'order', resource_id: 9001, related_entities: ['return'], reason_id: 'PDD1', players: [{ user_id: 5 }] },
           { id: 2, type: 'mediations', stage: 'claim', status: 'opened', resource: 'order', resource_id: 9002, related_entities: ['return'] },
@@ -140,7 +141,7 @@ test('diagnóstico: pagina por from_id, tira repetidos e fora do período, separ
     assert.equal(c.apelido, 'ADAO MATERIAIS')
     assert.equal(c.registros_no_periodo, 1000 + 1 + 1 + 1, '1000 da pág. 1 + devolução + bonificação + MP (repetido e de novembro fora)')
     assert.equal(c.tipos.find((t) => t.documento === 'MP BILL').total, 21.9)
-    assert.ok(s.esperas.includes(65000), 'faturamento recusado por limite (429): espera 65 s e tenta de novo')
+    assert.ok(s.esperas.includes(65000), 'faturamento recusado por limite (429, mesmo vindo como 400 "code 429"): espera 65 s e tenta de novo')
     assert.ok(s.esperas.some((ms) => ms > 12000 && ms <= 13000), 'consultas ao faturamento espaçadas ~13 s')
     const dev = c.tipos.find((t) => t.descricao === 'Envio da devolução')
     assert.equal(dev.total, 18.5); assert.equal(dev.suspeita_devolucao, true); assert.deepEqual(dev.por_dia, { '2026-12-05': 18.5 })
@@ -148,7 +149,8 @@ test('diagnóstico: pagina por from_id, tira repetidos e fora do período, separ
     assert.equal(tarifa.total, 5000); assert.equal(tarifa.suspeita_devolucao, false)
     assert.equal(c.tipos.find((t) => t.documento === 'ML CREDIT_NOTE').total, -5)
     assert.deepEqual(c.chaves_consultadas, ['2026-12-01'], 'só o período do ML que cruza o intervalo')
-    assert.equal(c.reclamacoes.total, 3)
+    assert.equal(c.reclamacoes.total, 3, 'mesma reclamação em duas etapas conta uma vez só')
+    assert.ok(s.ml.chamadas.filter((x) => x.url.includes('/claims/search')).every((x) => new URL(x.url).searchParams.get('stage')), 'sempre com o filtro de etapa')
     assert.deepEqual(c.devolucoes_x_faturamento, { pedidos_com_devolucao: 2, encontrados_no_tmp10: 2, ainda_contam_como_venda: 1, valor_que_ainda_conta: 120,
       exemplos: [{ pedido: '9001', status_tmp10: 'embalado', valor: 120, data: '2026-12-03' }] })
     const d1 = c.devolucoes.find((x) => x.pedido === '9001')
