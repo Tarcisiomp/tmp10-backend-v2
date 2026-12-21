@@ -8,6 +8,8 @@
 //   GET  /users/{id}/shipping_options/free?item_id=                    custo do frete grátis para a loja
 //   POST /seller-promotions/items/{ITEM_ID}?app_version=v2             desconto próprio (PRICE_DISCOUNT), adesão a campanha
 //                                                                       ou Oferta Relâmpago (LIGHTNING: deal_price + stock)
+//   DELETE /seller-promotions/items/{ITEM_ID}?promotion_type=&promotion_id=&offer_id=&app_version=v2   TIRAR o anúncio
+//                                                                       de uma promoção (21/12/2026: promoções com prejuízo)
 //
 // O token vem do cofre pelo getToken JÁ EXISTENTE (injetado); ele nunca sai deste módulo nem vai para resposta ou log.
 // Limites da API: concorrência limitada, pausa entre lotes, nova tentativa em 429/5xx com espera crescente.
@@ -35,7 +37,9 @@ function criarClienteML({ http, getToken, urlItensML, entradasItensML, esperar =
       try {
         return await comToken(conta, async (headers) => {
           const url = caminho.startsWith('http') ? caminho : ML_API + caminho
-          const r = metodo === 'POST' ? await http.post(url, corpo, { headers, timeout: 15000 }) : await http.get(url, { headers, timeout: 15000 })
+          const r = metodo === 'POST' ? await http.post(url, corpo, { headers, timeout: 15000 })
+            : metodo === 'DELETE' ? await http.delete(url, { headers, timeout: 15000 })
+              : await http.get(url, { headers, timeout: 15000 })
           return r.data
         })
       } catch (e) {
@@ -46,7 +50,7 @@ function criarClienteML({ http, getToken, urlItensML, entradasItensML, esperar =
         const repetir = ultima.status === 429 || (ultima.status >= 500 && ultima.status < 600) || ultima.status === null || (ultima.status === 409 && metodo === 'GET')
         // POST só é repetido em 429 (o ML recusou antes de processar). Em 5xx/rede o resultado é incerto: quem chama
         // confere o estado real do anúncio antes de enviar de novo (evita promoção duplicada).
-        if (!repetir || (metodo === 'POST' && ultima.status !== 429) || i === tentativas - 1) throw ultima
+        if (!repetir || (metodo !== 'GET' && ultima.status !== 429) || i === tentativas - 1) throw ultima
         await esperar(500 * Math.pow(2, i))
       }
     }
@@ -73,6 +77,10 @@ function criarClienteML({ http, getToken, urlItensML, entradasItensML, esperar =
   }
 
   const promocoesDoItem = (conta, itemId) => chamar(conta, 'GET', `/seller-promotions/items/${encodeURIComponent(itemId)}?app_version=v2`)
+  // Tira o anúncio de UMA promoção (documentação oficial: Relâmpago só com o tipo; DEAL/campanhas com promotion_id;
+  // pré-acordadas/estoque parado com promotion_id + offer_id). Liquidação (CLEARANCE) o ML não deixa tirar pela API.
+  const sairDaPromocao = (conta, itemId, { tipo, promocaoId = null, ofertaId = null }) =>
+    chamar(conta, 'DELETE', `/seller-promotions/items/${encodeURIComponent(itemId)}?promotion_type=${encodeURIComponent(tipo)}${promocaoId && tipo !== 'LIGHTNING' && tipo !== 'PRICE_DISCOUNT' ? `&promotion_id=${encodeURIComponent(promocaoId)}` : ''}${ofertaId ? `&offer_id=${encodeURIComponent(ofertaId)}` : ''}&app_version=v2`)
   const campanhasDaConta = (conta) => chamar(conta, 'GET', `/seller-promotions/users/${encodeURIComponent(conta.ml_user_id)}?app_version=v2`)
   const itensDaCampanha = (conta, promocaoId, tipo, { status = 'candidate', searchAfter = null } = {}) =>
     chamar(conta, 'GET', `/seller-promotions/promotions/${encodeURIComponent(promocaoId)}/items?promotion_type=${encodeURIComponent(tipo)}&status=${encodeURIComponent(status)}${searchAfter ? `&search_after=${encodeURIComponent(searchAfter)}` : ''}&app_version=v2`)
@@ -94,7 +102,7 @@ function criarClienteML({ http, getToken, urlItensML, entradasItensML, esperar =
   const participarRelampago = (conta, itemId, { preco, estoque }) =>
     chamar(conta, 'POST', `/seller-promotions/items/${encodeURIComponent(itemId)}?app_version=v2`, { deal_price: preco, stock: estoque, promotion_type: 'LIGHTNING' })
 
-  return { idsDaConta, detalhes, promocoesDoItem, campanhasDaConta, itensDaCampanha, tarifas, freteGratis, enviarDescontoProprio, participarCampanha, participarRelampago, esperar }
+  return { idsDaConta, detalhes, promocoesDoItem, campanhasDaConta, itensDaCampanha, tarifas, freteGratis, enviarDescontoProprio, participarCampanha, participarRelampago, sairDaPromocao, esperar }
 }
 
 // Executa fn em cada item com concorrência limitada (respeita o limite de requisições do ML)

@@ -21,6 +21,7 @@ const { criarServicoPromocoes } = require('./servico')
 const { criarClienteML } = require('./mercadoLivre')
 const { paginaPromocoes } = require('./pagina')
 const { criarRelampago } = require('./relampago')
+const { criarPrejuizo } = require('./prejuizo')
 
 const EMPRESA_SEM_ACESSO = ['bloqueado', 'inativo', 'cancelado']
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -222,6 +223,22 @@ function criarRotasPromocoes({ sb, env = process.env, http, getToken, urlItensML
     soAdmin(req)
     const corpo = b(req)
     return relampago.entrarManual(req.empresaId, req.usuario, req.params.conta, { campanhaId: corpo.campanha_id, tipo: corpo.tipo, itens: corpo.itens })
+  }))
+  // ── PROMOÇÕES ATIVAS COM PREJUÍZO (src/promocoes/prejuizo.js) — 21/12/2026 ─────────────────────────────
+  // Analisar = só leitura (consulta ao vivo no ML + mesma conta de lucro da Relâmpago).
+  // Tirar = só administrador, por LISTA, com { confirmar: true }; cada anúncio é conferido de novo ao vivo antes de sair
+  // e só sai se ainda der prejuízo. PROMOCOES_PREJUIZO_REMOVER_REAL=0 → SIMULAÇÃO (padrão: 1 = tira de verdade).
+  const prejuizo = criarPrejuizo({ sb, ml, servico, log, agora, removerReal: () => habilitada && String(env.PROMOCOES_PREJUIZO_REMOVER_REAL || '1') === '1',
+    concorrencia: numEnv(env.PROMOCOES_RELAMPAGO_CONCORRENCIA, 3), pausaMs: numEnv(env.PROMOCOES_RELAMPAGO_PAUSA_MS, 200) })
+  router.get('/api/promocoes/prejuizo', ...base, responder(async (req) => prejuizo.situacaoAnalise(req.empresaId)))
+  router.post('/api/promocoes/prejuizo/analisar', ...base, responder(async (req) => {
+    const conta = b(req).conta ? String(b(req).conta) : null
+    if (conta && !UUID.test(conta)) { const e = new Error('Conta inválida.'); e.status = 400; throw e }
+    return { ...prejuizo.iniciarAnalise(req.empresaId, conta), _status: 202 }
+  }))
+  router.post('/api/promocoes/contas/:conta/prejuizo/remover', ...base, responder(async (req) => {
+    if (b(req).confirmar !== true) { const e = new Error('Confirme a lista antes de tirar os anúncios das promoções.'); e.status = 400; throw e }
+    return prejuizo.remover(req.empresaId, req.usuario, req.params.conta, b(req).itens)
   }))
   router.get('/api/promocoes/contas/:conta/relampago/historico', ...base, responder(async (req) => ({ adesoes: await relampago.historico(req.empresaId, req.params.conta) })))
   if (habilitada && relampagoAuto && cron) {
