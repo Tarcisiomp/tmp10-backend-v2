@@ -3208,5 +3208,11 @@ app.use(criarRotasPromocoes({ sb, env: process.env, http: axios, getToken, urlIt
 const { criarRotasFinanceiroDocumentos } = require('./src/financeiro/rotas')
 app.use(criarRotasFinanceiroDocumentos({ sb, http: axios, env: process.env }))
 
+// ── COBRANÇAS DO MERCADO LIVRE — Etapa A: DIAGNÓSTICO SÓ DE LEITURA (src/financeiro/cobrancasML.js)
+// Só consultas GET na API oficial (faturamento e reclamações) + leitura de ml_accounts/ml_orders. Não grava nada,
+// não altera nada no Mercado Livre e não mexe em lucro/relatórios. Só administrador. Desligar: COBRANCAS_ML_HABILITADO=0
+const { criarRotasCobrancasML } = require('./src/financeiro/cobrancasML')
+app.use(criarRotasCobrancasML({ sb, http: axios, getToken, env: process.env }))
+
 // Exportado só para os testes automáticos (test/). Não muda o funcionamento do servidor.
 module.exports = app
