@@ -12,7 +12,13 @@
 // O que NÃO faz: não altera nada no ML, não mexe em ml_orders, estoque, lucro ou DRE (isso é a Etapa C).
 //
 // Recursos oficiais: /post-purchase/v1/claims/search (filtro stage + range), /post-purchase/v2/claims/{id}/returns,
-// /orders/{id}. Roda todo dia (cron no server.js) e quando um administrador pede (POST).
+// /orders/{id} e, para o FRETE DE DEVOLUÇÃO (SQL 58), as cobranças oficiais de cada pedido no faturamento:
+// /billing/integration/group/ML/order/details?order_ids=a,b,c (até 20 por consulta; o faturamento aceita só 5
+// consultas por minuto no aplicativo inteiro → 13 s entre consultas e 65 s de espera se o ML recusar).
+// Frete de devolução = cobranças do pedido cuja descrição fala em devolução (ex.: CXDED "Tarifa de devolução por envio
+// externo ou intermunicipal") menos os estornos dessas cobranças (ex.: BXDED). A lista completa das cobranças do pedido
+// fica gravada (cobrancas_ml) para conferência com o painel do ML.
+// Roda todo dia (cron no server.js) e quando um administrador pede (POST).
 'use strict'
 
 const express = require('express')
@@ -27,6 +33,41 @@ const TIPOS_DEVOLUCAO = ['returns', 'return']
 const TIPOS_CANCELAMENTO = ['cancel_purchase', 'cancel_sale']
 
 const r2 = (v) => Math.round((Number(v) || 0) * 100) / 100
+const COLUNA_AUSENTE = /42703|PGRST204|column .* does not exist|Could not find the '.*' column/i
+const primeiro = (v) => (Array.isArray(v) ? v[0] : v) || null
+const FRETE_DEVOLUCAO = /devolu/i
+
+// Resposta do faturamento por pedido → lista de cobranças (sem dado pessoal), venha no formato que vier
+function extrairCobrancas(d) {
+  const out = new Map()
+  const visitar = (x, pedidoPai) => {
+    if (!x || typeof x !== 'object') return
+    if (Array.isArray(x)) { for (const y of x) visitar(y, pedidoPai); return }
+    const venda = primeiro(x.sales_info) || {}, mkt = primeiro(x.marketplace_info) || {}
+    const pedido = venda.order_id || mkt.order_id || x.order_id || pedidoPai
+    if (x.charge_info) {
+      const c = x.charge_info
+      const k = c.detail_id != null ? String(c.detail_id) : `${pedido}:${out.size}`
+      if (!out.has(k)) out.set(k, { id: c.detail_id != null ? String(c.detail_id) : null, pedido: pedido != null ? String(pedido) : null,
+        data: String(c.creation_date_time || c.detail_date || '').slice(0, 10) || null, tipo: c.detail_type || null, subtipo: c.detail_sub_type || null,
+        descricao: c.transaction_detail || c.detail_description || null, valor: r2(c.detail_amount) })
+      return
+    }
+    for (const k of Object.keys(x)) if (x[k] && typeof x[k] === 'object' && !['shipping_info', 'items_info', 'document_info', 'currency_info', 'discount_info', 'store_info'].includes(k)) visitar(x[k], pedido)
+  }
+  visitar(d, null)
+  return [...out.values()]
+}
+
+// Cobranças de um pedido → frete de devolução (cobrado − estornado) e a data da primeira cobrança
+function freteDevolucao(cobrancas) {
+  const dev = cobrancas.filter((c) => FRETE_DEVOLUCAO.test(`${c.descricao || ''}`) || /^[CB]XDED$/.test(String(c.subtipo || '')))
+  const estorno = (c) => c.tipo === 'BONUS' || /^B/.test(String(c.subtipo || '')) || c.valor < 0
+  const cobrado = r2(dev.filter((c) => !estorno(c)).reduce((s, c) => s + Math.abs(c.valor), 0))
+  const estornado = r2(dev.filter(estorno).reduce((s, c) => s + Math.abs(c.valor), 0))
+  const datas = dev.filter((c) => !estorno(c) && c.data).map((c) => c.data).sort()
+  return { frete_devolucao: r2(cobrado - estornado), frete_devolucao_cobrado: cobrado, frete_devolucao_estornado: estornado, frete_devolucao_data: datas[0] || null }
+}
 const dataValida = (s) => DATA.test(String(s || '')) && new Date(s + 'T00:00:00Z').toISOString().slice(0, 10) === s
 const hojeBR = (agora) => new Date(agora() - 3 * 3600e3).toISOString().slice(0, 10)
 const diasAtras = (agora, n) => new Date(agora() - 3 * 3600e3 - n * 864e5).toISOString().slice(0, 10)
@@ -51,10 +92,18 @@ function situacaoPedido(o) {
   }
 }
 
-function criarDevolucoesML({ sb, http, getToken, log = console.log, agora = () => Date.now(), esperar = (ms) => new Promise((r) => setTimeout(r, ms)), pausaMs = 150 }) {
-  async function chamar(conta, caminho) {
+function criarDevolucoesML({ sb, http, getToken, log = console.log, agora = () => Date.now(), esperar = (ms) => new Promise((r) => setTimeout(r, ms)), pausaMs = 150,
+  intervaloFaturamentoMs = 13000, esperaLimiteMs = 65000 }) {
+  let ultimaFaturamento = 0 // o limite de 5/min do faturamento é do aplicativo inteiro: um relógio só
+  async function chamar(conta, caminho, { faturamento = false } = {}) {
     let ultimo
-    for (let i = 0; i < 3; i++) {
+    const tentativas = faturamento ? 4 : 3
+    for (let i = 0; i < tentativas; i++) {
+      if (faturamento) {
+        const falta = ultimaFaturamento + intervaloFaturamentoMs - agora()
+        if (falta > 0) await esperar(falta)
+        ultimaFaturamento = agora()
+      }
       const token = await getToken(conta)
       if (!token) throw Object.assign(new Error('Conta sem autorização válida no Mercado Livre.'), { status: 409 })
       try {
@@ -65,9 +114,9 @@ function criarDevolucoesML({ sb, http, getToken, log = console.log, agora = () =
         const st = e && e.response ? e.response.status : null
         const d = e && e.response && e.response.data ? e.response.data : null
         ultimo = Object.assign(new Error(d ? String(d.message || d.error || `erro ${st}`).slice(0, 200) : String((e && e.message) || 'falha de rede').slice(0, 200)), { status: st })
-        const limite = st === 429 || /code 429|rate limit/i.test(ultimo.message)
-        if (!(limite || st === null || (st >= 500 && st < 600)) || i === 2) throw ultimo
-        await esperar(limite ? 20000 : 1000 * Math.pow(2, i))
+        const limite = st === 429 || /code 429|rate limit|too many requests/i.test(ultimo.message)
+        if (!(limite || st === null || (st >= 500 && st < 600)) || i === tentativas - 1) throw ultimo
+        await esperar(limite ? (faturamento ? esperaLimiteMs : 20000) : 1000 * Math.pow(2, i))
       }
     }
     throw ultimo
@@ -128,18 +177,52 @@ function criarDevolucoesML({ sb, http, getToken, log = console.log, agora = () =
         sincronizado_em: new Date(agora()).toISOString(), updated_at: new Date(agora()).toISOString()
       })
     }
-    for (let i = 0; i < linhas.length; i += 200) {
-      const { error } = await sb.from('ml_devolucoes').upsert(linhas.slice(i, i + 200), { onConflict: 'empresa_id,ml_order_id' })
-      if (error) {
-        if (TABELA_AUSENTE.test(`${error.code} ${error.message}`)) throw Object.assign(new Error('As devoluções ainda não estão instaladas (falta rodar o SQL 57 no Supabase).'), { status: 409, semTabela: true })
-        throw new Error('Não foi possível gravar as devoluções.')
+    // Frete de devolução: cobranças oficiais de cada pedido com devolução (20 pedidos por consulta)
+    const comDev = linhas.filter((l) => l.tipo === 'devolucao')
+    const lidas = new Map()
+    for (let i = 0; i < comDev.length; i += 20) {
+      if (sinal && sinal.aborted) break
+      const ids = comDev.slice(i, i + 20).map((l) => l.ml_order_id)
+      try {
+        const d = await chamar(conta, `/billing/integration/group/ML/order/details?order_ids=${ids.map(encodeURIComponent).join(',')}`, { faturamento: true })
+        const cobr = extrairCobrancas(d)
+        for (const id of ids) lidas.set(id, cobr.filter((c) => c.pedido === id))
+      } catch (e) { avisos.push(`cobranças (${ids.length} pedidos): ${e.message}`) }
+    }
+    const agoraIso = new Date(agora()).toISOString()
+    const comFrete = [], semFrete = []
+    for (const l of linhas) {
+      if (lidas.has(l.ml_order_id)) {
+        const cobr = lidas.get(l.ml_order_id)
+        comFrete.push({ ...l, ...freteDevolucao(cobr), cobrancas_ml: cobr.slice(0, 40).map(({ pedido, ...c }) => c), cobrancas_lidas_em: agoraIso })
+      } else semFrete.push(l)
+    }
+    let faltaSql58 = false
+    const gravar = async (grupo) => {
+      for (let i = 0; i < grupo.length; i += 200) {
+        const { error } = await sb.from('ml_devolucoes').upsert(grupo.slice(i, i + 200), { onConflict: 'empresa_id,ml_order_id' })
+        if (error) {
+          if (TABELA_AUSENTE.test(`${error.code} ${error.message}`)) throw Object.assign(new Error('As devoluções ainda não estão instaladas (falta rodar o SQL 57 no Supabase).'), { status: 409, semTabela: true })
+          if (COLUNA_AUSENTE.test(`${error.code} ${error.message}`)) return false
+          throw new Error('Não foi possível gravar as devoluções.')
+        }
       }
+      return true
+    }
+    await gravar(semFrete)
+    if (comFrete.length && !(await gravar(comFrete))) {
+      // colunas do frete ainda não existem (SQL 58 não rodado): grava o resto e avisa
+      faltaSql58 = true
+      await gravar(comFrete.map(({ frete_devolucao, frete_devolucao_cobrado, frete_devolucao_estornado, frete_devolucao_data, cobrancas_ml, cobrancas_lidas_em, ...resto }) => resto))
+      avisos.push('frete de devolução não gravado: falta rodar o SQL 58 no Supabase')
     }
     return {
       conta: conta.id, apelido: conta.nickname || null, reclamacoes: recl.length, pedidos: linhas.length,
       devolucoes: linhas.filter((l) => l.tipo === 'devolucao').length, cancelamentos: linhas.filter((l) => l.tipo === 'cancelamento').length,
       anuladas: linhas.filter((l) => l.anulada).length, valor_anulado: r2(linhas.filter((l) => l.anulada).reduce((s, l) => s + (Number(l.valor_venda) || 0), 0)),
-      parciais: linhas.filter((l) => l.parcial).length, avisos: avisos.slice(0, 20)
+      parciais: linhas.filter((l) => l.parcial).length,
+      frete_devolucao: faltaSql58 ? null : r2(comFrete.reduce((s, l) => s + l.frete_devolucao, 0)), cobrancas_lidas: comFrete.length,
+      avisos: avisos.slice(0, 20)
     }
   }
 
@@ -196,24 +279,31 @@ function criarDevolucoesML({ sb, http, getToken, log = console.log, agora = () =
     const porDia = {}
     for (const l of linhas) {
       const k = dia(l)
-      porDia[k] = porDia[k] || { pedidos: 0, anuladas: 0, valor_anulado: 0 }
+      porDia[k] = porDia[k] || { pedidos: 0, anuladas: 0, valor_anulado: 0, frete_devolucao: 0 }
       porDia[k].pedidos++
       if (l.anulada) { porDia[k].anuladas++; porDia[k].valor_anulado = r2(porDia[k].valor_anulado + (Number(l.valor_venda) || 0)) }
+      porDia[k].frete_devolucao = r2(porDia[k].frete_devolucao + (Number(l.frete_devolucao) || 0))
     }
+    const temColunasFrete = linhas.length === 0 || linhas.some((l) => Object.prototype.hasOwnProperty.call(l, 'frete_devolucao'))
     return {
       periodo: { de, ate },
       resumo: {
         pedidos: linhas.length, devolucoes: linhas.filter((l) => l.tipo === 'devolucao').length, cancelamentos: linhas.filter((l) => l.tipo === 'cancelamento').length,
         anuladas: linhas.filter((l) => l.anulada).length, valor_anulado: r2(linhas.filter((l) => l.anulada).reduce((s, l) => s + (Number(l.valor_venda) || 0), 0)),
-        parciais: linhas.filter((l) => l.parcial).length, valor_reembolsado_parcial: r2(linhas.filter((l) => l.parcial).reduce((s, l) => s + (Number(l.valor_reembolsado) || 0), 0))
+        parciais: linhas.filter((l) => l.parcial).length, valor_reembolsado_parcial: r2(linhas.filter((l) => l.parcial).reduce((s, l) => s + (Number(l.valor_reembolsado) || 0), 0)),
+        frete_devolucao: r2(linhas.reduce((s, l) => s + (Number(l.frete_devolucao) || 0), 0)),
+        frete_devolucao_instalado: temColunasFrete,
+        devolucoes_sem_cobrancas_lidas: linhas.filter((l) => l.tipo === 'devolucao' && !l.cobrancas_lidas_em).length
       },
       por_dia: Object.keys(porDia).sort().map((k) => ({ dia: k, ...porDia[k] })),
       itens: linhas.map((l) => ({ pedido: l.ml_order_id, conta: l.conta_apelido, tipo: l.tipo, aberta_em: l.aberta_em, data_venda: l.data_venda, valor_venda: l.valor_venda,
-        valor_reembolsado: l.valor_reembolsado, anulada: l.anulada, parcial: l.parcial, situacao: l.devolucao_situacao, subtipo: l.devolucao_subtipo, destino: l.devolucao_destino, dinheiro: l.dinheiro, pedido_status_ml: l.pedido_status_ml }))
+        valor_reembolsado: l.valor_reembolsado, anulada: l.anulada, parcial: l.parcial, situacao: l.devolucao_situacao, subtipo: l.devolucao_subtipo, destino: l.devolucao_destino, dinheiro: l.dinheiro, pedido_status_ml: l.pedido_status_ml,
+        frete_devolucao: Number(l.frete_devolucao) || 0, frete_devolucao_cobrado: Number(l.frete_devolucao_cobrado) || 0, frete_devolucao_estornado: Number(l.frete_devolucao_estornado) || 0,
+        frete_devolucao_data: l.frete_devolucao_data || null, cobrancas_lidas: !!l.cobrancas_lidas_em, cobrancas: Array.isArray(l.cobrancas_ml) ? l.cobrancas_ml : [] }))
     }
   }
 
-  return { sincronizarEmpresa, sincronizarTodas, listar, situacaoPedido }
+  return { sincronizarEmpresa, sincronizarTodas, listar, situacaoPedido, extrairCobrancas, freteDevolucao }
 }
 
 function criarRotasDevolucoesML({ sb, http, getToken, env = process.env, log = console.log, opcoes = {} }) {
@@ -273,4 +363,4 @@ function criarRotasDevolucoesML({ sb, http, getToken, env = process.env, log = c
   return { router, sincronizarTodas: dev.sincronizarTodas }
 }
 
-module.exports = { criarRotasDevolucoesML, criarDevolucoesML, situacaoPedido }
+module.exports = { criarRotasDevolucoesML, criarDevolucoesML, situacaoPedido, extrairCobrancas, freteDevolucao }
