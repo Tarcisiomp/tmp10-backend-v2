@@ -22,6 +22,7 @@ const { criarClienteML } = require('./mercadoLivre')
 const { paginaPromocoes } = require('./pagina')
 const { criarRelampago } = require('./relampago')
 const { criarPrejuizo } = require('./prejuizo')
+const { criarDescontoAutomatico } = require('./descontoAutomatico')
 
 const EMPRESA_SEM_ACESSO = ['bloqueado', 'inativo', 'cancelado']
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -241,6 +242,30 @@ function criarRotasPromocoes({ sb, env = process.env, http, getToken, urlItensML
     return prejuizo.remover(req.empresaId, req.usuario, req.params.conta, b(req).itens)
   }))
   router.get('/api/promocoes/contas/:conta/relampago/historico', ...base, responder(async (req) => ({ adesoes: await relampago.historico(req.empresaId, req.params.conta) })))
+  // ── DESCONTO PRÓPRIO AUTOMÁTICO (src/promocoes/descontoAutomatico.js) — 23/12/2026 ─────────────────────
+  // Todo dia às 2h30 (depois da rodada da 1h): anúncio sem nenhuma promoção recebe o desconto por porcentagem, com 30% livre.
+  // Usa os mesmos interruptores da Relâmpago (servidor e conta). PROMOCOES_DESCONTO_AUTOMATICO=0 desliga só esta parte.
+  // PROMOCOES_DESCONTO_AUTO_HORARIO → horário em formato cron (padrão '30 2 * * *', Brasília).
+  const descontoAutoLigado = relampagoAuto && String(env.PROMOCOES_DESCONTO_AUTOMATICO || '1') === '1'
+  const descontoAuto = criarDescontoAutomatico({ sb, ml, servico, log, agora, execucaoReal: () => habilitada && relampagoReal,
+    concorrencia: numEnv(env.PROMOCOES_RELAMPAGO_CONCORRENCIA, 3), pausaMs: numEnv(env.PROMOCOES_RELAMPAGO_PAUSA_MS, 200) })
+  router.get('/api/promocoes/contas/:conta/desconto-automatico', ...base, responder(async (req) => ({ ...(await descontoAuto.situacao(req.empresaId, req.params.conta)), agendado: descontoAutoLigado })))
+  router.post('/api/promocoes/contas/:conta/desconto-automatico/:acao(avaliar|rodar)', ...base, responder(async (req) => {
+    const enviar = req.params.acao === 'rodar'
+    if (enviar) soAdmin(req)
+    const sit = await descontoAuto.situacao(req.empresaId, req.params.conta) // confere a conta antes de responder
+    if (sit.em_andamento) { const e = new Error('Já existe uma conferência em andamento nesta conta.'); e.status = 409; throw e }
+    descontoAuto.iniciar(req.empresaId, req.params.conta, { enviar, origem: 'manual', usuario: req.usuario })
+    log(`[DESCONTO-AUTO][auditoria] ${enviar ? 'envio' : 'avaliação'} pedido por ${req.usuario.id} na conta ${req.params.conta}`)
+    return { iniciado: true, _status: 202 }
+  }))
+  if (habilitada && descontoAutoLigado && cron) {
+    const tarefaDesconto = (o) => descontoAuto.rodadaAutomatica({ signal: o && o.signal })
+    const horarioDesconto = String(env.PROMOCOES_DESCONTO_AUTO_HORARIO || '30 2 * * *').trim()
+    cron.schedule(horarioDesconto, rotinas && rotinas.agendada ? rotinas.agendada('desconto-automatico', tarefaDesconto, { limiteMs: 90 * 60 * 1000 }) : () => tarefaDesconto().catch((e) => log(`[DESCONTO-AUTO] agendador: ${e.message}`)), { timezone: 'America/Sao_Paulo' })
+    log(`[DESCONTO-AUTO] ligado: horário "${horarioDesconto}" (Brasília); envio ${relampagoReal ? 'REAL' : 'SIMULADO'}`)
+  }
+
   if (habilitada && relampagoAuto && cron) {
     const tarefa = async () => { await relampago.rodadaAutomatica() }
     const horarios = String(env.PROMOCOES_RELAMPAGO_HORARIOS || '0 1,13,17 * * *').trim()
@@ -260,7 +285,7 @@ function criarRotasPromocoes({ sb, env = process.env, http, getToken, urlItensML
   }
 
   log(habilitada ? `[PROMOCOES] Central de Promoções ligada — empresas: ${piloto.length}; envio ao Mercado Livre: ${execucaoReal ? 'REAL permitido (só com a ação em modo "ativo" na Central)' : 'SIMULAÇÃO'}` : '[PROMOCOES] Central de Promoções desligada (PROMOCOES_HABILITADO≠1)')
-  return Object.assign(router, { servico, ml, servicos, motor, relampago })
+  return Object.assign(router, { servico, ml, servicos, motor, relampago, descontoAuto })
 }
 
 module.exports = { criarRotasPromocoes }

@@ -8,6 +8,9 @@
 //
 // Regras de negócio (decididas pelo Tarcisio em 17/12/2026):
 //   • margem mínima padrão 10% (o alvo é 15%; de 10% para cima também entra) — configurável por conta;
+//   • ORDEM DE LUCRO (23/12/2026): promoção com margem no ALVO ou acima (15%) entra sempre. Entre a mínima e o alvo é
+//     RESERVA: só para o anúncio que não tem nenhuma promoção ativa/programada e não entrou em nada melhor nesta rodada,
+//     e só na opção que dá mais lucro (o ML mostra o MENOR preço: entrar também na pior jogaria o lucro para baixo);
 //   • todos os anúncios da conta que o ML convidar, em TODOS os tipos de promoção acima ("deu lucro, entra");
 //   • estoque reservado (só Relâmpago): até 100 unidades; com menos estoque, o que tiver — respeitando o mínimo do ML;
 //   • rodada automática 3 vezes por dia: 1h, 13h e 17h (horário de Brasília) — mudado pelo Tarcisio em 17/12/2026
@@ -108,6 +111,9 @@ const SEP_DIA = '@'
 const diaBrasilia = (ms) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms))
 const chaveOferta = (tipo, id, ms) => (TIPOS[tipo] && TIPOS[tipo].estoque ? `${id || tipo}${SEP_DIA}${diaBrasilia(ms)}` : (id || ''))
 const ofertaSemDia = (id) => (id ? String(id).split(SEP_DIA)[0] : id)
+
+// margem alvo da conta (nunca menor que a mínima)
+const alvoDe = (cfg) => Math.max(num(cfg.margem_alvo) !== null ? num(cfg.margem_alvo) : PADRAO.margem_alvo, num(cfg.margem_minima) || 0)
 
 function criarRelampago({ sb, ml, servico, log = console.log, agora = () => Date.now(), execucaoReal = () => false, concorrencia = 3, pausaMs = 200, tipos = TIPOS_PADRAO }) {
   const tiposLigados = new Set(tiposValidos(tipos))
@@ -239,7 +245,10 @@ function criarRelampago({ sb, ml, servico, log = console.log, agora = () => Date
       const alt = [num(cand.preco_sugerido), precoBase * 0.85, precoBase * 0.80, precoBase * 0.75]
         .filter((x) => x !== null && x > 0).map(centavosParaBaixo).filter((x) => x < preco && x >= piso)
       r.alternativas = [...new Set(alt)].sort((a, b) => b - a).slice(0, 3)
-      r.margemRetry = Math.max(num(cfg.margem_minima) || 0, PADRAO.margem_minima)
+      // plano B: anúncio que já tem promoção não desce abaixo do alvo; sem promoção, 10% (ou a mínima da conta se a
+      // própria opção já está entre a mínima e 10%)
+      const minima = num(cfg.margem_minima) || 0
+      r.margemRetry = cls.ativas.length ? Math.max(minima, alvoDe(cfg)) : (k.margem_pct !== null && k.margem_pct < PADRAO.margem_minima ? minima : Math.max(minima, PADRAO.margem_minima))
       r.recalcular = async (novo) => {
         let t2 = null
         try { t2 = await tarifa(conta, { preco: novo, categoria: vivo.category_id, tipoAnuncio: vivo.listing_type_id, fresca: true }) } catch (e) { t2 = null }
@@ -247,7 +256,7 @@ function criarRelampago({ sb, ml, servico, log = console.log, agora = () => Date
         return { k: k2, calculo: { ...k2, tipo, frete_origem: f && f.origem ? f.origem : null, oferta: { ...r.calculo.oferta, plano_b: true } } }
       }
     }
-    r.lucro = k.lucro; r.margem_pct = k.margem_pct
+    r.lucro = k.lucro; r.margem_pct = k.margem_pct; r.tem_promocao = cls.ativas.length > 0
     // REGRA: nenhum prejuízo, margem ≥ mínima da conta, custo e dados completos
     const av = avaliarBloqueio(k, { margemMinimaPct: num(cfg.margem_minima), prejuizoAutorizado: false, limites: { maxItemPct: 0, maxLote: 0 } })
     if (!av.aprovado) { r.motivo = av.motivo; return r }
@@ -384,19 +393,28 @@ function criarRelampago({ sb, ml, servico, log = console.log, agora = () => Date
       res.forEach((x, i) => { if (x.ok) avaliados.push(...x.valor); else avaliados.push({ item_id: avaliar[i], situacao: 'bloqueado', motivo: `erro ao consultar o Mercado Livre (${String((x.erro && x.erro.message) || 'falha').slice(0, 120)})` }) })
       const jaFeitos = (feitas || []).filter((x) => x.estado === 'enviando' || x.estado === 'ativado').length
       // envio: aprovados com maior lucro primeiro, dentro dos limites da rodada e do dia
+      // RESERVA (margem entre a mínima e o alvo) só vale para anúncio sem nenhuma promoção
+      const alvo = alvoDe(cfg)
+      const reserva = (a) => !(num(a.margem_pct) >= alvo)
+      const barrar = (a, porque) => { a.situacao = 'bloqueado'; a.motivo = `margem de ${a.margem_pct}% é só para anúncio sem opção melhor (alvo ${alvo}%): ${porque}` }
+      for (const a of avaliados) if (a.situacao === 'aprovado' && reserva(a) && a.tem_promocao) barrar(a, 'este já está em outra promoção')
+      const comPromocao = new Set() // anúncios que entraram em alguma promoção nesta rodada
       const resultado = { enviados: 0, ativados: 0, recusados: 0, erros: 0, simulados: 0, fora_limite: 0 }
       if (enviar) {
         const { data: hoje, error: e1 } = await sb.from('promocoes_relampago_adesoes').select('id').eq('empresa_id', empresaId).eq('conta_id', conta.id).in('estado', ['enviando', 'ativado']).gte('criado_em', inicioDoDiaBrasilia(inicioMs))
         if (e1) throw falhaBanco(e1, 'contar as adesões de hoje')
         let cotaDia = Math.max(0, num(cfg.limite_dia) - (hoje || []).length)
         let cotaRodada = num(cfg.limite_rodada)
-        const aprovados = avaliados.filter((a) => a.situacao === 'aprovado').sort((a, b) => b.lucro - a.lucro)
+        const aprovados = avaliados.filter((a) => a.situacao === 'aprovado').sort((a, b) => (reserva(a) - reserva(b)) || b.lucro - a.lucro)
         for (const a of aprovados) {
+          if (reserva(a) && comPromocao.has(a.item_id)) { barrar(a, 'entrou em uma promoção com lucro maior'); continue }
           if (cotaRodada <= 0 || cotaDia <= 0) { a.situacao = 'aprovado_fora_limite'; a.motivo = 'aprovado, mas o limite de adesões da rodada/dia foi atingido'; resultado.fora_limite++; continue }
           if (recusadaHoje.has(`${a.item_id}|${a.oferta_id || ''}`)) { a.situacao = 'recusado'; a.motivo = 'o Mercado Livre recusou este anúncio nesta oferta nas últimas 24 h: não foi enviado de novo'; continue }
-          if (!real && jaSimulada.has(`${a.item_id}|${a.oferta_id || ''}`)) { a.situacao = 'simulado'; a.motivo = 'SIMULAÇÃO: aprovado (já registrado antes), nada enviado'; resultado.simulados++; cotaRodada--; continue }
+          if (!real && jaSimulada.has(`${a.item_id}|${a.oferta_id || ''}`)) { a.situacao = 'simulado'; a.motivo = 'SIMULAÇÃO: aprovado (já registrado antes), nada enviado'; resultado.simulados++; cotaRodada--; comPromocao.add(a.item_id); continue }
           const r = await aderir({ empresaId, conta, a, real, origem, usuario })
           a.situacao = r.estado; a.motivo = r.mensagem
+          if (r.estado !== 'recusado') comPromocao.add(a.item_id) // recusado pelo ML: a próxima melhor opção pode entrar
+          if (r.margem_pct !== undefined) { a.margem_pct = r.margem_pct; a.lucro = r.lucro; a.preco_oferta = r.preco_oferta }
           if (r.estado === 'ja_na_oferta') continue // outra rodada já cuidou dele: não conta nem gasta cota
           resultado.enviados++; if (r.estado === 'ativado') resultado.ativados++; else if (r.estado === 'recusado') resultado.recusados++; else if (r.estado === 'simulado') resultado.simulados++; else resultado.erros++
           if (r.estado !== 'recusado') { cotaRodada--; if (r.estado !== 'simulado') cotaDia-- }
@@ -416,7 +434,7 @@ function criarRelampago({ sb, ml, servico, log = console.log, agora = () => Date
       avaliados.sort((a, b) => (ordemSit[a.situacao] ?? 9) - (ordemSit[b.situacao] ?? 9) || (num(b.lucro) || -1e9) - (num(a.lucro) || -1e9))
       const lista = avaliados.slice(0, 2500).map((a) => ({ item_id: a.item_id, titulo: a.titulo, tipo: a.tipo || null, tipo_nome: a.tipo_nome || null, campanha: a.campanha || null, oferta_id: a.oferta_id || null, situacao: a.situacao, motivo: a.motivo, preco_atual: a.preco_atual, preco_oferta: a.preco_oferta,
         desconto_pct: a.desconto_pct, estoque: a.estoque, lucro: a.lucro, margem_pct: a.margem_pct, inicio: a.inicio, fim: a.fim }))
-      const { error: e2 } = await sb.from('promocoes_relampago_config').upsert({ empresa_id: empresaId, conta_id: conta.id, ...pegarPadrao(cfg), ultima_rodada: resumo, ultima_avaliacao: lista }, { onConflict: 'conta_id' })
+      const { error: e2 } = await sb.from('promocoes_relampago_config').upsert({ empresa_id: empresaId, conta_id: conta.id, ...pegarPadrao(cfg), ultima_rodada: { ...resumo, ...(cfg.ultima_rodada && cfg.ultima_rodada.desconto_proprio ? { desconto_proprio: cfg.ultima_rodada.desconto_proprio } : {}) }, ultima_avaliacao: lista }, { onConflict: 'conta_id' })
       if (e2) log(`[RELAMPAGO] ${conta.nickname}: não foi possível guardar a avaliação (${e2.message})`)
       log(`[RELAMPAGO] ${conta.nickname} (${origem}${enviar ? (real ? ', REAL' : ', SIMULAÇÃO') : ', só avaliação'}): ${itens.length} anúncio(s), ${resumo.convites} convite(s), ${resumo.aprovados} com lucro, ${resultado.ativados} ativado(s), ${resultado.recusados} recusado(s), ${resultado.erros} erro(s), ${resultado.simulados} simulado(s)`)
       return { resumo, avaliados: lista }
@@ -483,7 +501,7 @@ function criarRelampago({ sb, ml, servico, log = console.log, agora = () => Date
     const { data, error } = await sb.from('promocoes_relampago_adesoes').select('id, item_id, oferta_id, inicio, fim, preco_original, preco_oferta, estoque_reservado, lucro_previsto, margem_prevista, origem, estado, erro, criado_em, tipo:calculo->>tipo')
       .eq('empresa_id', empresaId).eq('conta_id', conta.id).order('criado_em', { ascending: false }).limit(300)
     if (error) throw falhaBanco(error, 'ler o histórico da Oferta Relâmpago')
-    return (data || []).map((x) => { const t = x.tipo || (x.calculo && x.calculo.tipo) || 'LIGHTNING'; const { calculo, ...resto } = x; return { ...resto, oferta_id: ofertaSemDia(resto.oferta_id), tipo: t, tipo_nome: TIPOS[t] ? TIPOS[t].nome : t } })
+    return (data || []).map((x) => { const t = x.tipo || (x.calculo && x.calculo.tipo) || 'LIGHTNING'; const { calculo, ...resto } = x; return { ...resto, oferta_id: ofertaSemDia(resto.oferta_id), tipo: t, tipo_nome: TIPOS[t] ? TIPOS[t].nome : (t === 'PRICE_DISCOUNT' ? 'Desconto próprio automático' : t) } })
   }
 
   // ── automático (chamado pelo agendador do servidor) ───────────────────────────────────────────────────

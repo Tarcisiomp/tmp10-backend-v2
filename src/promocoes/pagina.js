@@ -101,6 +101,9 @@ margem atual % <input id="fMmin" type="number" placeholder="mín"><input id="fMm
 <div id="rResumo" class="grade" style="margin:8px 0"></div>
 <div class="linha"><b>Última avaliação</b><select id="rFiltro"><option value="">todas</option><option value="ok">com lucro / entrou</option><option value="bloqueado">bloqueadas</option></select></div>
 <div id="rLista" class="tabela muted">—</div>
+<div style="margin-top:12px;border-top:1px solid #e2e8f0;padding-top:10px"><b>Desconto próprio automático</b> <span class="muted">todo dia às 2h30: anúncio ativo sem nenhuma promoção recebe de 5% a 20% de desconto por 30 dias, sempre com 30% livre</span>
+<div class="linha" style="margin-top:6px"><button class="sec" id="daAval">Conferir agora (não envia)</button><button id="daRodar">Conferir e colocar agora</button><span id="daStatus" class="muted"></span></div>
+<div id="daLista" class="tabela muted">—</div></div>
 <div class="linha" style="margin-top:8px"><b>Histórico de adesões</b><button class="sec" id="rHist">Atualizar</button></div>
 <div id="rHistLista" class="tabela muted">—</div>
 </section>
@@ -156,7 +159,7 @@ function entrarComToken(tk){token=tk;entrou=true;$('secEntrando').classList.add(
       trocarConta();mostrarModo()})}
 $('conta').onchange=trocarConta;
 function trocarConta(){var o=$('conta').selectedOptions[0];if(!o)return;conta=o.value;$('contaAviso').textContent=o.dataset.aviso;$('contaAviso').classList.toggle('oculto',!o.dataset.aviso);
-  if(!o.dataset.ok){$('lista').textContent='';return}pagina=1;verSinc();carregar();historico();atualizarResumo();relampago();carregarPromocoes()}
+  if(!o.dataset.ok){$('lista').textContent='';return}pagina=1;verSinc();carregar();historico();atualizarResumo();relampago();descontoAuto();carregarPromocoes()}
 
 // sincronização
 $('bSinc').onclick=function(){api('POST',u('/sincronizar')).then(function(j){if(!j.ok)return msg(j.error);msg(j.ja_em_andamento?'A atualização já está em andamento.':'Atualização iniciada.',true);verSinc()})};
@@ -375,6 +378,16 @@ $('rSalvar').onclick=function(){api('PUT',u('/relampago'),{ligado:$('rLig').chec
 $('rPausa').onclick=function(){var p=!(relDados&&relDados.config&&relDados.config.pausado);api('PUT',u('/relampago'),{pausado:p}).then(function(j){if(!j.ok)return msg(j.error);msg(p?'Oferta Relâmpago PAUSADA nesta conta: nada novo é enviado.':'Pausa retirada.',true);relampago()})};
 $('rAval').onclick=function(){api('POST',u('/relampago/avaliar')).then(function(j){if(!j.ok)return msg(j.error);msg('Avaliação iniciada (nada é enviado). A lista atualiza sozinha.',true);setTimeout(relampago,1500)})};
 $('rRodar').onclick=function(){var real=relDados&&relDados.execucao_real;modal((real?'ENTRAR AGORA nas promoções desta conta?\\nVai ENVIAR ao Mercado Livre os anúncios que deixam a margem mínima livre, em todas as promoções liberadas. Oferta Relâmpago ativada não pode ser apagada (só pausando o anúncio).':'Rodar agora em SIMULAÇÃO?\\nO envio real está desligado no servidor: nada é enviado.'),[[real?'Entrar agora':'Simular',function(){api('POST',u('/relampago/rodar')).then(function(j){if(!j.ok)return msg(j.error);msg('Rodada iniciada. A lista atualiza sozinha.',true);setTimeout(relampago,1500)})},real?'perigo':''],['Cancelar',null,'sec']])};
+var timerDa=null,SIT_DA={ativado:'COLOCADO',aprovado:'pode colocar',bloqueado:'fora',recusado:'recusado pelo ML',erro:'erro'};
+function descontoAuto(){if(!conta)return;clearTimeout(timerDa);var c0=conta;api('GET',u('/desconto-automatico')).then(function(j){if(c0!==conta)return;var d=$('daLista'),r=j.resumo;d.textContent='';if(!j.ok){$('daStatus').textContent=j.error;return}
+  $('daStatus').textContent=(j.em_andamento?'conferindo (pode levar alguns minutos)… ':'')+(j.agendado&&j.ligado?'Ligado nesta conta.':'DESLIGADO nesta conta.');if(j.em_andamento)timerDa=setTimeout(descontoAuto,5000);
+  if(!r){d.textContent='Nenhuma conferência ainda.';return}
+  d.appendChild(el('div','Última: '+new Date(r.em).toLocaleString('pt-BR')+' · '+r.anuncios_ativos+' ativos · '+r.com_promocao+' com promoção · '+r.ativados+' colocados agora · '+r.aprovados+' podem receber · '+r.sem_margem+' não chegam a '+r.margem+'% livre · '+r.sem_custo+' sem custo cadastrado · '+r.recusados+' recusados · '+r.erros+' com erro'));
+  if(!r.lista||!r.lista.length)return;var t=el('table'),h=el('tr');['Anúncio','Situação','Motivo','Preço','Desconto','Fica por','Lucro','Margem'].forEach(function(x){h.appendChild(el('th',x,'t'))});t.appendChild(h);
+  r.lista.forEach(function(a){var l=el('tr');[a.item_id+' '+(a.titulo||''),SIT_DA[a.situacao]||a.situacao,a.motivo||'','R$ '+brl(a.preco_atual),a.desconto_pct?pct(a.desconto_pct):'—',a.preco_oferta?'R$ '+brl(a.preco_oferta):'—',a.lucro===undefined||a.lucro===null?'—':'R$ '+brl(a.lucro),a.margem_pct===undefined||a.margem_pct===null?'—':pct(a.margem_pct)].forEach(function(x){l.appendChild(el('td',x,'t'))});t.appendChild(l)});d.appendChild(t)})}
+function pedirDa(acao){api('POST',u('/desconto-automatico/'+acao),{}).then(function(j){if(!j.ok)return msg(j.error);msg('Conferência iniciada. A lista atualiza sozinha.',true);setTimeout(descontoAuto,1500)})}
+$('daAval').onclick=function(){pedirDa('avaliar')};
+$('daRodar').onclick=function(){modal('Conferir todos os anúncios desta conta e COLOCAR o desconto nos que estão sem promoção?\\nDe 5% a 20%, por 30 dias, só onde sobra 30% livre.',[['Conferir e colocar',function(){pedirDa('rodar')},'perigo'],['Cancelar',null,'sec']])};
 $('rHist').onclick=function(){api('GET',u('/relampago/historico')).then(function(j){var d=$('rHistLista');d.textContent='';if(!j.ok)return d.textContent=j.error;if(!j.adesoes.length)return d.textContent='Nenhuma adesão ainda.';
   var t=el('table'),h=el('tr');['Quando','Anúncio','Promoção','Campanha','Preço na promoção','Estoque','Lucro previsto','Margem','Origem','Situação','Erro'].forEach(function(x){h.appendChild(el('th',x,'t'))});t.appendChild(h);
   j.adesoes.forEach(function(a){var r=el('tr');[new Date(a.criado_em).toLocaleString('pt-BR'),a.item_id,a.tipo_nome||a.tipo||'—',a.oferta_id||'—','R$ '+brl(a.preco_oferta),a.estoque_reservado===null||a.estoque_reservado===undefined?'—':a.estoque_reservado,'R$ '+brl(a.lucro_previsto),pct(a.margem_prevista),a.origem,a.estado,a.erro||''].forEach(function(x){r.appendChild(el('td',x,'t'))});t.appendChild(r)});d.appendChild(t)})};
