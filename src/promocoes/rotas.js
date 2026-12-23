@@ -23,6 +23,7 @@ const { paginaPromocoes } = require('./pagina')
 const { criarRelampago } = require('./relampago')
 const { criarPrejuizo } = require('./prejuizo')
 const { criarDescontoAutomatico } = require('./descontoAutomatico')
+const { instalarAnuncios } = require('../anuncios/rotas')
 
 const EMPRESA_SEM_ACESSO = ['bloqueado', 'inativo', 'cancelado']
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -115,6 +116,9 @@ function criarRotasPromocoes({ sb, env = process.env, http, getToken, urlItensML
   router.put('/api/promocoes/contas/:conta/anuncios/:item', ...base, responder(async (req) => ({ item: await servico.ajustarItem(req.empresaId, req.usuario, req.params.conta, req.params.item, b(req)) })))
   router.post('/api/promocoes/contas/:conta/calcular', ...base, responder(async (req) => ({ itens: await servico.calcular(req.empresaId, req.usuario, req.params.conta, b(req).item_ids) })))
   router.get('/api/promocoes/contas/:conta/historico', ...base, responder(async (req) => ({ lotes: await servico.historico(req.empresaId, req.params.conta) })))
+
+  // EDITAR ANÚNCIO (src/anuncios/, SQL 59): preço cheio, título, descrição, ficha, fotos e pausar/reativar, um anúncio por vez
+  instalarAnuncios({ router, base, responder, sb, http, getToken, mlPromo: ml, apoio: servico.apoio, env, log, agora, ...(esperar ? { esperar } : {}) })
 
   // ATIVAR PROMOÇÕES — passo 1: congela e revalida o lote no backend (em segundo plano)
   router.post('/api/promocoes/contas/:conta/lotes', ...base, responder(async (req) => {

@@ -40,6 +40,7 @@ tr.alerta td{background:#fee2e2;color:#7f1d1d;text-align:left;white-space:normal
 @media(max-width:700px){main{padding:8px}td.t{min-width:150px}}
 </style></head><body>
 <header><b>TMP10 · <span>Central de Promoções</span></b><span id="quem" class="muted" style="color:#cbd5e1"></span></header>
+<script src="/promocoes/editor.js" defer></script>
 <main>
 <div id="msg"></div>
 ${habilitada ? '' : '<section><div class="aviso">A Central de Promoções está <b>desligada</b> neste servidor.</div></section>'}
@@ -189,7 +190,8 @@ function tagPromo(a){var cls=a.situacao_promo==='sem_promocao'?'sem':(a.situacao
 function desenhar(calcs){var tb=$('lista');tb.textContent='';if(!linhas.length){var tr=el('tr');var td=el('td','Nenhum anúncio. Atualize os anúncios ou mude o filtro.','t');td.colSpan=18;tr.appendChild(td);tb.appendChild(tr);return}
   linhas.forEach(function(a){var c=calcs[a.item_id],k=c&&c.calculo,tr=el('tr',null,k?k.situacao:'indisponivel');
     var tdc=el('td',null,'t'),chk=el('input');chk.type='checkbox';chk.checked=a.selecionado;chk.onchange=function(){selecionar(chk.checked?'adicionar':'remover',{ids:[a.item_id],modo:'individual'})};tdc.appendChild(chk);tr.appendChild(tdc);
-    var tdp=el('td',null,'t');tdp.appendChild(el('div',a.titulo));tdp.appendChild(el('div',a.item_id+(a.elegivel===false?' · inelegível: '+(a.motivo_inelegivel||''):'')+(a.qtd_candidatas?' · '+a.qtd_candidatas+' campanha(s) disponível(is)':''),'muted'));tr.appendChild(tdp);
+    var tdp=el('td',null,'t');tdp.appendChild(el('div',a.titulo));tdp.appendChild(el('div',a.item_id+(a.elegivel===false?' · inelegível: '+(a.motivo_inelegivel||''):'')+(a.qtd_candidatas?' · '+a.qtd_candidatas+' campanha(s) disponível(is)':''),'muted'));
+    var be=el('button','Editar anúncio','sec');be.style.cssText='font-size:12px;padding:3px 9px;margin-top:4px';be.onclick=function(){if(!window.TMP10Editor)return msg('A tela de edição não carregou. Recarregue a página.');window.TMP10Editor.abrir({api:api,token:function(){return token},conta:conta,item:a.item_id,aoMudar:carregar})};tdp.appendChild(be);tr.appendChild(tdp);
     tr.appendChild(el('td',a.sku||'—','t'));var tdt=el('td',null,'t');tdt.appendChild(tagPromo(a));
     if(c&&c.calculo!==undefined&&c.aprovado!==undefined){tdt.appendChild(el('div'));tdt.appendChild(el('span',c.aprovado?'APROVADO':(c.bloqueio==='prejuizo'?'PREJUÍZO — confirma no envio':'BLOQUEADO'),'tag '+(c.aprovado?'ok':(c.bloqueio==='prejuizo'?'av':'bl'))))}tr.appendChild(tdt);
     tr.appendChild(el('td',brl(a.preco)));
