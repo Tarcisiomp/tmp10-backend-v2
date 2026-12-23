@@ -99,6 +99,16 @@ function inicioDoDiaBrasilia(ms) {
   return new Date(`${d}T00:00:00-03:00`).toISOString()
 }
 
+// CHAVE DA ADESÃO (23/12/2026). O Mercado Livre usa o MESMO código para todas as Ofertas Relâmpago (LGH-MLB1000), e a
+// Relâmpago cofinanciada também repete o código. Como "já entrou" era guardado só por anúncio + código, quem participava
+// de UMA relâmpago nunca mais entrava na seguinte. Agora, nesses tipos, a chave leva o dia de Brasília: no máximo uma
+// adesão por anúncio por dia, e no dia seguinte o anúncio volta a concorrer. Quem ainda está com a oferta ativa ou
+// programada continua barrado pela consulta ao vivo ('já está numa Oferta Relâmpago').
+const SEP_DIA = '@'
+const diaBrasilia = (ms) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms))
+const chaveOferta = (tipo, id, ms) => (TIPOS[tipo] && TIPOS[tipo].estoque ? `${id || tipo}${SEP_DIA}${diaBrasilia(ms)}` : (id || ''))
+const ofertaSemDia = (id) => (id ? String(id).split(SEP_DIA)[0] : id)
+
 function criarRelampago({ sb, ml, servico, log = console.log, agora = () => Date.now(), execucaoReal = () => false, concorrencia = 3, pausaMs = 200, tipos = TIPOS_PADRAO }) {
   const tiposLigados = new Set(tiposValidos(tipos))
   const { contaML, impostoDaEmpresa, produtosPorItem, tarifa, freteDaLoja } = servico.apoio
@@ -260,7 +270,7 @@ function criarRelampago({ sb, ml, servico, log = console.log, agora = () => Date
     }
     const out = []
     for (const cand of abertas) {
-      if (jaFeita && jaFeita.has(`${item_id}|${cand.id || ''}`)) continue
+      if (jaFeita && jaFeita.has(`${item_id}|${chaveOferta(cand.tipo_ml, cand.id, agora())}`)) continue
       out.push(await avaliarConvite({ conta, cfg, imposto, vivo, produto, item_id, cand, cls }))
     }
     return out
@@ -281,7 +291,7 @@ function criarRelampago({ sb, ml, servico, log = console.log, agora = () => Date
       .eq('empresa_id', empresaId).eq('conta_id', conta.id).in('estado', ['enviando', 'ativado', 'recusado']).order('criado_em', { ascending: false }).limit(5000)
     if (error) throw falhaBanco(error, 'ler o histórico da campanha')
     const ultimas = new Map()
-    for (const x of (data || []).map((y) => ({ ...y, tipo: y.tipo || 'LIGHTNING' })).filter(filtro)) if (!ultimas.has(x.item_id)) ultimas.set(x.item_id, x)
+    for (const x of (data || []).map((y) => ({ ...y, oferta_id: ofertaSemDia(y.oferta_id), tipo: y.tipo || 'LIGHTNING' })).filter(filtro)) if (!ultimas.has(x.item_id)) ultimas.set(x.item_id, x)
     const porItem = new Map()
     for (const l of linhas) porItem.set(l.item_id, { ...l })
     for (const [item, a] of ultimas) {
@@ -323,7 +333,7 @@ function criarRelampago({ sb, ml, servico, log = console.log, agora = () => Date
       const filtro = mesmaCampanha(String(campanhaId || ''), tipo)
       const resultado = []
       for (const item_id of lista) {
-        if (tipo !== 'LIGHTNING' && jaFeita.has(`${item_id}|${campanhaId || ''}`)) { resultado.push({ item_id, estado: 'ja_na_oferta', mensagem: 'já está nesta promoção' }); continue }
+        if (tipo !== 'LIGHTNING' && jaFeita.has(`${item_id}|${chaveOferta(tipo, campanhaId, agora())}`)) { resultado.push({ item_id, estado: 'ja_na_oferta', mensagem: 'já está nesta promoção' }); continue }
         let linha
         try {
           const avs = await avaliarItem({ conta, cfg: cfgManual, imposto, item_id, vivo: vivos.get(item_id), produto: produtos.get(item_id) || null, jaFeita })
@@ -358,9 +368,9 @@ function criarRelampago({ sb, ml, servico, log = console.log, agora = () => Date
       if (e0) throw falhaBanco(e0, 'ler as adesões anteriores')
       const jaFeita = new Set((feitas || []).filter((x) => x.estado === 'enviando' || x.estado === 'ativado').map((x) => `${x.item_id}|${x.oferta_id || ''}`))
       // recusado pelo ML nesta mesma oferta nas últimas 24 h: não tenta de novo a cada 30 min (o ML recusaria igual)
-      const recusadaHoje = new Set((feitas || []).filter((x) => x.estado === 'recusado' && x.criado_em >= agoraIsoDe(inicioMs - 864e5)).map((x) => `${x.item_id}|${x.oferta_id || ''}`))
+      const recusadaHoje = new Set((feitas || []).filter((x) => x.estado === 'recusado' && x.criado_em >= agoraIsoDe(inicioMs - 864e5)).map((x) => `${x.item_id}|${ofertaSemDia(x.oferta_id) || ''}`))
       // simulação: registra cada anúncio+oferta UMA vez (a rodada de 30 em 30 min não enche o histórico)
-      const jaSimulada = new Set((feitas || []).filter((x) => x.estado === 'simulado').map((x) => `${x.item_id}|${x.oferta_id || ''}`))
+      const jaSimulada = new Set((feitas || []).filter((x) => x.estado === 'simulado').map((x) => `${x.item_id}|${ofertaSemDia(x.oferta_id) || ''}`))
       const avaliar = itens
       // detalhes ao vivo em blocos de 20 + produtos (custos)
       const vivos = new Map()
@@ -416,7 +426,7 @@ function criarRelampago({ sb, ml, servico, log = console.log, agora = () => Date
 
   // ── adesão de UM anúncio ─────────────────────────────────────────────────────────────────────────────
   async function aderir({ empresaId, conta, a, real, origem, usuario }) {
-    const linha = { empresa_id: empresaId, conta_id: conta.id, item_id: a.item_id, oferta_id: a.oferta_id, inicio: a.inicio, fim: a.fim, preco_original: a.calculo ? a.calculo.preco_original : null,
+    const linha = { empresa_id: empresaId, conta_id: conta.id, item_id: a.item_id, oferta_id: chaveOferta(a.tipo || 'LIGHTNING', a.oferta_id, agora()) || null, inicio: a.inicio, fim: a.fim, preco_original: a.calculo ? a.calculo.preco_original : null,
       preco_oferta: a.preco_oferta, estoque_reservado: a.estoque, lucro_previsto: a.lucro, margem_prevista: a.margem_pct, calculo: a.calculo, origem, usuario_id: usuario ? usuario.id : null,
       estado: real ? 'enviando' : 'simulado', criado_em: agoraIso(), atualizado_em: agoraIso() }
     if (linha.calculo && !linha.calculo.tipo) linha.calculo = { ...linha.calculo, tipo: a.tipo || 'LIGHTNING' }
@@ -473,7 +483,7 @@ function criarRelampago({ sb, ml, servico, log = console.log, agora = () => Date
     const { data, error } = await sb.from('promocoes_relampago_adesoes').select('id, item_id, oferta_id, inicio, fim, preco_original, preco_oferta, estoque_reservado, lucro_previsto, margem_prevista, origem, estado, erro, criado_em, tipo:calculo->>tipo')
       .eq('empresa_id', empresaId).eq('conta_id', conta.id).order('criado_em', { ascending: false }).limit(300)
     if (error) throw falhaBanco(error, 'ler o histórico da Oferta Relâmpago')
-    return (data || []).map((x) => { const t = x.tipo || (x.calculo && x.calculo.tipo) || 'LIGHTNING'; const { calculo, ...resto } = x; return { ...resto, tipo: t, tipo_nome: TIPOS[t] ? TIPOS[t].nome : t } })
+    return (data || []).map((x) => { const t = x.tipo || (x.calculo && x.calculo.tipo) || 'LIGHTNING'; const { calculo, ...resto } = x; return { ...resto, oferta_id: ofertaSemDia(resto.oferta_id), tipo: t, tipo_nome: TIPOS[t] ? TIPOS[t].nome : t } })
   }
 
   // ── automático (chamado pelo agendador do servidor) ───────────────────────────────────────────────────
