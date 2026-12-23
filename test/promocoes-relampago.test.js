@@ -370,3 +370,38 @@ test('R-REENTRADA — a Relâmpago acabou: no mesmo dia não repete; no dia segu
   assert.equal(posts.length, 4, 'no mesmo dia não repete')
   assert.ok((await r.historico(EMP, CONTA)).every((x) => x.oferta_id === 'LGH-MLB1000'), 'a tela continua mostrando o código do ML')
 })
+
+// ORDEM DE LUCRO: um anúncio, várias campanhas DEAL com preços diferentes
+function cenarioOrdem({ ofertas, ativas = [], recusar = [], margem_minima = 5 }) {
+  const m = montar({ real: true })
+  const id = 'MLB1000001' // R$ 39,99
+  m.ml.campanhasDaConta = async () => ({ results: ofertas.map((o) => ({ id: o.id, type: 'DEAL', status: 'started' })) })
+  m.ml.itensDaCampanha = async () => ({ results: [{ id }], paging: {} })
+  m.ml.promocoesDoItem = async () => [...ativas, ...ofertas.map((o) => ({ id: o.id, name: o.id, type: 'DEAL', status: 'candidate', original_price: 39.99, min_discounted_price: o.preco, max_discounted_price: o.preco }))]
+  const envios = []
+  m.ml.participarCampanha = async (c, i, x) => { envios.push(x.promocaoId); if (recusar.includes(x.promocaoId)) throw Object.assign(new Error('recusado'), { status: 400, respostaML: {} }); return { price: x.preco } }
+  m.db.promocoes_relampago_config = [{ empresa_id: EMP, conta_id: CONTA, ligado: true, pausado: false, margem_minima, margem_alvo: 15, estoque_max: 100, limite_rodada: 200, limite_dia: 600 }]
+  return { ...m, envios, rodar: () => m.r.rodada(EMP, CONTA, { enviar: true, origem: 'automatico' }) }
+}
+// lucro = 0,665 x preço - 9,25 -> 36: 40,8% | 17: 12,1% | 16: 8,7% | 15: 4,8%
+test('R-ORDEM 1 — com opção de lucro maior, a de margem baixa não entra', async () => {
+  const c = cenarioOrdem({ ofertas: [{ id: 'P-BAIXA', preco: 16 }, { id: 'P-BOA', preco: 36 }] })
+  const { avaliados } = await c.rodar()
+  assert.deepEqual(c.envios, ['P-BOA'])
+  assert.match(avaliados.find((a) => a.oferta_id === 'P-BAIXA').motivo, /lucro maior/)
+})
+test('R-ORDEM 2 — sem opção melhor: entra só na de maior lucro entre as de reserva; abaixo de 5% nunca', async () => {
+  const c = cenarioOrdem({ ofertas: [{ id: 'P-8', preco: 16 }, { id: 'P-12', preco: 17 }, { id: 'P-4', preco: 15 }] })
+  await c.rodar(); assert.deepEqual(c.envios, ['P-12'])
+  const d = cenarioOrdem({ ofertas: [{ id: 'P-8', preco: 16 }] }); await d.rodar(); assert.deepEqual(d.envios, ['P-8'])
+  const e = cenarioOrdem({ ofertas: [{ id: 'P-4', preco: 15 }, { id: 'P-PREJ', preco: 12 }] }); await e.rodar(); assert.deepEqual(e.envios, [])
+})
+test('R-ORDEM 3 — já tem promoção: a de reserva não entra, a de margem no alvo entra', async () => {
+  const ativas = [{ id: 'P-ATIVA', type: 'SELLER_CAMPAIGN', status: 'started', price: 38 }]
+  const c = cenarioOrdem({ ativas, ofertas: [{ id: 'P-12', preco: 17 }] }); await c.rodar(); assert.deepEqual(c.envios, [])
+  const d = cenarioOrdem({ ativas, ofertas: [{ id: 'P-BOA', preco: 36 }] }); await d.rodar(); assert.deepEqual(d.envios, ['P-BOA'])
+})
+test('R-ORDEM 4 — o ML recusou a melhor: a reserva cobre, para não ficar sem promoção', async () => {
+  const c = cenarioOrdem({ recusar: ['P-BOA'], ofertas: [{ id: 'P-BOA', preco: 36 }, { id: 'P-8', preco: 16 }] })
+  await c.rodar(); assert.deepEqual(c.envios, ['P-BOA', 'P-8'])
+})
