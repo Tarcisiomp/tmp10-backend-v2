@@ -80,9 +80,10 @@ function criarDescontoAutomatico({ sb, ml, servico, log = console.log, agora = (
     return { ...r, situacao: 'aprovado', desconto_pct: m.k.desconto_pct, preco_oferta: m.k.preco_promocional, lucro: m.k.lucro, margem_pct: m.k.margem_pct, calculo: m.k }
   }
 
-  async function enviar({ empresaId, conta, a, origem, usuario }) {
+  // impede: quando desistir na última conferência (a regra do anúncio parado usa a dela: ver anunciosParados.js)
+  async function enviar({ empresaId, conta, a, origem, usuario, impede = (cls) => temPromocao(cls, agora()) }) {
     // confere de novo, na hora: o robô das campanhas ou o próprio vendedor pode ter colocado promoção
-    if (temPromocao(classificarPromocoes(await ml.promocoesDoItem(conta, a.item_id)), agora())) return { situacao: 'tem_promocao', motivo: 'entrou em outra promoção antes do envio' }
+    if (impede(classificarPromocoes(await ml.promocoesDoItem(conta, a.item_id)))) return { situacao: 'tem_promocao', motivo: 'entrou em outra promoção antes do envio' }
     const hoje = diaBrasilia(agora())
     const ate = (dias) => diaBrasilia(agora() + (dias - 1) * DIA_MS)
     const linha = { empresa_id: empresaId, conta_id: conta.id, item_id: a.item_id, oferta_id: `PRICE_DISCOUNT@${hoje}`, inicio: hoje, fim: ate(R.dias), preco_original: a.calculo.preco_original, preco_oferta: a.preco_oferta, estoque_reservado: null,
@@ -178,7 +179,7 @@ function criarDescontoAutomatico({ sb, ml, servico, log = console.log, agora = (
   }
   function iniciar(empresaId, contaId, opcoes) { const p = rodada(empresaId, contaId, opcoes); p.catch((e) => log(`[DESCONTO-AUTO] conta ${contaId} falhou: ${e.message}`)); return p }
 
-  return { rodada, rodadaAutomatica, situacao, iniciar, emAndamento }
+  return { rodada, rodadaAutomatica, situacao, iniciar, emAndamento, apoio: { enviar, completarPeloSku } }
 }
 
 module.exports = { criarDescontoAutomatico, PADRAO_DESCONTO, temPromocao }

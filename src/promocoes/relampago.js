@@ -434,7 +434,11 @@ function criarRelampago({ sb, ml, servico, log = console.log, agora = () => Date
       avaliados.sort((a, b) => (ordemSit[a.situacao] ?? 9) - (ordemSit[b.situacao] ?? 9) || (num(b.lucro) || -1e9) - (num(a.lucro) || -1e9))
       const lista = avaliados.slice(0, 2500).map((a) => ({ item_id: a.item_id, titulo: a.titulo, tipo: a.tipo || null, tipo_nome: a.tipo_nome || null, campanha: a.campanha || null, oferta_id: a.oferta_id || null, situacao: a.situacao, motivo: a.motivo, preco_atual: a.preco_atual, preco_oferta: a.preco_oferta,
         desconto_pct: a.desconto_pct, estoque: a.estoque, lucro: a.lucro, margem_pct: a.margem_pct, inicio: a.inicio, fim: a.fim }))
-      const { error: e2 } = await sb.from('promocoes_relampago_config').upsert({ empresa_id: empresaId, conta_id: conta.id, ...pegarPadrao(cfg), ultima_rodada: { ...resumo, ...(cfg.ultima_rodada && cfg.ultima_rodada.desconto_proprio ? { desconto_proprio: cfg.ultima_rodada.desconto_proprio } : {}) }, ultima_avaliacao: lista }, { onConflict: 'conta_id' })
+      // relê antes de gravar: preserva o que o desconto automático e a regra dos parados guardaram durante esta rodada
+      const { data: atual } = await sb.from('promocoes_relampago_config').select('*').eq('empresa_id', empresaId).eq('conta_id', conta.id).maybeSingle()
+      const guardado = (atual && atual.ultima_rodada) || cfg.ultima_rodada || {}, preservar = {}
+      for (const k of ['desconto_proprio', 'parados']) if (guardado[k]) preservar[k] = guardado[k]
+      const { error: e2 } = await sb.from('promocoes_relampago_config').upsert({ empresa_id: empresaId, conta_id: conta.id, ...pegarPadrao(cfg), ultima_rodada: { ...resumo, ...preservar }, ultima_avaliacao: lista }, { onConflict: 'conta_id' })
       if (e2) log(`[RELAMPAGO] ${conta.nickname}: não foi possível guardar a avaliação (${e2.message})`)
       log(`[RELAMPAGO] ${conta.nickname} (${origem}${enviar ? (real ? ', REAL' : ', SIMULAÇÃO') : ', só avaliação'}): ${itens.length} anúncio(s), ${resumo.convites} convite(s), ${resumo.aprovados} com lucro, ${resultado.ativados} ativado(s), ${resultado.recusados} recusado(s), ${resultado.erros} erro(s), ${resultado.simulados} simulado(s)`)
       return { resumo, avaliados: lista }

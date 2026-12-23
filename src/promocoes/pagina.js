@@ -105,6 +105,9 @@ margem atual % <input id="fMmin" type="number" placeholder="mín"><input id="fMm
 <div style="margin-top:12px;border-top:1px solid #e2e8f0;padding-top:10px"><b>Desconto próprio automático</b> <span class="muted">todo dia às 2h30: anúncio ativo sem nenhuma promoção recebe de 5% a 20% de desconto por 30 dias, sempre com 30% livre</span>
 <div class="linha" style="margin-top:6px"><button class="sec" id="daAval">Conferir agora (não envia)</button><button id="daRodar">Conferir e colocar agora</button><span id="daStatus" class="muted"></span></div>
 <div id="daLista" class="tabela muted">—</div></div>
+<div style="margin-top:12px;border-top:1px solid #e2e8f0;padding-top:10px"><b>Anúncios parados</b> <span class="muted">30 dias sem vender: baixa até sobrar 30% livre já com o Ads, mesmo em campanha. O preço cheio não muda.</span>
+<div class="linha" style="margin-top:6px"><label for="paAds">Peso do Ads nesta conta</label> <input type="number" id="paAds" step="0.5" min="0" max="60" style="width:80px">% <button class="sec" id="paConf">Conferir agora (não envia)</button><button id="paBaixar">Baixar os marcados</button><button class="sec" id="paLigar">Ligar todo dia às 2h</button></div>
+<div id="paStatus" class="muted" style="margin-top:6px"></div><div id="paLista" class="tabela muted">—</div></div>
 <div class="linha" style="margin-top:8px"><b>Histórico de adesões</b><button class="sec" id="rHist">Atualizar</button></div>
 <div id="rHistLista" class="tabela muted">—</div>
 </section>
@@ -160,7 +163,7 @@ function entrarComToken(tk){token=tk;entrou=true;$('secEntrando').classList.add(
       trocarConta();mostrarModo()})}
 $('conta').onchange=trocarConta;
 function trocarConta(){var o=$('conta').selectedOptions[0];if(!o)return;conta=o.value;$('contaAviso').textContent=o.dataset.aviso;$('contaAviso').classList.toggle('oculto',!o.dataset.aviso);
-  if(!o.dataset.ok){$('lista').textContent='';return}pagina=1;verSinc();carregar();historico();atualizarResumo();relampago();descontoAuto();carregarPromocoes()}
+  if(!o.dataset.ok){$('lista').textContent='';return}pagina=1;verSinc();carregar();historico();atualizarResumo();relampago();descontoAuto();$('paAds').value='';$('paLista').textContent='—';paradosTela();carregarPromocoes()}
 
 // sincronização
 $('bSinc').onclick=function(){api('POST',u('/sincronizar')).then(function(j){if(!j.ok)return msg(j.error);msg(j.ja_em_andamento?'A atualização já está em andamento.':'Atualização iniciada.',true);verSinc()})};
@@ -390,6 +393,26 @@ function descontoAuto(){if(!conta)return;clearTimeout(timerDa);var c0=conta;api(
 function pedirDa(acao){api('POST',u('/desconto-automatico/'+acao),{}).then(function(j){if(!j.ok)return msg(j.error);msg('Conferência iniciada. A lista atualiza sozinha.',true);setTimeout(descontoAuto,1500)})}
 $('daAval').onclick=function(){pedirDa('avaliar')};
 $('daRodar').onclick=function(){modal('Conferir todos os anúncios desta conta e COLOCAR o desconto nos que estão sem promoção?\\nDe 5% a 20%, por 30 dias, só onde sobra 30% livre.',[['Conferir e colocar',function(){pedirDa('rodar')},'perigo'],['Cancelar',null,'sec']])};
+var timerPa=null,paDados=null,SIT_PA={ativado:'BAIXADO',aprovado:'pode baixar',conferir:'CONFERIR CUSTO',simulado:'simulado',mudou:'mudou',recusado:'recusado pelo ML',erro:'erro'};
+function paradosTela(){if(!conta)return;clearTimeout(timerPa);var c0=conta;api('GET',u('/parados')).then(function(j){if(c0!==conta)return;var d=$('paLista'),r=j.resumo;if(!j.ok){$('paStatus').textContent=j.error;return}paDados=j;
+  if($('paAds').value===''&&j.ads_pct!==null)$('paAds').value=j.ads_pct;
+  $('paLigar').textContent=j.ligado?'Desligar o automático':'Ligar todo dia às 2h';
+  $('paStatus').textContent=(j.em_andamento?'Conferindo (pode levar alguns minutos)… ':'')+(j.falha?'Não terminou: '+j.falha+' ':'')+'Automático '+(j.ligado?(j.pausado?'ligado, mas a conta está PAUSADA.':(j.agendado?'LIGADO nesta conta.':'ligado, mas desligado no servidor.')):'desligado nesta conta.');
+  if(j.em_andamento){timerPa=setTimeout(paradosTela,5000);return}
+  d.textContent='';if(!r){d.textContent='Nenhuma conferência ainda.';return}
+  d.appendChild(el('div','Última: '+new Date(r.em).toLocaleString('pt-BR')+' · Ads '+pct(r.ads_pct)+(r.escolhidos?' · '+r.escolhidos+' escolhidos':' · '+r.anuncios_ativos+' ativos')+' · '+r.parados+' parados · '+r.ativados+' baixados agora · '+r.aprovados+' podem baixar · '+r.conferir+' para conferir o custo · '+r.ja_mais_baratos+' já estão mais baratos · '+r.sem_margem+' não chegam a '+r.livre+'% com o Ads · '+r.sem_custo+' sem custo · '+r.ja_tem_desconto+' já com desconto próprio · '+r.recusados+' recusados · '+r.erros+' com erro'));
+  if(!r.lista||!r.lista.length)return;var t=el('table'),h=el('tr'),th=el('th'),todos=el('input');todos.type='checkbox';todos.id='paTodos';todos.setAttribute('aria-label','Marcar todos os que podem baixar');th.appendChild(todos);h.appendChild(th);
+  ['Anúncio','Situação','Hoje','Fica por','Desconto','Livre com Ads','Sobra','Preço cheio','Promoções de hoje','Motivo'].forEach(function(x,i){h.appendChild(el('th',x,i===0||i>7?'t':''))});t.appendChild(h);
+  r.lista.forEach(function(a){var l=el('tr'),c=el('td');if(a.situacao==='aprovado'||a.situacao==='conferir'){var x=el('input');x.type='checkbox';x.className='paIt';x.checked=a.situacao==='aprovado';x.dataset.sit=a.situacao;x.dataset.id=a.item_id;x.dataset.preco=a.preco_novo;x.setAttribute('aria-label','Marcar '+a.item_id);c.appendChild(x)}l.appendChild(c);
+    [a.item_id+' '+(a.titulo||''),SIT_PA[a.situacao]||a.situacao,'R$ '+brl(a.preco_hoje),a.preco_novo?'R$ '+brl(a.preco_novo):'—',pct(a.desconto_pct),pct(a.livre_pct),'R$ '+brl(a.sobra),'R$ '+brl(a.preco_cheio),a.promocoes||'—',a.motivo||''].forEach(function(v,i){l.appendChild(el('td',v,i===0||i>7?'t':''))});t.appendChild(l)});
+  todos.checked=true;todos.onchange=function(){document.querySelectorAll('.paIt').forEach(function(x){if(x.dataset.sit==='aprovado')x.checked=todos.checked})};d.appendChild(t)})}
+$('paConf').onclick=function(){if($('paAds').value==='')return msg('Informe quanto o Ads pesa nesta conta.');api('POST',u('/parados/conferir'),{ads_pct:Number($('paAds').value)}).then(function(j){if(!j.ok)return msg(j.error);msg('Conferência iniciada. Nada é enviado. A lista atualiza sozinha.',true);setTimeout(paradosTela,1500)})};
+$('paBaixar').onclick=function(){var l=[].slice.call(document.querySelectorAll('.paIt')).filter(function(x){return x.checked}).map(function(x){return {item_id:x.dataset.id,preco_novo:Number(x.dataset.preco),c:x.dataset.sit==='conferir'}});if(!l.length)return msg('Marque pelo menos um anúncio da lista.');
+  if(!paDados||!paDados.resumo||Number($('paAds').value)!==paDados.ads_pct)return msg('O Ads mudou depois da última conferência. Clique em Conferir agora primeiro.');
+  var nc=l.filter(function(x){return x.c}).length,real=paDados.execucao_real;
+  modal((real?'BAIXAR o preço de '+l.length+' anúncio(s) no Mercado Livre?':'Simular '+l.length+' anúncio(s)? O envio real está desligado no servidor.')+'\\nEntra como desconto por porcentagem, por 30 dias. O preço cheio não muda.'+(nc?'\\nATENÇÃO: '+nc+' deles estão em CONFERIR CUSTO, com mais de 50% de desconto.':''),[[real?'Baixar':'Simular',function(){api('POST',u('/parados/baixar'),{confirmar:true,itens:l.map(function(x){return {item_id:x.item_id,preco_novo:x.preco_novo}})}).then(function(j){if(!j.ok)return msg(j.error);msg('Envio iniciado. A lista atualiza sozinha.',true);setTimeout(paradosTela,1500)})},'perigo'],['Cancelar',null,'sec']])};
+$('paLigar').onclick=function(){var lig=!(paDados&&paDados.ligado),ir=function(){api('PUT',u('/parados'),{ligado:lig}).then(function(j){if(!j.ok)return msg(j.error);msg(lig?'Automático LIGADO: todo dia às 2h.':'Automático desligado.',true);paradosTela()})};if(!lig)return ir();
+  modal('Ligar todo dia às 2h nesta conta?\\nO TMP10 baixa sozinho os anúncios há 30 dias sem vender, usando Ads de '+pct(paDados&&paDados.ads_pct)+'. Os que estão em CONFERIR CUSTO não entram.',[['Ligar',ir,'perigo'],['Cancelar',null,'sec']])};
 $('rHist').onclick=function(){api('GET',u('/relampago/historico')).then(function(j){var d=$('rHistLista');d.textContent='';if(!j.ok)return d.textContent=j.error;if(!j.adesoes.length)return d.textContent='Nenhuma adesão ainda.';
   var t=el('table'),h=el('tr');['Quando','Anúncio','Promoção','Campanha','Preço na promoção','Estoque','Lucro previsto','Margem','Origem','Situação','Erro'].forEach(function(x){h.appendChild(el('th',x,'t'))});t.appendChild(h);
   j.adesoes.forEach(function(a){var r=el('tr');[new Date(a.criado_em).toLocaleString('pt-BR'),a.item_id,a.tipo_nome||a.tipo||'—',a.oferta_id||'—','R$ '+brl(a.preco_oferta),a.estoque_reservado===null||a.estoque_reservado===undefined?'—':a.estoque_reservado,'R$ '+brl(a.lucro_previsto),pct(a.margem_prevista),a.origem,a.estado,a.erro||''].forEach(function(x){r.appendChild(el('td',x,'t'))});t.appendChild(r)});d.appendChild(t)})};

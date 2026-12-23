@@ -23,6 +23,7 @@ const { paginaPromocoes } = require('./pagina')
 const { criarRelampago } = require('./relampago')
 const { criarPrejuizo } = require('./prejuizo')
 const { criarDescontoAutomatico } = require('./descontoAutomatico')
+const { criarAnunciosParados } = require('./anunciosParados')
 const { instalarAnuncios } = require('../anuncios/rotas')
 
 const EMPRESA_SEM_ACESSO = ['bloqueado', 'inativo', 'cancelado']
@@ -270,6 +271,42 @@ function criarRotasPromocoes({ sb, env = process.env, http, getToken, urlItensML
     log(`[DESCONTO-AUTO] ligado: horário "${horarioDesconto}" (Brasília); envio ${relampagoReal ? 'REAL' : 'SIMULADO'}`)
   }
 
+  // ── ANÚNCIO PARADO (src/promocoes/anunciosParados.js) — 23/12/2026 ─────────────────────────────────────
+  // 30 dias sem vender: desconto próprio até sobrar 30% livre JÁ COM O ADS, mesmo em campanha. O preço cheio não muda.
+  // Automático todo dia às 2h, só nas contas ligadas na tela. PROMOCOES_PARADOS=0 desliga; PROMOCOES_PARADOS_HORARIO muda o horário.
+  const paradosLigado = relampagoAuto && String(env.PROMOCOES_PARADOS || '1') === '1'
+  const parados = criarAnunciosParados({ sb, ml, servico, descontoAuto, log, agora, execucaoReal: () => habilitada && relampagoReal && String(env.PROMOCOES_PARADOS || '1') === '1',
+    concorrencia: numEnv(env.PROMOCOES_RELAMPAGO_CONCORRENCIA, 3), pausaMs: numEnv(env.PROMOCOES_RELAMPAGO_PAUSA_MS, 200) })
+  router.get('/api/promocoes/contas/:conta/parados', ...base, responder(async (req) => ({ ...(await parados.situacao(req.empresaId, req.params.conta)), agendado: paradosLigado })))
+  router.put('/api/promocoes/contas/:conta/parados', ...base, responder(async (req) => {
+    soAdmin(req)
+    const config = await parados.salvar(req.empresaId, req.params.conta, b(req))
+    log(`[PARADOS][auditoria] automático ${config.ligado ? 'LIGADO' : 'desligado'} por ${req.usuario.id} na conta ${req.params.conta}`)
+    return { config }
+  }))
+  router.post('/api/promocoes/contas/:conta/parados/:acao(conferir|baixar)', ...base, responder(async (req) => {
+    soAdmin(req)
+    const corpo = b(req), enviar = req.params.acao === 'baixar', falhar = (m, s) => { const e = new Error(m); e.status = s; throw e }
+    let itens = null
+    if (enviar) {
+      if (corpo.confirmar !== true) falhar('Confirme a lista antes de baixar os preços.', 400)
+      itens = Array.isArray(corpo.itens) ? corpo.itens : []
+      if (!itens.length || itens.length > 200 || itens.some((i) => !i || !/^MLB\d{5,15}$/.test(String(i.item_id)) || !(Number(i.preco_novo) > 0))) falhar('Marque de 1 a 200 anúncios da lista.', 400)
+    }
+    const sit = await parados.situacao(req.empresaId, req.params.conta) // confere a conta antes de responder
+    if (sit.em_andamento) falhar('Já existe uma conferência em andamento nesta conta.', 409)
+    const ads = parados.validarAds(enviar ? sit.ads_pct : corpo.ads_pct)
+    parados.iniciar(req.empresaId, req.params.conta, { enviar, itens, ads, origem: 'manual', usuario: req.usuario })
+    log(`[PARADOS][auditoria] ${enviar ? `baixar ${itens.length} anúncio(s)` : 'conferência'} pedido por ${req.usuario.id} na conta ${req.params.conta}`)
+    return { iniciado: true, _status: 202 }
+  }))
+  if (habilitada && paradosLigado && cron) {
+    const tarefaParados = (o) => parados.rodadaAutomatica({ signal: o && o.signal })
+    const horarioParados = String(env.PROMOCOES_PARADOS_HORARIO || '0 2 * * *').trim()
+    cron.schedule(horarioParados, rotinas && rotinas.agendada ? rotinas.agendada('anuncios-parados', tarefaParados, { limiteMs: 90 * 60 * 1000 }) : () => tarefaParados().catch((e) => log(`[PARADOS] agendador: ${e.message}`)), { timezone: 'America/Sao_Paulo' })
+    log(`[PARADOS] agendado: "${horarioParados}" (Brasília), só nas contas ligadas na tela; envio ${relampagoReal ? 'REAL' : 'SIMULADO'}`)
+  }
+
   if (habilitada && relampagoAuto && cron) {
     const tarefa = async () => { await relampago.rodadaAutomatica() }
     const horarios = String(env.PROMOCOES_RELAMPAGO_HORARIOS || '0 1,13,17 * * *').trim()
@@ -289,7 +326,7 @@ function criarRotasPromocoes({ sb, env = process.env, http, getToken, urlItensML
   }
 
   log(habilitada ? `[PROMOCOES] Central de Promoções ligada — empresas: ${piloto.length}; envio ao Mercado Livre: ${execucaoReal ? 'REAL permitido (só com a ação em modo "ativo" na Central)' : 'SIMULAÇÃO'}` : '[PROMOCOES] Central de Promoções desligada (PROMOCOES_HABILITADO≠1)')
-  return Object.assign(router, { servico, ml, servicos, motor, relampago, descontoAuto })
+  return Object.assign(router, { servico, ml, servicos, motor, relampago, descontoAuto, parados })
 }
 
 module.exports = { criarRotasPromocoes }
