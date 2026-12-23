@@ -557,3 +557,22 @@ test('E5 — seleção por PÁGINA com o filtro de estoque: só aprovados da pá
   assert.deepEqual(marcadosAgora(), [1]); assert.equal(rem.j.afetados, 4)
   await api(ADM, 'POST', P + '/selecao', { acao: 'limpar' }); desfazerML()
 })
+
+test('ANÚNCIO PARADO (rotas): só administrador, só com confirmação e lista válida; conferir não envia nada', async () => {
+  registro.db.promocoes_relampago_config = [{ empresa_id: EA, conta_id: CONTA, ligado: true, pausado: false, limite_rodada: 20, ultima_rodada: { em: 'x' } }]
+  registro.db.promocoes_relampago_adesoes = []
+  registro.db.ml_orders = [{ id: 1, empresa_id: EA, account_nickname: 'PILOTO', status: 'enviado', ml_status: 'paid', created_at_ml: new Date().toISOString(), items: [{ ml_item_id: id(1), qty: 1 }] }]
+  const antes = postsML.length
+  const s = await api(ADM, 'GET', P + '/parados'); assert.equal(s.status, 200); assert.equal(s.j.ligado, false); assert.equal(s.j.ads_pct, null)
+  for (const [m, c, corpo] of [['PUT', '', { ligado: true }], ['POST', '/conferir', { ads_pct: 17 }], ['POST', '/baixar', { confirmar: true, itens: [{ item_id: id(2), preco_novo: 50 }] }]]) assert.equal((await api(FUN, m, P + '/parados' + c, corpo)).status, 403)
+  assert.equal((await api(ADM, 'PUT', P + '/parados', { ligado: true })).status, 409, 'não liga sem conferir')
+  assert.equal((await api(ADM, 'POST', P + '/parados/conferir', {})).status, 400, 'Ads é obrigatório')
+  assert.equal((await api(ADM, 'POST', P + '/parados/baixar', { itens: [{ item_id: id(2), preco_novo: 50 }] })).status, 400, 'sem confirmar')
+  assert.equal((await api(ADM, 'POST', P + '/parados/baixar', { confirmar: true, itens: [{ item_id: 'x', preco_novo: 50 }] })).status, 400)
+  assert.equal((await api(ADM, 'POST', P + '/parados/conferir', { ads_pct: 0 })).status, 202)
+  const f = await esperarAte(async () => { const x = await api(ADM, 'GET', P + '/parados'); return !x.j.em_andamento && (x.j.resumo || x.j.falha) ? x.j : null })
+  assert.equal(f.falha, null); assert.ok(f.resumo.parados > 0); assert.equal(f.ads_pct, 0)
+  assert.equal(registro.db.promocoes_relampago_config[0].ultima_rodada.em, 'x')
+  assert.equal((await api(ADM, 'PUT', P + '/parados', { ligado: true })).j.config.ligado, true)
+  assert.equal(postsML.length, antes, 'nada foi ao Mercado Livre')
+})

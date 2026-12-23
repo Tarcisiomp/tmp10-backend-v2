@@ -405,3 +405,13 @@ test('R-ORDEM 4 — o ML recusou a melhor: a reserva cobre, para não ficar sem 
   const c = cenarioOrdem({ recusar: ['P-BOA'], ofertas: [{ id: 'P-BOA', preco: 36 }, { id: 'P-8', preco: 16 }] })
   await c.rodar(); assert.deepEqual(c.envios, ['P-BOA', 'P-8'])
 })
+
+test('a rodada das campanhas não apaga o que foi salvo durante ela (desconto automático e anúncios parados)', async () => {
+  const { r, db, ml } = montar({ real: true })
+  await r.salvarConfig(EMP, ADMIN, CONTA, { ligado: true })
+  const ler = ml.promocoesDoItem // salvo por outra tela bem no meio da rodada
+  ml.promocoesDoItem = async (...a) => { db.promocoes_relampago_config[0].ultima_rodada = { desconto_proprio: { a: 1 }, parados: { ligado: true, ads_pct: 17 } }; return ler(...a) }
+  await r.rodada(EMP, CONTA, { enviar: false, origem: 'avaliacao' })
+  const u = db.promocoes_relampago_config[0].ultima_rodada
+  assert.deepEqual(u.parados, { ligado: true, ads_pct: 17 }); assert.deepEqual(u.desconto_proprio, { a: 1 }); assert.ok(u.em)
+})
