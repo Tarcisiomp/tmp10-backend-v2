@@ -24,6 +24,7 @@ const { criarRelampago } = require('./relampago')
 const { criarPrejuizo } = require('./prejuizo')
 const { criarDescontoAutomatico } = require('./descontoAutomatico')
 const { criarAnunciosParados } = require('./anunciosParados')
+const { criarFimDeSemana } = require('./fimDeSemana')
 const { instalarAnuncios } = require('../anuncios/rotas')
 
 const EMPRESA_SEM_ACESSO = ['bloqueado', 'inativo', 'cancelado']
@@ -296,7 +297,10 @@ function criarRotasPromocoes({ sb, env = process.env, http, getToken, urlItensML
     const sit = await parados.situacao(req.empresaId, req.params.conta) // confere a conta antes de responder
     if (sit.em_andamento) falhar('Já existe uma conferência em andamento nesta conta.', 409)
     const ads = parados.validarAds(enviar ? sit.ads_pct : corpo.ads_pct)
-    parados.iniciar(req.empresaId, req.params.conta, { enviar, itens, ads, origem: 'manual', usuario: req.usuario })
+    const modo = corpo.modo === undefined ? 'normal' : corpo.modo
+    if (!['normal', 'liberar'].includes(modo)) falhar('Modo inválido.', 400)
+    if (enviar && (!sit.resumo || (sit.resumo.modo || 'normal') !== modo)) falhar('A lista mudou. Clique em "Conferir agora" de novo.', 409)
+    parados.iniciar(req.empresaId, req.params.conta, { enviar, itens, ads, modo, origem: 'manual', usuario: req.usuario })
     log(`[PARADOS][auditoria] ${enviar ? `baixar ${itens.length} anúncio(s)` : 'conferência'} pedido por ${req.usuario.id} na conta ${req.params.conta}`)
     return { iniciado: true, _status: 202 }
   }))
@@ -305,6 +309,41 @@ function criarRotasPromocoes({ sb, env = process.env, http, getToken, urlItensML
     const horarioParados = String(env.PROMOCOES_PARADOS_HORARIO || '0 2 * * *').trim()
     cron.schedule(horarioParados, rotinas && rotinas.agendada ? rotinas.agendada('anuncios-parados', tarefaParados, { limiteMs: 90 * 60 * 1000 }) : () => tarefaParados().catch((e) => log(`[PARADOS] agendador: ${e.message}`)), { timezone: 'America/Sao_Paulo' })
     log(`[PARADOS] agendado: "${horarioParados}" (Brasília), só nas contas ligadas na tela; envio ${relampagoReal ? 'REAL' : 'SIMULADO'}`)
+  }
+
+  // ── PROMOÇÃO DE FIM DE SEMANA DAS TELAS DE RALO (src/promocoes/fimDeSemana.js) — 23/12/2026 ─────────────
+  // Todo dia às 0h05 e 6h05: de sexta a domingo coloca (só contas ligadas na tela); nos outros dias devolve o desconto anterior.
+  // PROMOCOES_FIM_DE_SEMANA=0 não coloca mais nada e não agenda; PROMOCOES_FIM_DE_SEMANA_HORARIO muda o horário.
+  const fdsLigado = relampagoAuto && String(env.PROMOCOES_FIM_DE_SEMANA || '1') === '1'
+  const fds = criarFimDeSemana({ sb, ml, servico, descontoAuto, log, agora, execucaoReal: () => habilitada && relampagoReal && String(env.PROMOCOES_FIM_DE_SEMANA || '1') === '1',
+    concorrencia: numEnv(env.PROMOCOES_RELAMPAGO_CONCORRENCIA, 3), pausaMs: numEnv(env.PROMOCOES_RELAMPAGO_PAUSA_MS, 200) })
+  router.get('/api/promocoes/contas/:conta/fim-de-semana', ...base, responder(async (req) => ({ ...(await fds.situacao(req.empresaId, req.params.conta)), agendado: fdsLigado })))
+  router.put('/api/promocoes/contas/:conta/fim-de-semana', ...base, responder(async (req) => {
+    soAdmin(req)
+    const config = await fds.salvar(req.empresaId, req.params.conta, b(req))
+    log(`[FIM-DE-SEMANA][auditoria] ${config.ligado ? 'LIGADA' : 'desligada'} por ${req.usuario.id} na conta ${req.params.conta} (${config.excluidos.length} desmarcado(s))`)
+    return { config }
+  }))
+  router.post('/api/promocoes/contas/:conta/fim-de-semana/:acao(conferir|colocar|encerrar)', ...base, responder(async (req) => {
+    soAdmin(req)
+    const acao = req.params.acao, corpo = b(req), falhar = (m, s) => { const e = new Error(m); e.status = s; throw e }
+    const sit = await fds.situacao(req.empresaId, req.params.conta)
+    if (sit.em_andamento) falhar('Já existe uma conferência em andamento nesta conta.', 409)
+    if (acao !== 'conferir' && corpo.confirmar !== true) falhar('Confirme antes de mudar os preços.', 400)
+    if (acao === 'colocar' && !sit.ligado) falhar('Ligue a promoção antes de colocar.', 409)
+    if (acao === 'colocar' && !sit.fim_de_semana.valendo) falhar('A promoção só entra na sexta, no sábado ou no domingo.', 409)
+    log(`[FIM-DE-SEMANA][auditoria] ${acao} pedido por ${req.usuario.id} na conta ${req.params.conta}`)
+    if (acao === 'encerrar') {
+      await fds.salvar(req.empresaId, req.params.conta, { ligado: false })
+      fds.restaurar(req.empresaId, req.params.conta, { encerrar: true }).catch((e) => log(`[FIM-DE-SEMANA] encerrar: ${e.message}`))
+    } else fds.iniciar(req.empresaId, req.params.conta, { enviar: acao === 'colocar', ads: acao === 'conferir' ? fds.validarAds(corpo.ads_pct) : null, origem: 'manual', usuario: req.usuario })
+    return { iniciado: true, _status: 202 }
+  }))
+  if (habilitada && fdsLigado && cron) {
+    const tarefaFds = (o) => fds.rodadaAutomatica({ signal: o && o.signal })
+    const horarioFds = String(env.PROMOCOES_FIM_DE_SEMANA_HORARIO || '5 0,6 * * *').trim()
+    cron.schedule(horarioFds, rotinas && rotinas.agendada ? rotinas.agendada('promocao-fim-de-semana', tarefaFds, { limiteMs: 50 * 60 * 1000 }) : () => tarefaFds().catch((e) => log(`[FIM-DE-SEMANA] agendador: ${e.message}`)), { timezone: 'America/Sao_Paulo' })
+    log(`[FIM-DE-SEMANA] agendada: "${horarioFds}" (Brasília), só nas contas ligadas na tela; envio ${relampagoReal ? 'REAL' : 'SIMULADO'}`)
   }
 
   if (habilitada && relampagoAuto && cron) {
@@ -326,7 +365,7 @@ function criarRotasPromocoes({ sb, env = process.env, http, getToken, urlItensML
   }
 
   log(habilitada ? `[PROMOCOES] Central de Promoções ligada — empresas: ${piloto.length}; envio ao Mercado Livre: ${execucaoReal ? 'REAL permitido (só com a ação em modo "ativo" na Central)' : 'SIMULAÇÃO'}` : '[PROMOCOES] Central de Promoções desligada (PROMOCOES_HABILITADO≠1)')
-  return Object.assign(router, { servico, ml, servicos, motor, relampago, descontoAuto, parados })
+  return Object.assign(router, { servico, ml, servicos, motor, relampago, descontoAuto, parados, fds })
 }
 
 module.exports = { criarRotasPromocoes }

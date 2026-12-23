@@ -20,6 +20,13 @@ const { classificarPromocoes } = require('./classificar')
 const { emLotes } = require('./mercadoLivre')
 
 const PADRAO_PARADOS = { dias: 30, livre: 30, minimo: 5, maximo: 50, tetoConferir: 79, pedidosRecentesDias: 5 }
+// Degraus tentados em ordem; vale o primeiro em que o preço cai pelo menos 'queda'%.
+//   normal  → 30% livre já com o Ads (o único usado pelo automático).
+//   liberar → pedido do Tarcisio em 23/12/2026 ("libera, só não pode o que der prejuízo"), só à mão:
+//     grupo 1: 10% livre já com o Ads; grupo 2: 10% livre FORA do Ads; grupo 3: 3% livre FORA do Ads (folga mínima para
+//     centavos e diferença de envio não virarem prejuízo).
+const DEGRAUS = { normal: [{ grupo: 0, livre: null, comAds: true, queda: 0 }],
+  liberar: [{ grupo: 1, livre: 10, comAds: true, queda: 5 }, { grupo: 2, livre: 10, comAds: false, queda: 5 }, { grupo: 3, livre: 3, comAds: false, queda: 1 }] }
 const DIA_MS = 864e5
 const num = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v))
 const r2 = (v) => Math.round(v * 100) / 100
@@ -74,43 +81,57 @@ function criarAnunciosParados({ sb, ml, servico, descontoAuto, log = console.log
     return vendidos
   }
 
-  async function avaliar({ conta, imposto, ads, vivo, produto }) {
+  async function avaliar({ conta, imposto, ads, modo, vivo, produto }) {
     const r = { item_id: String(vivo.id), titulo: String(vivo.title || '').slice(0, 120), preco_cheio: num(vivo.price), situacao: 'bloqueado', motivo: null }
     const cls = classificarPromocoes(await ml.promocoesDoItem(conta, r.item_id))
     r.preco_hoje = precoDeHoje(vivo, cls)
     r.promocoes = cls.ativas.map((a) => a.nome || a.tipo_ml).slice(0, 5).join(', ')
     if (temDescontoProprio(cls)) return { ...r, situacao: 'ja_tem_desconto', motivo: 'já tem desconto próprio (o Mercado Livre aceita só um)' }
     const frete = await freteDaLoja(conta, { item_id: r.item_id, frete_gratis: !!(vivo.shipping && vivo.shipping.free_shipping) })
-    const minima = R.livre + ads
-    const calcular = async (d) => {
+    const cache = new Map() // tarifa e conta de cada desconto: a mesma para todos os degraus
+    const contaDe = async (d) => {
+      if (cache.has(d)) return cache.get(d)
       const previa = calcularItem({ precoOriginal: vivo.price, descontoPct: d, produto, impostoPct: imposto, tarifa: null, frete })
       const t = await tarifa(conta, { preco: previa.preco_promocional, categoria: vivo.category_id, tipoAnuncio: vivo.listing_type_id })
-      const k = calcularItem({ precoOriginal: vivo.price, descontoPct: d, produto, impostoPct: imposto, tarifa: t, frete, margemMinimaPct: minima })
-      return { k, av: avaliarBloqueio(k, { margemMinimaPct: minima, prejuizoAutorizado: false, limites: { maxItemPct: 0, maxLote: 0 } }) }
+      const k = calcularItem({ precoOriginal: vivo.price, descontoPct: d, produto, impostoPct: imposto, tarifa: t, frete })
+      cache.set(d, k); return k
     }
-    const maior = async (lo, hi, bom) => { // maior desconto aprovado em [lo, hi], sabendo que lo passa
-      const topo = await calcular(hi); if (topo.av.aprovado) return topo
-      while (hi - lo > 1) { const m = Math.floor((lo + hi) / 2), c = await calcular(m); if (c.av.aprovado) { bom = c; lo = m } else hi = m }
-      return bom
+    const degraus = DEGRAUS[modo] || DEGRAUS.normal
+    let ultimo = null
+    for (const g of degraus) {
+      const pesoAds = g.comAds ? ads : 0, livre = g.livre === null ? R.livre : g.livre, minima = livre + pesoAds
+      const calcular = async (d) => { const k = await contaDe(d); return { k, av: avaliarBloqueio(k, { margemMinimaPct: minima, prejuizoAutorizado: false, limites: { maxItemPct: 0, maxLote: 0 } }) } }
+      const maior = async (lo, hi, bom) => { // maior desconto aprovado em [lo, hi], sabendo que lo passa
+        const topo = await calcular(hi); if (topo.av.aprovado) return topo
+        while (hi - lo > 1) { const m = Math.floor((lo + hi) / 2), c = await calcular(m); if (c.av.aprovado) { bom = c; lo = m } else hi = m }
+        return bom
+      }
+      const numeros = (k) => ({ grupo: g.grupo, fora_do_ads: !g.comAds, livre_pct: k.margem_pct === null ? null : r2(k.margem_pct - pesoAds), sobra: k.lucro === null ? null : r2(k.lucro - k.preco_promocional * pesoAds / 100) })
+      const base = await calcular(R.minimo)
+      if (!base.av.aprovado) {
+        const semConta = base.av.bloqueio === 'sem_custo' || base.k.margem_pct === null
+        if (!ultimo || ultimo.situacao === 'bloqueado') ultimo = { ...r, bloqueio: base.av.bloqueio, ...numeros(base.k), motivo: semConta ? base.av.motivo : (modo === 'liberar' ? 'qualquer desconto daria prejuízo ou quase nada de sobra' : `com o Ads não chega a ${livre}% livre nem com ${R.minimo}% de desconto`) }
+        if (semConta) return ultimo
+        continue
+      }
+      let melhor = await maior(R.minimo, R.maximo, base), situacao = 'aprovado', motivo = g.comAds ? null : 'só dá lucro FORA do Ads: tire do Ads antes'
+      if (melhor.k.desconto_pct === R.maximo && (await calcular(R.maximo + 1)).av.aprovado) {
+        melhor = await maior(R.maximo + 1, R.tetoConferir, await calcular(R.maximo + 1))
+        situacao = 'conferir'; motivo = `daria mais de ${R.maximo}% de desconto: confira o custo deste produto antes${g.comAds ? '' : ' e tire do Ads'}`
+      }
+      const k = melhor.k, saida = { ...r, desconto_pct: k.desconto_pct, preco_novo: k.preco_promocional, ...numeros(k) }
+      if (!(k.preco_promocional < r.preco_hoje) || k.preco_promocional > r.preco_hoje * (1 - g.queda / 100)) { ultimo = { ...saida, situacao: 'ja_mais_barato', motivo: 'o preço de hoje já é igual, menor ou quase o mesmo' }; continue }
+      return { ...saida, situacao, motivo, calculo: { ...k, regra: modo === 'liberar' ? `parado_liberado_grupo_${g.grupo}` : 'parado_30_dias', ads_pct: ads, livre_final_pct: saida.livre_pct, fora_do_ads: !g.comAds } }
     }
-    const comAds = (k) => ({ livre_pct: k.margem_pct === null ? null : r2(k.margem_pct - ads), sobra: k.lucro === null ? null : r2(k.lucro - k.preco_promocional * ads / 100) })
-    const base = await calcular(R.minimo)
-    if (!base.av.aprovado) return { ...r, bloqueio: base.av.bloqueio, ...comAds(base.k), motivo: base.av.bloqueio === 'sem_custo' || base.k.margem_pct === null ? base.av.motivo : `com o Ads não chega a ${R.livre}% livre nem com ${R.minimo}% de desconto` }
-    let melhor = await maior(R.minimo, R.maximo, base), situacao = 'aprovado', motivo = null
-    if (melhor.k.desconto_pct === R.maximo && (await calcular(R.maximo + 1)).av.aprovado) {
-      melhor = await maior(R.maximo + 1, R.tetoConferir, await calcular(R.maximo + 1))
-      situacao = 'conferir'; motivo = `daria mais de ${R.maximo}% de desconto: confira o custo deste produto antes`
-    }
-    const k = melhor.k
-    const saida = { ...r, desconto_pct: k.desconto_pct, preco_novo: k.preco_promocional, ...comAds(k) }
-    if (!(k.preco_promocional < r.preco_hoje)) return { ...saida, situacao: 'ja_mais_barato', motivo: 'o preço de hoje já é igual ou menor' }
-    return { ...saida, situacao, motivo, calculo: { ...k, regra: 'parado_30_dias', ads_pct: ads, livre_com_ads_pct: saida.livre_pct } }
+    return ultimo
   }
 
   // enviar=false → só confere. itens = [{ item_id, preco_novo }] → envia SÓ esses (escolha do administrador)
-  async function rodada(empresaId, contaId, { enviar = false, itens = null, ads: adsPedido = null, origem = 'manual', usuario = null, signal = null } = {}) {
+  async function rodada(empresaId, contaId, { enviar = false, itens = null, ads: adsPedido = null, modo = 'normal', origem = 'manual', usuario = null, signal = null } = {}) {
     const conta = await contaML(empresaId, contaId)
     if (emAndamento.has(conta.id)) throw erro('Já existe uma conferência de anúncios parados em andamento nesta conta.', 409)
+    if (!DEGRAUS[modo] || (origem === 'automatico' && modo !== 'normal')) throw erro('Modo inválido.')
+    if (enviar && modo === 'liberar' && !itens) throw erro('Este modo só envia os anúncios marcados.')
     emAndamento.add(conta.id); falhas.delete(conta.id)
     const t0 = agora()
     try {
@@ -134,7 +155,7 @@ function criarAnunciosParados({ sb, ml, servico, descontoAuto, log = console.log
       const produtos = parados.length ? await produtosPorItem(empresaId, conta, parados.map((v) => String(v.id))) : new Map()
       await descontoAuto.apoio.completarPeloSku(empresaId, parados, produtos)
       const parou = () => !!(signal && signal.aborted)
-      const res = await emLotes(parados, async (vivo) => (parou() ? { item_id: String(vivo.id), situacao: 'erro', motivo: 'conferência interrompida por tempo' } : avaliar({ conta, imposto, ads, vivo, produto: produtos.get(String(vivo.id)) || null })), { concorrencia, pausaMs, esperar: ml.esperar })
+      const res = await emLotes(parados, async (vivo) => (parou() ? { item_id: String(vivo.id), situacao: 'erro', motivo: 'conferência interrompida por tempo' } : avaliar({ conta, imposto, ads, modo, vivo, produto: produtos.get(String(vivo.id)) || null })), { concorrencia, pausaMs, esperar: ml.esperar })
       const lista = res.map((x, i) => (x.ok ? x.valor : { item_id: String(parados[i].id), titulo: String(parados[i].title || '').slice(0, 120), situacao: 'erro', motivo: `erro ao consultar o Mercado Livre (${String((x.erro && x.erro.message) || 'falha').slice(0, 120)})` }))
       if (enviar) {
         const vai = lista.filter((a) => a.situacao === 'aprovado' || (escolha && a.situacao === 'conferir'))
@@ -153,14 +174,14 @@ function criarAnunciosParados({ sb, ml, servico, descontoAuto, log = console.log
       }
       const n = (s) => lista.filter((a) => a.situacao === s).length
       const ordem = { ativado: 0, aprovado: 1, simulado: 1, conferir: 2, mudou: 3, recusado: 3, erro: 3 }
-      const resumo = { em: iso(), origem, enviar, real, ads_pct: ads, dias: R.dias, livre: R.livre, escolhidos: escolha ? escolha.size : null, anuncios_ativos: ativos.length, parados: parados.length,
+      const resumo = { em: iso(), origem, enviar, real, modo, grupos: Object.fromEntries([1, 2, 3].map((g) => [g, lista.filter((a) => a.grupo === g && a.situacao in { aprovado: 1, conferir: 1, ativado: 1, simulado: 1 }).length])), ads_pct: ads, dias: R.dias, livre: R.livre, escolhidos: escolha ? escolha.size : null, anuncios_ativos: ativos.length, parados: parados.length,
         aprovados: n('aprovado'), conferir: n('conferir'), ativados: n('ativado'), recusados: n('recusado'), erros: n('erro') + falhaLeitura, ja_mais_baratos: n('ja_mais_barato'), ja_tem_desconto: n('ja_tem_desconto') + n('tem_promocao'),
         sem_custo: lista.filter((a) => a.bloqueio === 'sem_custo').length, sem_margem: lista.filter((a) => a.situacao === 'bloqueado' && a.bloqueio !== 'sem_custo').length, duracao_s: Math.round((agora() - t0) / 1000),
-        lista: lista.filter((a) => a.situacao in ordem).sort((x, y) => ordem[x.situacao] - ordem[y.situacao] || (x.preco_novo || 0) - (y.preco_novo || 0)).slice(0, 500).map(({ calculo, ...a }) => a) }
-      try { await gravar(empresaId, conta.id, { resumo, ads_pct: ads, ...(escolha ? {} : { conferido_ads: ads, conferido_em: resumo.em }) }) } catch (e) { log(`[PARADOS] ${conta.nickname}: não foi possível guardar o resumo (${e.message})`) }
+        lista: lista.filter((a) => a.situacao in ordem).sort((x, y) => ordem[x.situacao] - ordem[y.situacao] || (x.grupo || 0) - (y.grupo || 0) || (x.preco_novo || 0) - (y.preco_novo || 0)).slice(0, 500).map(({ calculo, ...a }) => a) }
+      try { await gravar(empresaId, conta.id, { resumo, ads_pct: ads, ...(escolha || modo !== 'normal' ? {} : { conferido_ads: ads, conferido_em: resumo.em }) }) } catch (e) { log(`[PARADOS] ${conta.nickname}: não foi possível guardar o resumo (${e.message})`) }
       const novos = lista.filter((a) => a.situacao === 'ativado').map((a) => a.item_id)
       if (novos.length && servico.atualizarEspelhoDosItens) { try { await servico.atualizarEspelhoDosItens(empresaId, conta, novos) } catch (e) { /* espelho é só cache */ } }
-      log(`[PARADOS] ${conta.nickname} (${origem}${enviar ? (real ? ', REAL' : ', SIMULAÇÃO') : ', só conferência'}, Ads ${ads}%): ${parados.length} parado(s), ${resumo.ativados} baixado(s), ${resumo.aprovados} podem baixar, ${resumo.conferir} para conferir custo, ${resumo.erros} erro(s), ${resumo.duracao_s}s`)
+      log(`[PARADOS] ${conta.nickname} (${origem}${enviar ? (real ? ', REAL' : ', SIMULAÇÃO') : ', só conferência'}, modo ${modo}, Ads ${ads}%): ${parados.length} parado(s), ${resumo.ativados} baixado(s), ${resumo.aprovados} podem baixar, ${resumo.conferir} para conferir custo, ${resumo.erros} erro(s), ${resumo.duracao_s}s`)
       return resumo
     } catch (e) { falhas.set(conta.id, String(e.message || 'falha').slice(0, 300)); throw e } finally { emAndamento.delete(conta.id) }
   }
@@ -197,4 +218,4 @@ function criarAnunciosParados({ sb, ml, servico, descontoAuto, log = console.log
   return { rodada, rodadaAutomatica, situacao, salvar, iniciar, validarAds }
 }
 
-module.exports = { criarAnunciosParados, PADRAO_PARADOS, precoDeHoje }
+module.exports = { criarAnunciosParados, PADRAO_PARADOS, DEGRAUS, precoDeHoje }

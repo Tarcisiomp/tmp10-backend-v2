@@ -437,7 +437,7 @@ function criarRelampago({ sb, ml, servico, log = console.log, agora = () => Date
       // relê antes de gravar: preserva o que o desconto automático e a regra dos parados guardaram durante esta rodada
       const { data: atual } = await sb.from('promocoes_relampago_config').select('*').eq('empresa_id', empresaId).eq('conta_id', conta.id).maybeSingle()
       const guardado = (atual && atual.ultima_rodada) || cfg.ultima_rodada || {}, preservar = {}
-      for (const k of ['desconto_proprio', 'parados']) if (guardado[k]) preservar[k] = guardado[k]
+      for (const k of ['desconto_proprio', 'parados', 'fim_de_semana']) if (guardado[k]) preservar[k] = guardado[k]
       const { error: e2 } = await sb.from('promocoes_relampago_config').upsert({ empresa_id: empresaId, conta_id: conta.id, ...pegarPadrao(cfg), ultima_rodada: { ...resumo, ...preservar }, ultima_avaliacao: lista }, { onConflict: 'conta_id' })
       if (e2) log(`[RELAMPAGO] ${conta.nickname}: não foi possível guardar a avaliação (${e2.message})`)
       log(`[RELAMPAGO] ${conta.nickname} (${origem}${enviar ? (real ? ', REAL' : ', SIMULAÇÃO') : ', só avaliação'}): ${itens.length} anúncio(s), ${resumo.convites} convite(s), ${resumo.aprovados} com lucro, ${resultado.ativados} ativado(s), ${resultado.recusados} recusado(s), ${resultado.erros} erro(s), ${resultado.simulados} simulado(s)`)
