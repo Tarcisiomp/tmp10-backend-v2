@@ -1,0 +1,26 @@
+// EDITAR ANÚNCIO — rotas. Usa a MESMA guarda da Central de Promoções (sessão → usuário ativo → empresa da sessão → piloto → papel).
+// Ver = quem usa a Central. Alterar e enviar foto = só administrador. ANUNCIOS_EDICAO=0 no servidor desliga as alterações.
+const path = require('path')
+const express = require('express')
+const { criarServicoAnuncios, criarClienteAnuncios } = require('./servico')
+
+function instalarAnuncios({ router, base, responder, sb, http, getToken, mlPromo, apoio, env = process.env, log = console.log, agora, esperar }) {
+  const ml = criarClienteAnuncios({ http, getToken, ...(esperar ? { esperar } : {}) })
+  const s = criarServicoAnuncios({ sb, ml, mlPromo, apoio, log, ...(agora ? { agora } : {}) })
+  const ligada = String(env.ANUNCIOS_EDICAO || '1') !== '0'
+  const podeAlterar = (req) => {
+    if (req.usuario.role !== 'admin' || req.usuario.is_vendedor_externo) throw Object.assign(new Error('Só um administrador pode alterar anúncios.'), { status: 403 })
+    if (!ligada) throw Object.assign(new Error('A edição de anúncios está desligada neste servidor (ANUNCIOS_EDICAO=0).'), { status: 503 }) }
+  // erro do Mercado Livre numa consulta vira mensagem clara (sem isto sairia "não foi possível concluir")
+  const r = (fn) => responder(async (req) => { try { return await fn(req) } catch (e) { if (e && e.doML) throw Object.assign(new Error(`O Mercado Livre respondeu: ${e.message}`), { status: 409 }); throw e } })
+  const p = '/api/promocoes/contas/:conta/editar'
+  router.get('/promocoes/editor.js', (req, res) => { res.set('Cache-Control', 'no-cache'); res.type('application/javascript'); res.sendFile(path.join(__dirname, 'editor-navegador.js')) })
+  router.post(`${p}/foto`, ...base, express.raw({ type: ['image/jpeg', 'image/png'], limit: '10mb' }), r(async (req) => { podeAlterar(req); return s.enviarFoto(req.empresaId, req.params.conta, req.body) }))
+  router.get(`${p}/:item`, ...base, r(async (req) => ({ ...(await s.abrir(req.empresaId, req.params.conta, req.params.item)), pode_alterar: ligada && req.usuario.role === 'admin' && !req.usuario.is_vendedor_externo })))
+  router.get(`${p}/:item/historico`, ...base, r(async (req) => s.historico(req.empresaId, req.params.conta, req.params.item)))
+  router.post(`${p}/:item/calcular`, ...base, r(async (req) => s.calcular(req.empresaId, req.params.conta, req.params.item, (req.body || {}).preco)))
+  router.post(`${p}/:item/preparar`, ...base, r(async (req) => { podeAlterar(req); return s.preparar(req.empresaId, req.params.conta, req.params.item, (req.body || {}).alteracoes) }))
+  router.post(`${p}/:item/aplicar`, ...base, r(async (req) => { podeAlterar(req); return s.aplicar(req.empresaId, req.usuario, req.params.conta, req.params.item, req.body || {}) }))
+  return s
+}
+module.exports = { instalarAnuncios }
