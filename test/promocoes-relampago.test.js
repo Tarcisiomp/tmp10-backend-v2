@@ -168,7 +168,7 @@ test('R4 — ENVIO REAL: corpo da API correto, maior lucro primeiro, não reenvi
   assert.deepEqual(posts[0], { item: 'MLB1000001', preco: 36, estoque: 100 })
   assert.deepEqual(posts[1], { item: 'MLB1000007', preco: 63, estoque: 40 }, 'estoque: o que tiver (40)')
   const ativ = db.promocoes_relampago_adesoes.filter((x) => x.estado === 'ativado')
-  assert.equal(ativ.length, 2); assert.equal(ativ[0].oferta_id, 'LGH-MLB1000'); assert.equal(ativ[0].origem, 'manual'); assert.equal(ativ[0].usuario_id, 'u-admin')
+  assert.equal(ativ.length, 2); assert.equal(ativ[0].oferta_id, 'LGH-MLB1000@2026-12-17', 'o código da Relâmpago é guardado com o dia'); assert.equal(ativ[0].origem, 'manual'); assert.equal(ativ[0].usuario_id, 'u-admin')
   const r2 = await r.rodada(EMP, CONTA, { enviar: true, origem: 'automatico' })
   assert.equal(posts.length, 2, 'rodada seguinte não envia de novo'); assert.equal(r2.resumo.ja_feitos, 2)
 })
@@ -347,4 +347,26 @@ test('R14 — plano B nunca desce abaixo da margem mínima: fica recusado sem no
   assert.deepEqual(posts.filter((x) => x.item === 'MLB2000001').map((x) => x.preco), [90], 'só a primeira tentativa')
   const a = db.promocoes_relampago_adesoes.find((x) => x.item_id === 'MLB2000001')
   assert.equal(a.estado, 'recusado'); assert.match(a.erro, /CREDIBILITY/); assert.equal(a.preco_oferta, 90)
+})
+
+test('R-REENTRADA — a Relâmpago acabou: no mesmo dia não repete; no dia seguinte entra de novo (o ML usa o mesmo código)', async () => {
+  let t = Date.parse('2026-12-17T15:00:00Z')
+  const { r, db, ml, posts } = montar({ real: true, agora: () => t })
+  // adesão antiga, gravada antes da correção (sem o dia): não pode travar o anúncio para sempre
+  db.promocoes_relampago_adesoes = [{ id: 'velha', empresa_id: EMP, conta_id: CONTA, item_id: 'MLB1000007', oferta_id: 'LGH-MLB1000', estado: 'ativado', criado_em: '2026-12-16T15:00:00.000Z' }]
+  await r.rodada(EMP, CONTA, { enviar: true, origem: 'automatico' })
+  assert.deepEqual(posts.map((p) => p.item), ['MLB1000001', 'MLB1000007'])
+  // oferta ainda ativa no ML no dia seguinte: não envia
+  t = Date.parse('2026-12-18T04:00:00Z')
+  await r.rodada(EMP, CONTA, { enviar: true, origem: 'automatico' })
+  assert.equal(posts.length, 2, 'com a oferta ativa não reenvia')
+  // acabou e o ML convidou de novo
+  ml.aplicados.clear()
+  await r.rodada(EMP, CONTA, { enviar: true, origem: 'automatico' })
+  assert.equal(posts.length, 4, 'entrou de novo na oferta do dia seguinte')
+  ml.aplicados.clear()
+  t = Date.parse('2026-12-18T16:00:00Z')
+  await r.rodada(EMP, CONTA, { enviar: true, origem: 'automatico' })
+  assert.equal(posts.length, 4, 'no mesmo dia não repete')
+  assert.ok((await r.historico(EMP, CONTA)).every((x) => x.oferta_id === 'LGH-MLB1000'), 'a tela continua mostrando o código do ML')
 })
