@@ -576,3 +576,17 @@ test('ANÚNCIO PARADO (rotas): só administrador, só com confirmação e lista 
   assert.equal((await api(ADM, 'PUT', P + '/parados', { ligado: true })).j.config.ligado, true)
   assert.equal(postsML.length, antes, 'nada foi ao Mercado Livre')
 })
+
+test('FIM DE SEMANA (rotas): só administrador, pede confirmação, não liga sem conferir e a conferência não envia', async () => {
+  registro.db.promocoes_relampago_config = [{ empresa_id: EA, conta_id: CONTA, ligado: true, pausado: false, limite_rodada: 20, ultima_rodada: {} }]
+  const antes = postsML.length, F = P + '/fim-de-semana'
+  assert.equal((await api(ADM, 'GET', F)).j.ligado, false)
+  for (const [m, c] of [['PUT', ''], ['POST', '/conferir'], ['POST', '/colocar'], ['POST', '/encerrar']]) assert.equal((await api(FUN, m, F + c, { ligado: true, confirmar: true, ads_pct: 17 })).status, 403)
+  assert.equal((await api(ADM, 'PUT', F, { ligado: true })).status, 409); assert.equal((await api(ADM, 'POST', F + '/conferir', {})).status, 400)
+  assert.equal((await api(ADM, 'POST', F + '/encerrar', {})).status, 400); assert.equal((await api(ADM, 'POST', F + '/colocar', { confirmar: true })).status, 409)
+  assert.equal((await api(ADM, 'POST', F + '/conferir', { ads_pct: 17 })).status, 202)
+  const f = await esperarAte(async () => { const x = await api(ADM, 'GET', F); return !x.j.em_andamento && (x.j.resumo || x.j.falha) ? x.j : null })
+  assert.equal(f.falha, null); assert.equal(f.resumo.telas, 0)
+  assert.equal((await api(ADM, 'PUT', F, { ligado: true, excluidos: ['x'] })).status, 400); assert.equal((await api(ADM, 'PUT', F, { ligado: true, excluidos: [id(1)] })).j.config.ligado, true)
+  assert.equal(postsML.length, antes)
+})

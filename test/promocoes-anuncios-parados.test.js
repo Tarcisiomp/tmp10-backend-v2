@@ -105,8 +105,37 @@ test('nasce desligado; só liga depois de conferir com o mesmo Ads; Ads é obrig
   assert.equal((await m.s.rodadaAutomatica()).contas, 1); assert.equal(m.envios.length, 1)
   await m.s.salvar(EMP, CONTA, { ligado: false }); assert.equal((await m.s.rodadaAutomatica()).contas, 0)
 })
+const LIB = { modo: 'liberar' }
+test('LIBERAR: grupo 1 com Ads, grupo 2 só fora do Ads, grupo 3 com sobra mínima; o que dá prejuízo fica fora', async () => {
+  // livre = 71,5% do preço (comissão 11,5% e imposto 17%) menos custo e envio de 6,95; Ads 17%
+  const m = montar({ itens: { MLB10001: { preco: 70, custo: 15 }, MLB10002: { preco: 70, custo: 28 }, MLB10003: { preco: 70, custo: 34.5 }, MLB10004: { preco: 70, custo: 45 }, MLB10005: { preco: 70 } } })
+  const r = await m.conferir({ ...LIB, ads: 17 })
+  const livre = (p, c, ads) => (p * (0.715 - ads) - 6.95 - c) / p
+  const [a, b, c] = ['MLB10001', 'MLB10002', 'MLB10003'].map((x) => acha(r, x))
+  assert.deepEqual([a.grupo, b.grupo, c.grupo], [1, 2, 3]); assert.deepEqual([a.fora_do_ads, b.fora_do_ads, c.fora_do_ads], [false, true, true])
+  assert.ok(livre(a.preco_novo, 15, 0.17) >= 0.0999 && livre(a.preco_novo - 0.7, 15, 0.17) < 0.10)
+  assert.ok(livre(b.preco_novo, 28, 0) >= 0.0999 && livre(b.preco_novo - 0.7, 28, 0) < 0.10)
+  assert.ok(livre(c.preco_novo, 34.5, 0) >= 0.0299); assert.match(b.motivo, /FORA do Ads/)
+  assert.equal(acha(r, 'MLB10004'), undefined); assert.equal(r.sem_margem, 1); assert.equal(r.sem_custo, 1); assert.deepEqual(r.grupos, { 1: 1, 2: 1, 3: 1 }); assert.equal(m.envios.length, 0)
+  await assert.rejects(m.conferir({ ...LIB, enviar: true }), /só envia os anúncios marcados/)
+  await m.conferir({ ...LIB, enviar: true, itens: [{ item_id: 'MLB10001', preco_novo: a.preco_novo }, { item_id: 'MLB10004', preco_novo: 66 }] })
+  assert.deepEqual(m.envios.map((e) => e.id), ['MLB10001'], 'o de prejuízo não vai nem marcado')
+  assert.equal(m.db.promocoes_relampago_adesoes[0].calculo.regra, 'parado_liberado_grupo_1')
+})
+test('LIBERAR: nenhum preço sai com prejuízo, em custos e preços variados', async () => {
+  const itens = {}; let n = 20000
+  for (const preco of [12.9, 24.99, 47.5, 69.99, 118, 399.9]) for (const f of [0.05, 0.2, 0.35, 0.5, 0.6, 0.7]) itens['MLB' + (++n)] = { preco, custo: Math.round(preco * f * 100) / 100, promos: CAMP(Math.round(preco * 90) / 100) }
+  const m = montar({ itens }), r = await m.conferir({ ...LIB, ads: 24 }); assert.ok(r.lista.length > 5)
+  for (const a of r.lista) { const i = itens[a.item_id], ads = a.fora_do_ads ? 0 : 0.24, l = a.preco_novo * (0.715 - ads) - 6.95 - i.custo; assert.ok(l > 0, a.item_id); assert.ok(a.preco_novo < a.preco_hoje) }
+})
+test('LIBERAR não serve para ligar o automático, e o automático nunca usa esse modo', async () => {
+  const m = montar({ itens: { MLB10001: { preco: 70, custo: 15 } }, parados: undefined })
+  await m.conferir({ ...LIB, ads: 17 }); await assert.rejects(m.s.salvar(EMP, CONTA, { ligado: true }), /Conferir agora/)
+  await assert.rejects(m.conferir({ ...LIB, origem: 'automatico' }), /Modo inválido/)
+  await m.conferir({ ads: 17 }); await m.s.salvar(EMP, CONTA, { ligado: true }); await m.s.rodadaAutomatica(); assert.equal(m.envios.length, 0, 'com 30% livre este não baixa')
+})
 test('a página continua com script válido e tem os botões novos', () => {
   const h = paginaPromocoes({ habilitada: true, origensErp: ['https://x.com'] })
   for (const s of h.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)) new Function(s[1])
-  for (const id of ['paAds', 'paConf', 'paBaixar', 'paLigar', 'paLista']) assert.match(h, new RegExp(`id="${id}"`))
+  for (const id of ['paAds', 'paConf', 'paBaixar', 'paLigar', 'paLista', 'paModo', 'paG1', 'paG2', 'paG3', 'paCopiar']) assert.match(h, new RegExp(`id="${id}"`))
 })
