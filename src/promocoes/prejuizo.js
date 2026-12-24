@@ -13,6 +13,11 @@
 //    Liquidação (CLEARANCE) o ML não deixa tirar pela API (fica marcado como "não dá para tirar pela API").
 //    Envio real só com PROMOCOES_PREJUIZO_REMOVER_REAL=1 (sem isso: SIMULAÇÃO, nada é tirado). Cada saída vai para o
 //    log com [PROMOCOES][auditoria] e para o resultado guardado na tela.
+//
+// 23/12/2026 — venda com prejuízo de Oferta Relâmpago que não entrou pelo robô. Agora:
+//   • também enxerga e tira promoção PROGRAMADA (pending) que daria prejuízo, antes de ela começar;
+//   • GUARDA AUTOMÁTICA (rodadaAutomatica): confere as contas com o automático ligado e sem pausa e tira sozinha o que dá
+//     prejuízo, venha de onde vier. Sem custo cadastrado = sem cálculo = não mexe. O preço cheio nunca muda.
 'use strict'
 
 const { calcularNoPreco, r2 } = require('./calculo')
@@ -21,6 +26,7 @@ const { emLotes } = require('./mercadoLivre')
 
 const num = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v))
 const NAO_REMOVIVEIS = ['CLEARANCE']
+const VALENDO = ['started', 'active'], PROGRAMADA = ['pending', 'programmed']
 const NOME_TIPO = { LIGHTNING: 'Oferta Relâmpago', SMART_LIGHTNING: 'Relâmpago cofinanciada', DEAL: 'Campanha do ML', SELLER_CAMPAIGN: 'Campanha da loja',
   SMART: 'Campanha cofinanciada', PRICE_MATCHING: 'Preço competitivo', PRICE_MATCHING_MELI_ALL: 'Preço competitivo (pago pelo ML)', UNHEALTHY_STOCK: 'Estoque parado (Full)',
   PRICE_DISCOUNT: 'Desconto próprio', PRE_NEGOTIATED: 'Desconto pré-acordado', DOD: 'Oferta do dia', CLEARANCE: 'Liquidação', MARKETPLACE_CAMPAIGN: 'Campanha do ML', VOLUME: 'Desconto por quantidade' }
@@ -52,7 +58,7 @@ function criarPrejuizo({ sb, ml, servico, log = console.log, agora = () => Date.
   async function avaliarAnuncio({ conta, imposto, item_id, vivo, produto }) {
     if (!vivo) return [{ item_id, situacao: 'erro', motivo: 'anúncio não encontrado no Mercado Livre' }]
     const cls = classificarPromocoes(await ml.promocoesDoItem(conta, item_id))
-    const ativas = cls.ativas.filter((a) => ['started', 'active'].includes(a.status))
+    const ativas = cls.ativas.filter((a) => VALENDO.includes(a.status) || (PROGRAMADA.includes(a.status) && num(a.preco) > 0))
     const out = []
     for (const a of ativas) {
       const base = { item_id, titulo: String(vivo.title || '').slice(0, 120), sku: produto ? produto.sku : null, status_anuncio: vivo.status, preco_anuncio: num(vivo.price) }
@@ -138,6 +144,9 @@ function criarPrejuizo({ sb, ml, servico, log = console.log, agora = () => Date.
     if (!usuario || usuario.role !== 'admin' || usuario.is_vendedor_externo) throw erro('Só um administrador pode tirar anúncios de promoções.', 403)
     if (!Array.isArray(itens) || !itens.length) throw erro('Informe a lista de anúncios para tirar da promoção.')
     if (itens.length > 300) throw erro('No máximo 300 anúncios por vez.')
+    return tirar(empresaId, usuario.id, contaId, itens)
+  }
+  async function tirar(empresaId, quem, contaId, itens) {
     const conta = await contaML(empresaId, contaId)
     if (removendo.has(conta.id)) throw erro('Já existe uma remoção em andamento nesta conta.', 409)
     removendo.add(conta.id)
@@ -154,8 +163,10 @@ function criarPrejuizo({ sb, ml, servico, log = console.log, agora = () => Date.
         const r = { item_id: p.item_id, tipo_ml: p.tipo_ml, promocao_id: p.promocao_id, estado: null, mensagem: null }
         try {
           // conferência AO VIVO: a promoção ainda está ativa e ainda dá prejuízo?
-          const atual = (await avaliarAnuncio({ conta, imposto, item_id: p.item_id, vivo: vivos.get(p.item_id), produto: produtos.get(p.item_id) || null }))
-            .find((a) => a.tipo_ml === p.tipo_ml && (!p.promocao_id || a.promocao_id === p.promocao_id))
+          // o mesmo código pode aparecer duas vezes (uma valendo e outra programada): vale a que dá prejuízo
+          const iguais = (await avaliarAnuncio({ conta, imposto, item_id: p.item_id, vivo: vivos.get(p.item_id), produto: produtos.get(p.item_id) || null }))
+            .filter((a) => a.tipo_ml === p.tipo_ml && (!p.promocao_id || a.promocao_id === p.promocao_id))
+          const atual = iguais.find((a) => a.situacao === 'prejuizo') || iguais[0]
           if (!atual || !['prejuizo', 'lucro', 'sem_calculo', 'pago_pelo_ml'].includes(atual.situacao)) { r.estado = 'ignorado'; r.mensagem = 'a promoção não está mais ativa neste anúncio'; saida.push(r); continue }
           if (atual.situacao !== 'prejuizo') { r.estado = 'ignorado'; r.mensagem = atual.situacao === 'lucro' ? `agora dá lucro (R$ ${atual.lucro}): não foi tirado` : `não tirado: ${atual.motivo || atual.situacao}`; saida.push(r); continue }
           if (!atual.removivel) { r.estado = 'ignorado'; r.mensagem = atual.motivo || 'o Mercado Livre não deixa tirar esta promoção pela API'; saida.push(r); continue }
@@ -163,7 +174,7 @@ function criarPrejuizo({ sb, ml, servico, log = console.log, agora = () => Date.
           if (!real) { r.estado = 'simulado'; r.mensagem = `SIMULAÇÃO: seria tirado de ${atual.tipo_nome} (prejuízo de R$ ${Math.abs(atual.lucro)} por venda); nada foi enviado`; saida.push(r); continue }
           await ml.sairDaPromocao(conta, p.item_id, { tipo: p.tipo_ml, promocaoId: atual.promocao_id, ofertaId: ['PRE_NEGOTIATED', 'UNHEALTHY_STOCK', 'SMART', 'PRICE_MATCHING', 'SMART_LIGHTNING'].includes(p.tipo_ml) ? atual.oferta_id : null })
           r.estado = 'removido'; r.mensagem = `tirado de ${atual.tipo_nome} (dava prejuízo de R$ ${Math.abs(atual.lucro)} por venda a R$ ${atual.preco_promocao})`
-          log(`[PROMOCOES][auditoria] ${conta.nickname} ${p.item_id}: TIRADO de ${atual.tipo_nome} (${p.tipo_ml} ${atual.promocao_id || ''}) — preço R$ ${atual.preco_promocao}, lucro R$ ${atual.lucro} — por ${usuario.id}`)
+          log(`[PROMOCOES][auditoria] ${conta.nickname} ${p.item_id}: TIRADO de ${atual.tipo_nome} (${p.tipo_ml} ${atual.promocao_id || ''}) — preço R$ ${atual.preco_promocao}, lucro R$ ${atual.lucro} — por ${quem}`)
         } catch (e) {
           r.estado = 'erro'; r.mensagem = `o Mercado Livre recusou ou falhou: ${String(e.message || 'falha').slice(0, 200)}`
           log(`[PROMOCOES] ${conta.nickname} ${p.item_id}: não foi possível tirar de ${p.tipo_ml} (${String(e.message || '').slice(0, 120)})`)
@@ -181,7 +192,31 @@ function criarPrejuizo({ sb, ml, servico, log = console.log, agora = () => Date.
     } finally { removendo.delete(conta.id) }
   }
 
-  return { iniciarAnalise, situacaoAnalise, analisarConta, remover, avaliarAnuncio }
+  // ── guarda automática (chamada pelo agendador): só contas com o automático ligado e sem pausa ─────────────
+  async function rodadaAutomatica({ signal = null } = {}) {
+    const { data, error } = await sb.from('promocoes_relampago_config').select('empresa_id, conta_id').eq('ligado', true).eq('pausado', false).limit(200)
+    if (error) throw new Error('não foi possível listar as contas com o automático ligado')
+    const saida = []
+    for (const c of data || []) {
+      if (signal && signal.aborted) break
+      try {
+        const conta = await contaML(c.empresa_id, c.conta_id)
+        const a = await analisarConta(c.empresa_id, conta)
+        const vistos = new Set()
+        const lista = a.itens.filter((l) => l.situacao === 'prejuizo' && l.removivel).filter((l) => { const k = `${l.item_id}|${l.tipo_ml}|${l.promocao_id || ''}`; if (vistos.has(k)) return false; vistos.add(k); return true })
+        const r = { conta: conta.nickname, com_prejuizo: a.resumo.com_prejuizo, removidos: 0, erros: 0, sem_calculo: a.resumo.sem_calculo }
+        for (let i = 0; i < lista.length && !(signal && signal.aborted); i += 100) {
+          const x = await tirar(c.empresa_id, 'guarda automática', conta.id, lista.slice(i, i + 100))
+          r.removidos += x.removidos; r.erros += x.erros
+        }
+        saida.push(r)
+        log(`[PREJUIZO] ${conta.nickname}: ${r.com_prejuizo} promoção(ões) com prejuízo, ${r.removidos} tirada(s), ${r.erros} erro(s), ${r.sem_calculo} sem cálculo`)
+      } catch (e) { log(`[PREJUIZO] conta ${c.conta_id} falhou: ${e.message}`) }
+    }
+    return saida
+  }
+
+  return { iniciarAnalise, situacaoAnalise, analisarConta, remover, avaliarAnuncio, rodadaAutomatica }
 }
 
 module.exports = { criarPrejuizo }

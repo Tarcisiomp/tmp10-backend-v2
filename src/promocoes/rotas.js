@@ -247,6 +247,14 @@ function criarRotasPromocoes({ sb, env = process.env, http, getToken, urlItensML
     if (b(req).confirmar !== true) { const e = new Error('Confirme a lista antes de tirar os anúncios das promoções.'); e.status = 400; throw e }
     return prejuizo.remover(req.empresaId, req.usuario, req.params.conta, b(req).itens)
   }))
+  // Guarda automática: 4 vezes por dia, em horário longe das outras rotinas. PROMOCOES_PREJUIZO_AUTOMATICO=0 desliga;
+  // PROMOCOES_PREJUIZO_HORARIO muda o horário. Usa os mesmos interruptores da conta (ligado/pausado).
+  if (habilitada && cron && String(env.PROMOCOES_PREJUIZO_AUTOMATICO || '1') === '1' && String(env.PROMOCOES_RELAMPAGO_AUTOMATICO || '') === '1') {
+    const tarefaPrejuizo = (o) => prejuizo.rodadaAutomatica({ signal: o && o.signal })
+    const horarioPrejuizo = String(env.PROMOCOES_PREJUIZO_HORARIO || '30 4,10,15,20 * * *').trim()
+    cron.schedule(horarioPrejuizo, rotinas && rotinas.agendada ? rotinas.agendada('promocoes-prejuizo', tarefaPrejuizo, { limiteMs: 60 * 60 * 1000 }) : () => tarefaPrejuizo().catch((e) => log(`[PREJUIZO] agendador: ${e.message}`)), { timezone: 'America/Sao_Paulo' })
+    log(`[PREJUIZO] guarda automática ligada: "${horarioPrejuizo}" (Brasília)`)
+  }
   router.get('/api/promocoes/contas/:conta/relampago/historico', ...base, responder(async (req) => ({ adesoes: await relampago.historico(req.empresaId, req.params.conta) })))
   // ── DESCONTO PRÓPRIO AUTOMÁTICO (src/promocoes/descontoAutomatico.js) — 23/12/2026 ─────────────────────
   // Todo dia às 2h30 (depois da rodada da 1h): anúncio sem nenhuma promoção recebe o desconto por porcentagem, com 30% livre.
@@ -365,7 +373,7 @@ function criarRotasPromocoes({ sb, env = process.env, http, getToken, urlItensML
   }
 
   log(habilitada ? `[PROMOCOES] Central de Promoções ligada — empresas: ${piloto.length}; envio ao Mercado Livre: ${execucaoReal ? 'REAL permitido (só com a ação em modo "ativo" na Central)' : 'SIMULAÇÃO'}` : '[PROMOCOES] Central de Promoções desligada (PROMOCOES_HABILITADO≠1)')
-  return Object.assign(router, { servico, ml, servicos, motor, relampago, descontoAuto, parados, fds })
+  return Object.assign(router, { servico, ml, servicos, motor, relampago, descontoAuto, parados, fds, prejuizo })
 }
 
 module.exports = { criarRotasPromocoes }
