@@ -2,11 +2,13 @@
 // Ver = quem usa a Central. Alterar e enviar foto = só administrador. ANUNCIOS_EDICAO=0 no servidor desliga as alterações.
 const path = require('path')
 const express = require('express')
-const { criarServicoAnuncios, criarClienteAnuncios } = require('./servico')
+const { criarServicoAnuncios, criarClienteAnuncios, explicarErro } = require('./servico')
+const { criarNovoAnuncio } = require('./criar')
 
 function instalarAnuncios({ router, base, responder, sb, http, getToken, mlPromo, apoio, env = process.env, log = console.log, agora, esperar }) {
   const ml = criarClienteAnuncios({ http, getToken, ...(esperar ? { esperar } : {}) })
   const s = criarServicoAnuncios({ sb, ml, mlPromo, apoio, log, ...(agora ? { agora } : {}) })
+  const novo = criarNovoAnuncio({ sb, ml, apoio, log, explicarErro, ...(agora ? { agora } : {}), ...(esperar ? { esperar } : {}) })
   const ligada = String(env.ANUNCIOS_EDICAO || '1') !== '0'
   const podeAlterar = (req) => {
     if (req.usuario.role !== 'admin' || req.usuario.is_vendedor_externo) throw Object.assign(new Error('Só um administrador pode alterar anúncios.'), { status: 403 })
@@ -21,6 +23,9 @@ function instalarAnuncios({ router, base, responder, sb, http, getToken, mlPromo
   router.post(`${p}/:item/calcular`, ...base, r(async (req) => s.calcular(req.empresaId, req.params.conta, req.params.item, (req.body || {}).preco)))
   router.post(`${p}/:item/preparar`, ...base, r(async (req) => { podeAlterar(req); return s.preparar(req.empresaId, req.params.conta, req.params.item, (req.body || {}).alteracoes) }))
   router.post(`${p}/:item/aplicar`, ...base, r(async (req) => { podeAlterar(req); return s.aplicar(req.empresaId, req.usuario, req.params.conta, req.params.item, req.body || {}) }))
+  const modelo = (req) => { if (!/^MLB\d{5,15}$/.test(req.params.item)) throw Object.assign(new Error('Código de anúncio inválido.'), { status: 400 }); return req.params.item }
+  router.post(`${p}/:item/novo/preparar`, ...base, r(async (req) => { podeAlterar(req); return novo.preparar(req.empresaId, req.params.conta, modelo(req), (req.body || {}).anuncio) }))
+  router.post(`${p}/:item/novo/criar`, ...base, r(async (req) => { podeAlterar(req); return { criado: await novo.criar(req.empresaId, req.usuario, req.params.conta, modelo(req), req.body || {}) } }))
   return s
 }
 module.exports = { instalarAnuncios }

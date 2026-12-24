@@ -1,7 +1,7 @@
 // EDITAR ANÚNCIO (23/12/2026) — ver e alterar UM anúncio do Mercado Livre por vez, só pela API oficial e só pelo backend.
 //
 // O que altera: preço cheio, título (quando o ML deixa), descrição, ficha técnica, fotos, pausar/reativar.
-// O que NÃO faz: não encerra nem apaga anúncio, não cria anúncio, não mexe em estoque (é do módulo de estoque) nem em promoção.
+// O que NÃO faz: não encerra nem apaga anúncio, não cria anúncio (isso é do criar.js), não mexe em estoque (é do módulo de estoque) nem em promoção.
 //
 // Como protege:
 //   • ANTES de enviar: lê o anúncio AO VIVO, monta o "antes → depois" e devolve uma impressão digital. Só envia com
@@ -51,6 +51,8 @@ function criarClienteAnuncios({ http, getToken, esperar = (ms) => new Promise((r
     descricao: async (conta, id) => { try { const d = await chamar(conta, 'GET', `/items/${c(id)}/description`); return { existe: true, texto: texto(d && d.plain_text) } } catch (e) { if (e.statusML === 404) return { existe: false, texto: '' }; throw e } },
     visitas: (conta, id) => chamar(conta, 'GET', `/items/${c(id)}/visits/time_window?last=30&unit=day`),
     fichaDaCategoria: (conta, cat) => chamar(conta, 'GET', `/categories/${c(cat)}/attributes`),
+    criar: (conta, corpo) => chamar(conta, 'POST', '/items', corpo),
+    anunciosDoSku: async (conta, sku) => ((await chamar(conta, 'GET', `/users/${c(conta.ml_user_id)}/items/search?seller_sku=${c(sku)}&limit=100`)).results || []).map(String),
     alterar: (conta, id, corpo) => chamar(conta, 'PUT', `/items/${c(id)}`, corpo),
     alterarDescricao: (conta, id, existe, t) => chamar(conta, existe ? 'PUT' : 'POST', `/items/${c(id)}/description${existe ? '?api_version=2' : ''}`, { plain_text: t }),
     enviarFoto: async (conta, bytes, tipo) => {
@@ -271,6 +273,7 @@ function criarServicoAnuncios({ sb, ml, mlPromo, apoio, log = console.log, agora
     const { data, error } = await sb.from('anuncios_alteracoes').select('id, campos, antes, depois, estado, resultado, criado_em').eq('empresa_id', empresaId).eq('conta_id', conta.id).eq('item_id', id).order('criado_em', { ascending: false }).limit(30)
     if (error) return { falta_sql: true, alteracoes: [] }
     return { alteracoes: (data || []).map((x) => {
+      if ((x.campos || []).includes('novo_anuncio')) return { id: x.id, campos: [`Anúncio novo criado a partir deste${x.resultado && x.resultado.novo_item ? `: ${x.resultado.novo_item}` : ''}`], estado: x.estado, resultado: x.resultado, criado_em: x.criado_em, voltar: null }
       const voltar = {} // o que reenviar para desfazer
       for (const c of x.campos || []) voltar[c] = c === 'ficha' ? Object.fromEntries(Object.keys(x.depois.ficha || {}).map((k) => [k, (x.antes.ficha || {})[k] || ''])) : x.antes[c]
       return { id: x.id, campos: (x.campos || []).map((c) => NOME[c]), estado: x.estado, resultado: x.resultado, criado_em: x.criado_em, voltar }
@@ -297,4 +300,4 @@ function criarServicoAnuncios({ sb, ml, mlPromo, apoio, log = console.log, agora
   return { abrir, preparar: async (...a) => (await preparar(...a)).publico, aplicar, historico, enviarFoto, calcular }
 }
 
-module.exports = { criarServicoAnuncios, criarClienteAnuncios, CAMPOS }
+module.exports = { criarServicoAnuncios, criarClienteAnuncios, CAMPOS, explicarErro }
