@@ -29,6 +29,7 @@ function instalarAnuncios({ router, base, responder, sb, http, getToken, mlPromo
   router.post('/api/promocoes/contas/:conta/tipo-anuncio/conferir', ...base, r(async (req) => { podeAlterar(req); return tipo.conferir(req.empresaId, req.params.conta) }))
   router.post('/api/promocoes/contas/:conta/tipo-anuncio/trocar', ...base, r(async (req) => { podeAlterar(req); return tipo.trocar(req.empresaId, req.usuario, req.params.conta, req.body || {}) }))
   const modelo = (req) => { if (!/^MLB\d{5,15}$/.test(req.params.item)) throw Object.assign(new Error('Código de anúncio inválido.'), { status: 400 }); return req.params.item }
+  router.get(`${p}/:item/dados-produto`, ...base, r(async (req) => novo.dadosDoProduto(req.empresaId, req.params.conta, modelo(req))))
   router.post(`${p}/:item/novo/preparar`, ...base, r(async (req) => { podeAlterar(req); return novo.preparar(req.empresaId, req.params.conta, modelo(req), (req.body || {}).anuncio) }))
   router.post(`${p}/:item/novo/criar`, ...base, r(async (req) => { podeAlterar(req); return { criado: await novo.criar(req.empresaId, req.usuario, req.params.conta, modelo(req), req.body || {}) } }))
   return s

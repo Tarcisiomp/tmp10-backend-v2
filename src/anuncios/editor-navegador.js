@@ -54,6 +54,7 @@
     function desenhar(aviso) {
       var e = d.estado, v = d.vendas; cx.textContent = ''
       var t = el('div'); t.appendChild(el('b', 'TMP10 · Editar anúncio')); t.appendChild(el('div', e.titulo)); t.appendChild(el('div', d.item_id + ' · ' + d.conta + ' · ' + (S[e.situacao] || e.situacao) + (d.catalogo ? ' · catálogo' : ''), 'muted')); cx.appendChild(cabeca(t))
+      if (d.revisao) { var rv = el('div', null, 'av'); rv.id = 'ed-revisao'; rv.appendChild(el('b', 'Aviso do Mercado Livre')); d.revisao.avisos.forEach(function (m) { if (m.motivo) rv.appendChild(el('div', m.motivo)); if (m.solucao) rv.appendChild(el('div', 'O que fazer: ' + m.solucao)) }); if (!d.revisao.avisos.some(function (m) { return m.motivo || m.solucao })) rv.appendChild(el('div', 'O motivo não veio na consulta. Código: ' + (d.revisao.detalhe.join(', ') || 'não informado') + '. Veja em Anúncios, no Mercado Livre.')); cx.appendChild(rv) }
       if (aviso) cx.appendChild(aviso)
       cx.appendChild(quadro([['Dias sem vender', !v ? '—' : v.dias_sem_vender === null ? 'mais de 1 ano' : v.dias_sem_vender], ['Unidades em 30 dias', v ? v.unidades_30d : '—'], ['Visitas em 30 dias', d.visitas_30d === null ? '—' : d.visitas_30d], ['Vendidos no total', d.vendidos === null ? '—' : d.vendidos], ['Estoque', d.estoque === null ? '—' : d.estoque]]))
       if (d.visitas_30d > 0 && v) cx.appendChild(el('p', 'De cada 100 visitas, ' + (v.unidades_30d / d.visitas_30d * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' viram unidade vendida.', 'muted'))
@@ -145,6 +146,7 @@
       function outra() { return ds.value !== o.conta }
       ds.onchange = function () { dv.textContent = outra() ? 'O anúncio nasce em ' + ds.options[ds.selectedIndex].textContent + '. Só passa se essa conta ainda não tiver o produto e se o texto for próprio. O modelo não muda.' : '' }
       o.api('GET', '/api/promocoes/contas').then(function (j) { (j.contas || []).forEach(function (c) { if (c.id === o.conta || !c.suportada) return; var x = el('option', c.apelido); x.value = c.id; ds.appendChild(x) }); if (g.destino) { ds.value = g.destino; if (!ds.value) ds.value = o.conta; ds.onchange() } })
+      var lk = el('label', 'Código de barras'), kt = el('select'); kt.id = 'nv-codigo'; [['', 'O mesmo do modelo'], ['kit', 'É kit: sem código de barras']].forEach(function (v) { var x = el('option', v[1]); x.value = v[0]; kt.appendChild(x) }); kt.value = g.codigo_barras || ''; lk.appendChild(kt); tela.appendChild(lk)
       campo('SKU (em branco = o mesmo do modelo)', 'sku', 'linha', g.sku || ''); campo('Preço cheio (R$)', 'preco', 'numero', g.preco || e.preco); campo('Estoque', 'estoque', 'numero', g.estoque || '')
       tela.appendChild(el('h3', 'Fotos')); tela.appendChild(el('p', 'A primeira é a capa.', 'muted')); var gf = el('div', null, 'fotos'); tela.appendChild(gf)
       function grade() { gf.textContent = ''; fs.forEach(function (f, i) { var c = el('div', null, 'ft'), im = el('img'); im.src = f.url || ''; im.alt = 'Foto ' + (i + 1); c.appendChild(im); c.appendChild(el('div', i === 0 ? 'Capa' : 'Foto ' + (i + 1), 'muted'));
@@ -159,6 +161,7 @@
         if (ocupado) return; var ficha = {}; Object.keys(cf).forEach(function (k) { var v = cf[k].value.trim(), a = d.ficha.filter(function (x) { return x.id === k })[0]; if (v !== a.valor) ficha[k] = v })
         var pedido = { titulo: n.titulo.value, sku: n.sku.value.trim() || undefined, preco: Number(n.preco.value), estoque: Number(n.estoque.value), descricao: n.descricao.value, fotos: fs.map(function (f) { return f.id }), ficha: ficha }
         if (outra()) pedido.conta_origem = o.conta
+        if (kt.value) pedido.codigo_barras = kt.value
         var ud = '/api/promocoes/contas/' + encodeURIComponent(ds.value) + '/editar/' + encodeURIComponent(o.item)
         ds.disabled = ocupado = true; b1.disabled = true; ret.textContent = 'Conferindo título, preço e ficha…'
         o.api('POST', ud + '/novo/preparar', { anuncio: pedido }).then(function (j) {

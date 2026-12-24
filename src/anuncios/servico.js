@@ -53,6 +53,7 @@ function criarClienteAnuncios({ http, getToken, esperar = (ms) => new Promise((r
     fichaDaCategoria: (conta, cat) => chamar(conta, 'GET', `/categories/${c(cat)}/attributes`),
     mudarTipo: (conta, id, tipo) => chamar(conta, 'POST', `/items/${c(id)}/listing_type`, { id: tipo }),
     criar: (conta, corpo) => chamar(conta, 'POST', '/items', corpo),
+    moderacao: (conta, id) => chamar(conta, 'GET', `/moderations/last_moderation/${c(id)}-ITM`),
     vendedor: (conta) => chamar(conta, 'GET', `/users/${c(conta.ml_user_id)}`),
     anunciosDoSku: async (conta, sku) => ((await chamar(conta, 'GET', `/users/${c(conta.ml_user_id)}/items/search?seller_sku=${c(sku)}&limit=100`)).results || []).map(String),
     alterar: (conta, id, corpo) => chamar(conta, 'PUT', `/items/${c(id)}`, corpo),
@@ -62,6 +63,14 @@ function criarClienteAnuncios({ http, getToken, esperar = (ms) => new Promise((r
       return chamar(conta, 'POST', '/pictures/items/upload', f)
     }
   }
+}
+
+// motivo e solução que o próprio Mercado Livre escreve quando põe um anúncio em revisão
+function lerModeracao(d) {
+  return (Array.isArray(d) ? d : d ? [d] : []).slice(0, 5).map((m) => {
+    const t = (tipo) => (m.wordings || []).filter((w) => w && w.type === tipo && w.value).map((w) => String(w.value).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 600)).join(' ')
+    return { codigo: m.name || null, motivo: t('REASON') || null, solucao: t('REMEDY') || null, data: m.date_created || null }
+  })
 }
 
 function explicarErro(e) {
@@ -152,13 +161,14 @@ function criarServicoAnuncios({ sb, ml, mlPromo, apoio, log = console.log, agora
     const id = conferirId(itemId), conta = await contaML(empresaId, contaId)
     const { it, estado } = await ler(conta, id)
     const tentar = async (f) => { try { return await f() } catch (e) { return null } }
+    const revisao = it.status === 'under_review' || (it.sub_status || []).length ? { detalhe: it.sub_status || [], avisos: lerModeracao(await tentar(() => ml.moderacao(conta, id))) } : null
     const [visitas, vend, categoria, promos, calculo] = await Promise.all([tentar(() => ml.visitas(conta, id)), tentar(() => vendas(empresaId, conta, id)), fichaDaCategoria(conta, it.category_id),
       tentar(async () => classificarPromocoes(await mlPromo.promocoesDoItem(conta, id)).ativas.map((a) => ({ nome: a.nome || a.tipo_ml, tipo: a.tipo_ml, preco: a.preco, status: a.status, fim: a.fim }))),
       tentar(() => calcularPreco(empresaId, conta, it, estado.preco))])
     const nomes = new Map((it.attributes || []).map((a) => [a.id, a.name]))
     const porCat = new Map(categoria.map((a) => [a.id, a])), deVariacao = new Set((it.variations || []).flatMap((v) => (v.attribute_combinations || []).map((a) => a.id)))
     const ids = [...new Set([...Object.keys(estado.ficha), ...categoria.map((a) => a.id)])].filter((a) => !deVariacao.has(a))
-    return { item_id: id, conta: conta.nickname, digital: digital(estado), estado, bloqueios: permissoes(it),
+    return { item_id: id, conta: conta.nickname, digital: digital(estado), estado, bloqueios: permissoes(it), revisao,
       limite_titulo: 60, vendidos: num(it.sold_quantity), estoque: num(it.available_quantity), catalogo: !!it.catalog_listing, produto_compartilhado: !!it.user_product_id, link: it.permalink || null, saude: num(it.health),
       fotos: (it.pictures || []).map((p) => ({ id: String(p.id), url: p.secure_url || p.url || null, tamanho: p.max_size || p.size || null })),
       ficha: ids.map((a) => ({ id: a, nome: nomes.get(a) || (porCat.get(a) || {}).nome || a, valor: estado.ficha[a] || '', obrigatorio: !!(porCat.get(a) || {}).obrigatorio, opcoes: (porCat.get(a) || {}).opcoes || [] }))

@@ -30,9 +30,12 @@ const pedacos = (t) => { const w = String(t || '').normalize('NFD').replace(/[\u
 const copiaDe = (novo, antigo) => { const a = pedacos(novo), b = pedacos(antigo); return a.size && b.size ? [...a].filter((x) => b.has(x)).length / a.size : 0 }
 const MAX_COPIA = 0.5
 
+const { criarCompletar, MEDIDAS } = require('./completar')
+
 function criarNovoAnuncio({ sb, ml, apoio, log = console.log, agora = () => Date.now(), explicarErro, esperar = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const { contaML, impostoDaEmpresa, tarifa, freteDaLoja } = apoio
   const iso = () => new Date(agora()).toISOString()
+  const dados = criarCompletar({ sb, ml, contaML })
 
   async function titulosDaEmpresa(empresaId) {
     const m = new Map()
@@ -127,6 +130,22 @@ function criarNovoAnuncio({ sb, ml, apoio, log = console.log, agora = () => Date
       const v = String(v0 === null || v0 === undefined ? '' : v0).trim(); if (v.length > 255) throw erro(`O item ${id} da ficha técnica está grande demais.`)
       if (!v) ficha.delete(id); else if (!ficha.has(id) || ficha.get(id).value_name !== v) ficha.set(id, { id, value_name: v })
     }
+    // embalagem e código de barras: o que falta vem de anúncios do MESMO produto nas contas da empresa
+    const completados = [], falta = !MEDIDAS.every((id) => ficha.has(id)), cod = String(p.codigo_barras || '').trim()
+    if (cod && cod !== 'kit' && !/^\d{8,14}$/.test(cod)) throw erro('Código de barras inválido.')
+    const iguaisDados = falta || (cod && cod !== 'kit') ? await dados.procurar(empresaId, sku) : []
+    if (falta) {
+      const e = dados.escolherMedidas(iguaisDados)
+      if (e) { for (const id of MEDIDAS) ficha.set(id, { id, value_name: e.medidas[id] }); completados.push(`Embalagem (${MEDIDAS.map((id) => e.medidas[id]).join(' x ')}) copiada do anúncio ${e.item}, em ${e.conta}.${e.divergentes ? ' Há anúncios com outra medida: confira.' : ''}`) }
+    }
+    if (cod === 'kit') {
+      const o = (((cat || []).find((a) => a.id === 'EMPTY_GTIN_REASON') || {}).values || []).find((v) => /\bkit\b/i.test(v.name || ''))
+      if (!o) throw erro('Esta categoria não aceita "kit" como motivo para ficar sem código de barras.', 409)
+      ficha.delete('GTIN'); ficha.set('EMPTY_GTIN_REASON', { id: 'EMPTY_GTIN_REASON', ...(o.id ? { value_id: String(o.id) } : {}), value_name: o.name }); completados.push(`Sem código de barras. Motivo informado: ${o.name}.`)
+    } else if (cod) {
+      const x = iguaisDados.find((a) => a.gtin.split(',').map((g) => g.trim()).includes(cod)); if (!x) throw erro('Este código de barras não está em nenhum anúncio deste produto. Nada foi criado.', 409)
+      ficha.delete('EMPTY_GTIN_REASON'); ficha.set('GTIN', { id: 'GTIN', value_name: cod }); completados.push(`Código de barras ${cod} copiado do anúncio ${x.item}, em ${x.conta}.`)
+    }
     // título ou "família": quem manda é o cadastro da conta onde o anúncio nasce
     let porFamilia = !!m.family_name
     if (entreContas) { const v = await ml.vendedor(conta); porFamilia = Array.isArray(v && v.tags) && v.tags.includes('user_product_seller') }
@@ -134,7 +153,7 @@ function criarNovoAnuncio({ sb, ml, apoio, log = console.log, agora = () => Date
       pictures: fotos.map((id) => (entreContas ? { source: enderecos.get(id) } : { id })), attributes: [...ficha.values(), { id: 'SELLER_SKU', value_name: sku }],
       sale_terms: (m.sale_terms || []).filter((x) => /^WARRANTY_/.test(x.id) && x.value_name).map((x) => ({ id: x.id, ...(x.value_id ? { value_id: x.value_id } : {}), value_name: x.value_name })),
       shipping: { mode: (m.shipping || {}).mode || 'me2', local_pick_up: !!(m.shipping || {}).local_pick_up, free_shipping: !!(m.shipping || {}).free_shipping && preco >= 79 } }
-    const avisos = []
+    const avisos = [...completados]
     if (daSku.length) avisos.push(`Esta conta já tem ${daSku.length} anúncio(s) com o SKU ${sku}. O Mercado Livre pode tratar anúncios do mesmo produto como repetidos, mesmo com título diferente.`)
     if (entreContas) avisos.push(`O envio usado na conta é o do anúncio modelo, em ${origem.nickname}. Confira na primeira venda em ${conta.nickname}.`)
     if (parecidos.length) avisos.push(`${conta.nickname} tem ${parecidos.length} anúncio(s) SEM SKU de tela com a mesma quantidade (${parecidos.slice(0, 3).join(', ')}). Confira se não é o mesmo produto.`)
@@ -175,7 +194,16 @@ function criarNovoAnuncio({ sb, ml, apoio, log = console.log, agora = () => Date
     log(`[ANUNCIOS][auditoria] ${conta.nickname}: CRIADO ${id} a partir de ${modeloId}${p.entreContas ? ` da conta ${p.origem.nickname}` : ''} (SKU ${r.sku}, R$ ${r.preco}, ${resultado.situacao}) por ${usuario.id}`)
     return resultado
   }
-  return { preparar: async (...a) => (await preparar(...a)).publico, criar }
+  // só leitura: o que cada anúncio do mesmo produto tem de embalagem e código de barras
+  async function dadosDoProduto(empresaId, contaId, itemId) {
+    const conta = await contaML(empresaId, contaId), m = await ml.item(conta, itemId)
+    if (!m || String(m.seller_id || '') !== String(conta.ml_user_id || '')) throw erro('Este anúncio não é desta conta.', 404)
+    const sku = ((m.attributes || []).find((a) => a.id === 'SELLER_SKU') || {}).value_name || m.seller_custom_field || ''
+    if (!sku) throw erro('Este anúncio está sem SKU.', 409)
+    const cat = await ml.fichaDaCategoria(conta, m.category_id), motivos = (((cat || []).find((a) => a.id === 'EMPTY_GTIN_REASON') || {}).values || []).map((v) => v.name), anuncios = await dados.procurar(empresaId, sku)
+    return { sku, categoria: m.category_id, motivos_sem_codigo: motivos, embalagem: dados.escolherMedidas(anuncios), anuncios }
+  }
+  return { preparar: async (...a) => (await preparar(...a)).publico, criar, dadosDoProduto }
 }
 
 module.exports = { criarNovoAnuncio, chaveTitulo }
