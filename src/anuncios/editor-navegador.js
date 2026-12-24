@@ -102,6 +102,22 @@
       d.ficha.forEach(function (a) { if (a.valor || a.obrigatorio) fic.appendChild(item(a)); else vazios.push(a) }); cx.appendChild(fic)
       if (vazios.length && pode) { var bv = el('button', 'Mostrar ' + vazios.length + ' itens em branco', 'sec'); bv.onclick = function () { vazios.forEach(function (a) { fic.appendChild(item(a)) }); bv.remove() }; var lv = el('div', null, 'linha'); lv.appendChild(bv); cx.appendChild(lv) }
 
+      if (d.pode_alterar && e.situacao === 'active') {
+        cx.appendChild(el('h3', 'Desconto em todas as promoções')); cx.appendChild(el('p', 'Coloca a mesma porcentagem no desconto próprio e em cada campanha aberta para este anúncio. O preço cheio não muda e nada entra com prejuízo.', 'muted'))
+        var ld = el('div', null, 'linha'), pd = el('input'), bd = el('button', 'Conferir desconto', 'sec'), rd = el('div'); pd.type = 'number'; pd.min = '5'; pd.max = '70'; pd.value = '10'; pd.id = 'edt-desc'; pd.setAttribute('aria-label', 'Desconto em %'); ld.appendChild(pd); ld.appendChild(bd); cx.appendChild(ld); cx.appendChild(rd)
+        var ud = '/api/promocoes/contas/' + encodeURIComponent(o.conta) + '/desconto-escolhido/', SP = { entrar: 'vai entrar', trocar: 'vai trocar', ja_esta: 'já está', nao_entra: 'não entra', entrou: 'ENTROU', trocou: 'TROCOU', recusado: 'recusado pelo Mercado Livre', erro: 'erro' }
+        var lista = function (j) { var i = j.itens[0]; rd.textContent = ''; if (i.preco) rd.appendChild(el('div', 'Preço: ' + brl(i.preco) + (i.lucro === null ? '' : ' · livre ' + brl(i.lucro) + ' (' + pct(i.margem_pct) + '), sem contar o Ads'), 'dif')); if (i.motivo) rd.appendChild(el('div', i.motivo, 'er')); if (!i.motivo && !i.promocoes.length) rd.appendChild(el('div', 'Nenhuma promoção aberta para este anúncio agora.', 'av')); i.promocoes.forEach(function (p) { rd.appendChild(el('div', p.nome + ': ' + (SP[p.situacao] || p.situacao) + (p.motivo ? ' (' + p.motivo + ')' : ''), 'dif')) }); return i }
+        bd.onclick = function () {
+          if (ocupado) return; var ped = { itens: [o.item], desconto_pct: Number(pd.value) }; bd.disabled = true; rd.textContent = 'Conferindo…'
+          o.api('POST', ud + 'conferir', ped).then(function (j) {
+            bd.disabled = false; if (!j.ok) { rd.textContent = ''; rd.appendChild(el('div', j.error, 'er')); return }
+            var i = lista(j); if (!i.promocoes.some(function (p) { return p.situacao === 'entrar' || p.situacao === 'trocar' })) return
+            var bc = el('button', 'COLOCAR ' + j.desconto_pct + '% DE DESCONTO'); rd.appendChild(bc)
+            bc.onclick = function () { bc.disabled = bd.disabled = true; bc.textContent = 'Enviando…'; ocupado = true; ped.digital = j.digital; ped.confirmar = true; o.api('POST', ud + 'aplicar', ped).then(function (x) { ocupado = false; bd.disabled = false; if (!x.ok) { rd.textContent = ''; rd.appendChild(el('div', x.error, 'er')); return } lista(x); if (o.aoMudar) o.aoMudar() }) }
+          })
+        }
+      }
+
       // histórico
       cx.appendChild(el('h3', 'Histórico de alterações')); var hi = el('div', 'Carregando…', 'muted'); cx.appendChild(hi)
       o.api('GET', u + '/historico').then(function (j) {
@@ -190,5 +206,37 @@
     }
     carregar()
   }
-  window.TMP10Editor = { abrir: abrir }
+  // Premium → Clássico na conta inteira: conferir → marcar → confirmar → enviar em blocos
+  function tipos(o) {
+    if (!document.getElementById('edtCss')) { var st = el('style', CSS); st.id = 'edtCss'; document.head.appendChild(st) }
+    var velho = document.getElementById('edt'); if (velho) velho.remove()
+    var raiz = el('div'), cx = el('div', null, 'cx'), h = el('div', null, 'topo'), bf = el('button', 'Fechar', 'sec'), corpo = el('div', 'Lendo todos os anúncios da conta…'), enviando = false, u = '/api/promocoes/contas/' + encodeURIComponent(o.conta) + '/tipo-anuncio/'
+    raiz.id = 'edt'; bf.onclick = function () { if (!enviando) raiz.remove() }; h.appendChild(el('b', 'TMP10 · Premium para Clássico')); h.appendChild(bf); cx.appendChild(h); cx.appendChild(corpo); raiz.appendChild(cx); document.body.appendChild(raiz)
+    o.api('POST', u + 'conferir', {}).then(function (j) {
+      corpo.textContent = ''; if (!j.ok) { corpo.appendChild(el('div', j.error, 'er')); return }
+      corpo.appendChild(el('p', j.conta + ': ' + j.itens.length + ' Premium e ' + j.classicos + ' Clássico.' + (j.nao_lidos ? ' ' + j.nao_lidos + ' anúncio(s) não puderam ser lidos agora.' : '')))
+      if (!j.itens.length) return
+      corpo.appendChild(el('div', 'No Clássico a comissão é menor, mas o comprador perde o parcelamento sem juros do Premium. Preço, título, fotos e estoque não são enviados.', 'av'))
+      var tb = el('table'), tr = el('tr'), cel = {}; ['', 'Anúncio', 'Preço', 'Comissão', 'Resultado'].forEach(function (x) { tr.appendChild(el('th', x)) }); tb.appendChild(tr)
+      j.itens.forEach(function (i) { var l = el('tr'), t0 = el('td'), c = el('input'), t = el('td'); c.type = 'checkbox'; c.checked = true; c.setAttribute('aria-label', 'Trocar ' + i.item_id); t0.appendChild(c); l.appendChild(t0); t.appendChild(el('div', i.titulo)); t.appendChild(el('div', i.item_id + ' · ' + (S[i.situacao] || i.situacao), 'muted')); l.appendChild(t); l.appendChild(el('td', brl(i.preco))); l.appendChild(el('td', i.comissao_hoje_pct === null ? '—' : pct(i.comissao_hoje_pct) + ' → ' + pct(i.comissao_nova_pct))); var r = el('td', ''); l.appendChild(r); tb.appendChild(l); cel[i.item_id] = { c: c, r: r } })
+      var w = el('div', null, 'tabela'); w.appendChild(tb); corpo.appendChild(w)
+      var pe = el('div', null, 'pe'), b = el('button', 'Trocar os marcados para Clássico'), an = el('span', '', 'muted'); pe.appendChild(b); pe.appendChild(an); corpo.appendChild(pe)
+      b.onclick = function () {
+        var ids = j.itens.map(function (i) { return i.item_id }).filter(function (i) { return cel[i].c.checked }), n = { trocado: 0, outros: 0 }; if (!ids.length || enviando) return
+        if (!window.confirm('Trocar ' + ids.length + ' anúncio(s) de Premium para Clássico no Mercado Livre?')) return
+        enviando = true; b.disabled = bf.disabled = true
+        var fim = function (m) { enviando = false; bf.disabled = false; an.textContent = m; if (o.aoMudar) o.aoMudar() }
+        var passo = function (k) {
+          if (k >= ids.length) return fim('Terminou: ' + n.trocado + ' trocado(s), ' + n.outros + ' não.')
+          an.textContent = 'Enviando ' + k + ' de ' + ids.length + '…'
+          o.api('POST', u + 'trocar', { itens: ids.slice(k, k + j.max_por_envio), para: 'classico', confirmar: true }).then(function (x) {
+            if (!x.ok) return fim('Parou em ' + k + ' de ' + ids.length + ': ' + x.error)
+            x.resultado.forEach(function (y) { var bom = y.situacao === 'trocado' || y.situacao === 'ja_estava'; n[bom ? 'trocado' : 'outros']++; cel[y.item_id].r.textContent = bom ? 'Clássico' + (y.aviso ? ' (' + y.aviso + ')' : '') : (y.motivo || y.situacao) }); passo(k + j.max_por_envio)
+          })
+        }
+        passo(0)
+      }
+    })
+  }
+  window.TMP10Editor = { abrir: abrir, tipos: tipos }
 })()

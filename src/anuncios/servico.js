@@ -51,6 +51,7 @@ function criarClienteAnuncios({ http, getToken, esperar = (ms) => new Promise((r
     descricao: async (conta, id) => { try { const d = await chamar(conta, 'GET', `/items/${c(id)}/description`); return { existe: true, texto: texto(d && d.plain_text) } } catch (e) { if (e.statusML === 404) return { existe: false, texto: '' }; throw e } },
     visitas: (conta, id) => chamar(conta, 'GET', `/items/${c(id)}/visits/time_window?last=30&unit=day`),
     fichaDaCategoria: (conta, cat) => chamar(conta, 'GET', `/categories/${c(cat)}/attributes`),
+    mudarTipo: (conta, id, tipo) => chamar(conta, 'POST', `/items/${c(id)}/listing_type`, { id: tipo }),
     criar: (conta, corpo) => chamar(conta, 'POST', '/items', corpo),
     anunciosDoSku: async (conta, sku) => ((await chamar(conta, 'GET', `/users/${c(conta.ml_user_id)}/items/search?seller_sku=${c(sku)}&limit=100`)).results || []).map(String),
     alterar: (conta, id, corpo) => chamar(conta, 'PUT', `/items/${c(id)}`, corpo),
@@ -274,6 +275,7 @@ function criarServicoAnuncios({ sb, ml, mlPromo, apoio, log = console.log, agora
     if (error) return { falta_sql: true, alteracoes: [] }
     return { alteracoes: (data || []).map((x) => {
       if ((x.campos || []).includes('novo_anuncio')) return { id: x.id, campos: [`Anúncio novo criado a partir deste${x.resultado && x.resultado.novo_item ? `: ${x.resultado.novo_item}` : ''}`], estado: x.estado, resultado: x.resultado, criado_em: x.criado_em, voltar: null }
+      if ((x.campos || []).includes('tipo')) return { id: x.id, campos: [x.depois.tipo === 'gold_special' ? 'Premium → Clássico' : 'Clássico → Premium'], estado: x.estado, resultado: x.resultado, criado_em: x.criado_em, voltar: null }
       const voltar = {} // o que reenviar para desfazer
       for (const c of x.campos || []) voltar[c] = c === 'ficha' ? Object.fromEntries(Object.keys(x.depois.ficha || {}).map((k) => [k, (x.antes.ficha || {})[k] || ''])) : x.antes[c]
       return { id: x.id, campos: (x.campos || []).map((c) => NOME[c]), estado: x.estado, resultado: x.resultado, criado_em: x.criado_em, voltar }
