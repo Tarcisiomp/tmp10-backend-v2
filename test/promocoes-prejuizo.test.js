@@ -33,6 +33,7 @@ function montar({ real = true, depois = null } = {}) {
     from(t) {
       const q = { _t: t, select() { return q }, eq() { return q }, neq() { return q }, gte() { return q }, order() { return q },
         range: async () => ({ data: t === 'promocoes_anuncios' ? Object.keys(VIVOS).map((item_id) => ({ item_id })) : [], error: null }),
+        limit: async () => ({ data: t === 'promocoes_relampago_config' ? [{ empresa_id: 'e1', conta_id: CONTA.id }] : [], error: null }),
         then(r) { return r({ data: t === 'ml_accounts' ? [CONTA] : [], error: null }) } }
       return q
     }
@@ -100,4 +101,22 @@ test('cliente ML: DELETE oficial com o tipo (e promotion_id/offer_id quando o ti
   assert.match(urls[0], /\/seller-promotions\/items\/MLB1\?promotion_type=LIGHTNING&app_version=v2$/)
   assert.match(urls[1], /promotion_type=DEAL&promotion_id=P-1&app_version=v2$/)
   assert.match(urls[2], /promotion_type=PRE_NEGOTIATED&promotion_id=P-2&offer_id=OF-9&app_version=v2$/)
+})
+
+test('programada com prejuízo também é vista e tirada antes de começar', async () => {
+  const { p, deletes } = montar({ depois: { MLB1: [{ type: 'LIGHTNING', status: 'pending', price: 15, original_price: 39.9, id: 'LGH-MLB1000' }] } })
+  const a = await p.analisarConta('e1', CONTA)
+  assert.strictEqual(a.itens.find((x) => x.item_id === 'MLB1').status, 'pending')
+  const r = await p.remover('e1', { id: 'u', role: 'admin' }, CONTA.id, [{ item_id: 'MLB1', tipo_ml: 'LIGHTNING', promocao_id: 'LGH-MLB1000' }])
+  assert.strictEqual(r.removidos, 1); assert.strictEqual(deletes.length, 1)
+})
+
+test('guarda automática: tira só o prejuízo; lucro, paga pelo ML e liquidação ficam; em simulação não envia', async () => {
+  const a = montar()
+  const r = await a.p.rodadaAutomatica()
+  assert.strictEqual(r[0].removidos, 1)
+  assert.deepStrictEqual(a.deletes.map((d) => d.id), ['MLB1'])
+  const b = montar({ real: false })
+  await b.p.rodadaAutomatica()
+  assert.strictEqual(b.deletes.length, 0)
 })
