@@ -15,6 +15,16 @@ function medidasDe(attrs, shipping) {
   return m && m.slice(1).every((x) => Number(x) > 0) ? { [MEDIDAS[0]]: `${m[1]} cm`, [MEDIDAS[1]]: `${m[2]} cm`, [MEDIDAS[2]]: `${m[3]} cm`, [MEDIDAS[3]]: `${m[4]} g` } : null
 }
 
+// medida digitada na tela: 4 números inteiros (cm e gramas); fração arredonda para cima. Nada digitado = null
+function medidasDigitadas(e) {
+  if (!e || typeof e !== 'object') return null
+  const v = ['altura', 'largura', 'comprimento', 'peso_g'].map((k) => (e[k] === undefined || e[k] === null || e[k] === '' ? null : Math.ceil(Number(e[k]))))
+  if (v.every((x) => x === null)) return null
+  if (v.some((x) => x === null)) throw Object.assign(new Error('Preencha as 3 medidas e o peso da embalagem.'), { status: 400 })
+  if (v.some((x) => !Number.isFinite(x) || x < 1) || v.slice(0, 3).some((x) => x > 200) || v[3] > 50000) throw Object.assign(new Error('Medida ou peso da embalagem inválido (até 200 cm e 50.000 g).'), { status: 400 })
+  return Object.fromEntries(MEDIDAS.map((id, i) => [id, `${v[i]} ${i === 3 ? 'g' : 'cm'}`]))
+}
+
 // lê um anúncio; com variações, vale só a variação do mesmo produto
 function dadosDe(it, chave) {
   let attrs = it.attributes || []
@@ -58,4 +68,4 @@ function criarCompletar({ sb, ml, contaML }) {
   }
   return { procurar, escolherMedidas }
 }
-module.exports = { criarCompletar, medidasDe, dadosDe, MEDIDAS }
+module.exports = { criarCompletar, medidasDe, medidasDigitadas, dadosDe, MEDIDAS }

@@ -147,6 +147,8 @@
       ds.onchange = function () { dv.textContent = outra() ? 'O anúncio nasce em ' + ds.options[ds.selectedIndex].textContent + '. Só passa se essa conta ainda não tiver o produto e se o texto for próprio. O modelo não muda.' : '' }
       o.api('GET', '/api/promocoes/contas').then(function (j) { (j.contas || []).forEach(function (c) { if (c.id === o.conta || !c.suportada) return; var x = el('option', c.apelido); x.value = c.id; ds.appendChild(x) }); if (g.destino) { ds.value = g.destino; if (!ds.value) ds.value = o.conta; ds.onchange() } })
       var lk = el('label', 'Código de barras'), kt = el('select'); kt.id = 'nv-codigo'; [['', 'O mesmo do modelo'], ['kit', 'É kit: sem código de barras']].forEach(function (v) { var x = el('option', v[1]); x.value = v[0]; kt.appendChild(x) }); kt.value = g.codigo_barras || ''; lk.appendChild(kt); tela.appendChild(lk)
+      var ge = g.embalagem || {}; tela.appendChild(el('p', 'Embalagem pronta para envio. Em branco = a do modelo ou de outro anúncio do mesmo produto.', 'muted'))
+      campo('Altura da embalagem (cm)', 'altura', 'numero', ge.altura || ''); campo('Largura da embalagem (cm)', 'largura', 'numero', ge.largura || ''); campo('Comprimento da embalagem (cm)', 'comprimento', 'numero', ge.comprimento || ''); campo('Peso com a embalagem (gramas)', 'peso', 'numero', ge.peso_g || '')
       campo('SKU (em branco = o mesmo do modelo)', 'sku', 'linha', g.sku || ''); campo('Preço cheio (R$)', 'preco', 'numero', g.preco || e.preco); campo('Estoque', 'estoque', 'numero', g.estoque || '')
       tela.appendChild(el('h3', 'Fotos')); tela.appendChild(el('p', 'A primeira é a capa.', 'muted')); var gf = el('div', null, 'fotos'); tela.appendChild(gf)
       function grade() { gf.textContent = ''; fs.forEach(function (f, i) { var c = el('div', null, 'ft'), im = el('img'); im.src = f.url || ''; im.alt = 'Foto ' + (i + 1); c.appendChild(im); c.appendChild(el('div', i === 0 ? 'Capa' : 'Foto ' + (i + 1), 'muted'));
@@ -162,6 +164,7 @@
         var pedido = { titulo: n.titulo.value, sku: n.sku.value.trim() || undefined, preco: Number(n.preco.value), estoque: Number(n.estoque.value), descricao: n.descricao.value, fotos: fs.map(function (f) { return f.id }), ficha: ficha }
         if (outra()) pedido.conta_origem = o.conta
         if (kt.value) pedido.codigo_barras = kt.value
+        if (n.altura.value || n.largura.value || n.comprimento.value || n.peso.value) pedido.embalagem = { altura: n.altura.value, largura: n.largura.value, comprimento: n.comprimento.value, peso_g: n.peso.value }
         var ud = '/api/promocoes/contas/' + encodeURIComponent(ds.value) + '/editar/' + encodeURIComponent(o.item)
         ds.disabled = ocupado = true; b1.disabled = true; ret.textContent = 'Conferindo título, preço e ficha…'
         o.api('POST', ud + '/novo/preparar', { anuncio: pedido }).then(function (j) {

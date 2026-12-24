@@ -30,7 +30,7 @@ const pedacos = (t) => { const w = String(t || '').normalize('NFD').replace(/[\u
 const copiaDe = (novo, antigo) => { const a = pedacos(novo), b = pedacos(antigo); return a.size && b.size ? [...a].filter((x) => b.has(x)).length / a.size : 0 }
 const MAX_COPIA = 0.5
 
-const { criarCompletar, MEDIDAS } = require('./completar')
+const { criarCompletar, medidasDigitadas, MEDIDAS } = require('./completar')
 
 function criarNovoAnuncio({ sb, ml, apoio, log = console.log, agora = () => Date.now(), explicarErro, esperar = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const { contaML, impostoDaEmpresa, tarifa, freteDaLoja } = apoio
@@ -131,9 +131,10 @@ function criarNovoAnuncio({ sb, ml, apoio, log = console.log, agora = () => Date
       if (!v) ficha.delete(id); else if (!ficha.has(id) || ficha.get(id).value_name !== v) ficha.set(id, { id, value_name: v })
     }
     // embalagem e código de barras: o que falta vem de anúncios do MESMO produto nas contas da empresa
-    const completados = [], falta = !MEDIDAS.every((id) => ficha.has(id)), cod = String(p.codigo_barras || '').trim()
+    const completados = [], digitada = medidasDigitadas(p.embalagem), falta = !digitada && !MEDIDAS.every((id) => ficha.has(id)), cod = String(p.codigo_barras || '').trim()
     if (cod && cod !== 'kit' && !/^\d{8,14}$/.test(cod)) throw erro('Código de barras inválido.')
     const iguaisDados = falta || (cod && cod !== 'kit') ? await dados.procurar(empresaId, sku) : []
+    if (digitada) { for (const id of MEDIDAS) ficha.set(id, { id, value_name: digitada[id] }); completados.push(`Embalagem digitada: ${MEDIDAS.map((id) => digitada[id]).join(' x ')}.`) }
     if (falta) {
       const e = dados.escolherMedidas(iguaisDados)
       if (e) { for (const id of MEDIDAS) ficha.set(id, { id, value_name: e.medidas[id] }); completados.push(`Embalagem (${MEDIDAS.map((id) => e.medidas[id]).join(' x ')}) copiada do anúncio ${e.item}, em ${e.conta}.${e.divergentes ? ' Há anúncios com outra medida: confira.' : ''}`) }
