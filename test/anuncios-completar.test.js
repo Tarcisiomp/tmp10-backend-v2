@@ -60,3 +60,10 @@ test('motivo da revisão aparece ao abrir; anúncio normal não consulta; falha 
   assert.deepEqual((await mk(it, () => { throw new Error('x') }).abrir('e', 'adao', 'MLB500001')).revisao.avisos, []); n = 0
   assert.equal((await mk({ ...it, status: 'active', sub_status: [] }, () => []).abrir('e', 'adao', 'MLB500001')).revisao, null); assert.equal(n, 0)
 })
+test('embalagem digitada vale mais que a do modelo; incompleta ou absurda é recusada', async () => {
+  const m = montar({ modelo: emb('1 cm', '2 cm', '3 cm', '50 g') }), { a, p } = await m.fazer({ embalagem: { altura: '6', largura: '15', comprimento: '20.2', peso_g: '5300' } })
+  assert.deepEqual(MEDIDAS.map((x) => a[x]), ['6 cm', '15 cm', '21 cm', '5300 g']); assert.match(p.avisos.join(' '), /Embalagem digitada/)
+  await assert.rejects(m.s.preparar('e', 'tmp', 'MLB10001', m.ped({ embalagem: { altura: '', largura: '15', comprimento: '20', peso_g: '100' } })), /3 medidas e o peso/)
+  await assert.rejects(m.s.preparar('e', 'tmp', 'MLB10001', m.ped({ embalagem: { altura: 0, largura: 15, comprimento: 20, peso_g: 100 } })), /inválido/)
+  assert.equal((await montar({ modelo: emb('1 cm', '2 cm', '3 cm', '50 g') }).fazer({ embalagem: { altura: '', peso_g: '' } })).a.SELLER_PACKAGE_WEIGHT, '50 g')
+})
