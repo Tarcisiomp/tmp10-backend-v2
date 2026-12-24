@@ -53,6 +53,7 @@ function criarClienteAnuncios({ http, getToken, esperar = (ms) => new Promise((r
     fichaDaCategoria: (conta, cat) => chamar(conta, 'GET', `/categories/${c(cat)}/attributes`),
     mudarTipo: (conta, id, tipo) => chamar(conta, 'POST', `/items/${c(id)}/listing_type`, { id: tipo }),
     criar: (conta, corpo) => chamar(conta, 'POST', '/items', corpo),
+    vendedor: (conta) => chamar(conta, 'GET', `/users/${c(conta.ml_user_id)}`),
     anunciosDoSku: async (conta, sku) => ((await chamar(conta, 'GET', `/users/${c(conta.ml_user_id)}/items/search?seller_sku=${c(sku)}&limit=100`)).results || []).map(String),
     alterar: (conta, id, corpo) => chamar(conta, 'PUT', `/items/${c(id)}`, corpo),
     alterarDescricao: (conta, id, existe, t) => chamar(conta, existe ? 'PUT' : 'POST', `/items/${c(id)}/description${existe ? '?api_version=2' : ''}`, { plain_text: t }),

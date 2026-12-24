@@ -141,6 +141,10 @@
       function campo(nome, chave, tipo, v) { var l = el('label', nome), i = el(tipo === 'texto' ? 'textarea' : 'input'); if (tipo === 'texto') i.rows = 14; else i.type = tipo === 'numero' ? 'number' : 'text'; if (tipo === 'numero') { i.min = '0'; i.step = chave === 'estoque' ? '1' : '0.01' } i.value = v; i.id = 'nv-' + chave; l.appendChild(i); tela.appendChild(l); n[chave] = i; return i }
       tela.appendChild(el('b', 'Criar anúncio novo a partir de ' + o.item)); tela.appendChild(el('p', 'Modelo: ' + e.titulo + '. Vendas, avaliações, promoções e Ads não são copiados.', 'muted'))
       var g = guardado || {}, ti = campo('Título (diferente de todos os que você já tem)', 'titulo', 'linha', g.titulo || ''), ct = el('div', '', 'muted'); ti.maxLength = 60; ti.oninput = function () { ct.textContent = ti.value.length + ' de 60 letras' }; ti.oninput(); tela.appendChild(ct)
+      var dl = el('label', 'Criar em qual conta'), ds = el('select'), dv = el('div', '', 'muted'), o0 = el('option', d.conta + ' (esta conta)'); ds.id = 'nv-destino'; o0.value = o.conta; ds.appendChild(o0); dl.appendChild(ds); tela.appendChild(dl); tela.appendChild(dv)
+      function outra() { return ds.value !== o.conta }
+      ds.onchange = function () { dv.textContent = outra() ? 'O anúncio nasce em ' + ds.options[ds.selectedIndex].textContent + '. Só passa se essa conta ainda não tiver o produto e se o texto for próprio. O modelo não muda.' : '' }
+      o.api('GET', '/api/promocoes/contas').then(function (j) { (j.contas || []).forEach(function (c) { if (c.id === o.conta || !c.suportada) return; var x = el('option', c.apelido); x.value = c.id; ds.appendChild(x) }); if (g.destino) { ds.value = g.destino; if (!ds.value) ds.value = o.conta; ds.onchange() } })
       campo('SKU (em branco = o mesmo do modelo)', 'sku', 'linha', g.sku || ''); campo('Preço cheio (R$)', 'preco', 'numero', g.preco || e.preco); campo('Estoque', 'estoque', 'numero', g.estoque || '')
       tela.appendChild(el('h3', 'Fotos')); tela.appendChild(el('p', 'A primeira é a capa.', 'muted')); var gf = el('div', null, 'fotos'); tela.appendChild(gf)
       function grade() { gf.textContent = ''; fs.forEach(function (f, i) { var c = el('div', null, 'ft'), im = el('img'); im.src = f.url || ''; im.alt = 'Foto ' + (i + 1); c.appendChild(im); c.appendChild(el('div', i === 0 ? 'Capa' : 'Foto ' + (i + 1), 'muted'));
@@ -150,22 +154,24 @@
       tela.appendChild(el('h3', 'Ficha técnica (palavras-chave)')); var fic = el('div', null, 'fic'), cf = {}; tela.appendChild(fic)
       d.ficha.filter(function (a) { return a.valor }).forEach(function (a) { var l = el('label', a.nome), i = el('input'); i.type = 'text'; i.value = g.ficha && a.id in g.ficha ? g.ficha[a.id] : a.valor; i.dataset.id = a.id; l.appendChild(i); fic.appendChild(l); cf[a.id] = i })
       var ret = el('div'); tela.appendChild(ret); var pe = el('div', null, 'pe'), b1 = el('button', 'Conferir anúncio novo'), b2 = el('button', 'Cancelar', 'sec'); b2.onclick = voltar; pe.appendChild(b1); pe.appendChild(b2); tela.appendChild(pe)
-      function falha(m) { ret.textContent = ''; ret.appendChild(el('div', m, 'er')); b1.disabled = false }
+      function falha(m) { ret.textContent = ''; ret.appendChild(el('div', m, 'er')); b1.disabled = ds.disabled = false }
       b1.onclick = function () {
         if (ocupado) return; var ficha = {}; Object.keys(cf).forEach(function (k) { var v = cf[k].value.trim(), a = d.ficha.filter(function (x) { return x.id === k })[0]; if (v !== a.valor) ficha[k] = v })
         var pedido = { titulo: n.titulo.value, sku: n.sku.value.trim() || undefined, preco: Number(n.preco.value), estoque: Number(n.estoque.value), descricao: n.descricao.value, fotos: fs.map(function (f) { return f.id }), ficha: ficha }
-        ocupado = true; b1.disabled = true; ret.textContent = 'Conferindo título, preço e ficha…'
-        o.api('POST', u + '/novo/preparar', { anuncio: pedido }).then(function (j) {
+        if (outra()) pedido.conta_origem = o.conta
+        var ud = '/api/promocoes/contas/' + encodeURIComponent(ds.value) + '/editar/' + encodeURIComponent(o.item)
+        ds.disabled = ocupado = true; b1.disabled = true; ret.textContent = 'Conferindo título, preço e ficha…'
+        o.api('POST', ud + '/novo/preparar', { anuncio: pedido }).then(function (j) {
           ocupado = false; if (!j.ok) return falha(j.error || 'Não foi possível conferir.')
           var c = el('div', null, 'cx'), r = j.resumo; tela.style.display = 'none'; raiz.appendChild(c); raiz.scrollTop = 0
-          c.appendChild(el('b', 'Confira o anúncio NOVO')); c.appendChild(el('div', 'Conta: ' + d.conta + '\nTítulo: ' + r.titulo + '\nSKU: ' + r.sku + (r.produto ? ' (' + r.produto + ')' : '') + '\nPreço cheio: ' + brl(r.preco) + '\nEstoque: ' + r.estoque + '\nFotos: ' + r.fotos.length, 'dif')); c.appendChild(linhaConta(j.calculo, lerAds(o.conta)))
+          c.appendChild(el('b', 'Confira o anúncio NOVO')); c.appendChild(el('div', 'Conta onde vai ser criado: ' + r.conta + (r.conta_origem ? '\nModelo da conta: ' + r.conta_origem : '') + '\nTítulo: ' + r.titulo + '\nSKU: ' + r.sku + (r.produto ? ' (' + r.produto + ')' : '') + '\nPreço cheio: ' + brl(r.preco) + '\nEstoque: ' + r.estoque + '\nFotos: ' + r.fotos.length, 'dif')); c.appendChild(linhaConta(j.calculo, lerAds(o.conta)))
           c.appendChild(el('div', r.descricao, 'dif')); c.appendChild(el('div', Object.keys(r.ficha).map(function (k) { var a = d.ficha.filter(function (x) { return x.id === k })[0]; return (a ? a.nome : k) + ': ' + r.ficha[k] }).join('\n'), 'dif')); j.avisos.forEach(function (a) { c.appendChild(el('div', a, 'av')) })
-          var p2 = el('div', null, 'pe'), ok = el('button', 'CRIAR ANÚNCIO NO MERCADO LIVRE', 'grande'), no = el('button', 'Voltar e corrigir', 'sec'); p2.appendChild(ok); p2.appendChild(no); c.appendChild(p2); no.onclick = function () { if (ocupado) return; c.remove(); tela.style.display = ''; ret.textContent = ''; b1.disabled = false }
+          var p2 = el('div', null, 'pe'), ok = el('button', 'CRIAR ANÚNCIO NO MERCADO LIVRE', 'grande'), no = el('button', 'Voltar e corrigir', 'sec'); p2.appendChild(ok); p2.appendChild(no); c.appendChild(p2); no.onclick = function () { if (ocupado) return; c.remove(); tela.style.display = ''; ret.textContent = ''; b1.disabled = ds.disabled = false }
           ok.onclick = function () {
             ok.disabled = no.disabled = true; ok.textContent = 'Criando…'; ocupado = true
-            o.api('POST', u + '/novo/criar', { anuncio: pedido, digital: j.digital, confirmar: true }).then(function (x) {
+            o.api('POST', ud + '/novo/criar', { anuncio: pedido, digital: j.digital, confirmar: true }).then(function (x) {
               ocupado = false; if (!x.ok) { ok.remove(); no.disabled = false; c.insertBefore(el('div', x.error || 'Não foi possível criar.', 'er'), p2); return }
-              var z = x.criado, av = el('div', null, z.problemas.length ? 'er' : 'bom'); av.id = 'nv-criado'; av.appendChild(el('b', 'Anúncio criado: ' + z.novo_item)); av.appendChild(el('div', z.titulo + ' · ' + (S[z.situacao] || z.situacao) + ' · ' + brl(z.preco) + ' · ' + z.fotos + ' foto(s)')); z.problemas.forEach(function (m) { av.appendChild(el('div', 'Atenção: ' + m)) })
+              var z = x.criado, av = el('div', null, z.problemas.length ? 'er' : 'bom'); av.id = 'nv-criado'; av.appendChild(el('b', 'Anúncio criado em ' + r.conta + ': ' + z.novo_item)); av.appendChild(el('div', z.titulo + ' · ' + (S[z.situacao] || z.situacao) + ' · ' + brl(z.preco) + ' · ' + z.fotos + ' foto(s)')); z.problemas.forEach(function (m) { av.appendChild(el('div', 'Atenção: ' + m)) })
               c.remove(); tela.remove(); cx.style.display = ''; carregar(av)
             })
           }
