@@ -23,6 +23,7 @@ const { paginaPromocoes } = require('./pagina')
 const { criarRelampago } = require('./relampago')
 const { criarPrejuizo } = require('./prejuizo')
 const { criarDescontoAutomatico } = require('./descontoAutomatico')
+const { criarDescontoEscolhido } = require('./descontoEscolhido')
 const { criarAnunciosParados } = require('./anunciosParados')
 const { criarFimDeSemana } = require('./fimDeSemana')
 const { instalarAnuncios } = require('../anuncios/rotas')
@@ -273,6 +274,10 @@ function criarRotasPromocoes({ sb, env = process.env, http, getToken, urlItensML
     log(`[DESCONTO-AUTO][auditoria] ${enviar ? 'envio' : 'avaliação'} pedido por ${req.usuario.id} na conta ${req.params.conta}`)
     return { iniciado: true, _status: 202 }
   }))
+  // DESCONTO ESCOLHIDO (src/promocoes/descontoEscolhido.js) — 24/12/2026: a mesma % em todas as promoções abertas do anúncio
+  const escolhido = criarDescontoEscolhido({ sb, ml, servico, descontoAuto, log, agora, execucaoReal: () => habilitada && relampagoReal, ...(esperar ? { esperaMs: 0 } : {}) })
+  router.post('/api/promocoes/contas/:conta/desconto-escolhido/conferir', ...base, responder(async (req) => { soAdmin(req); return escolhido.conferir(req.empresaId, req.params.conta, b(req)) }))
+  router.post('/api/promocoes/contas/:conta/desconto-escolhido/aplicar', ...base, responder(async (req) => { soAdmin(req); return escolhido.aplicar(req.empresaId, req.usuario, req.params.conta, b(req)) }))
   if (habilitada && descontoAutoLigado && cron) {
     const tarefaDesconto = (o) => descontoAuto.rodadaAutomatica({ signal: o && o.signal })
     const horarioDesconto = String(env.PROMOCOES_DESCONTO_AUTO_HORARIO || '30 2 * * *').trim()

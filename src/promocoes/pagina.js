@@ -71,7 +71,7 @@ ${habilitada ? '' : '<section><div class="aviso">A Central de Promoções está 
 <select id="filtro"><option value="todos">Todos os anúncios</option><option value="sem_promocao">Sem promoção</option><option value="em_promocao">Já em promoção</option>
 <option value="com_campanhas">Com campanhas disponíveis</option><option value="elegiveis">Elegíveis</option><option value="inelegiveis">Inelegíveis</option><option value="encerradas">Promoção encerrada/inativa</option></select>
 <select id="fEstoque" title="estoque disponível no Mercado Livre"><option value="todos">Todos os produtos</option><option value="com_estoque">Somente com estoque</option><option value="sem_estoque">Somente sem estoque</option></select>
-<button id="bPesq">Pesquisar</button><button class="sec" id="bMais">Mais filtros</button></div>
+<button id="bPesq">Pesquisar</button><button class="sec" id="bMais">Mais filtros</button><button class="sec" id="bTipo">Premium para Clássico</button></div>
 <div id="maisFiltros" class="linha oculto"><input id="fCat" placeholder="categoria (ID)" size="12"><input id="fMarca" placeholder="marca" size="12"><input id="fSku" placeholder="SKU" size="10">
 preço <input id="fPmin" type="number" placeholder="mín"><input id="fPmax" type="number" placeholder="máx"> estoque <input id="fEmin" type="number" placeholder="mín"><input id="fEmax" type="number" placeholder="máx">
 margem atual % <input id="fMmin" type="number" placeholder="mín"><input id="fMmax" type="number" placeholder="máx"></div>
@@ -183,6 +183,7 @@ function gravarGeral(substituir){var b={desconto_geral:$('dGeral').value===''?nu
     if(!j.ok)return msg(j.error);msg('Desconto geral gravado.',true);carregar();atualizarResumo()})}
 
 // pesquisa
+$('bTipo').onclick=function(){if(!conta)return msg('Escolha a conta.');if(!window.TMP10Editor||!window.TMP10Editor.tipos)return msg('A tela não carregou. Recarregue a página.');window.TMP10Editor.tipos({api:api,conta:conta,aoMudar:carregar})};
 $('bPesq').onclick=function(){pagina=1;carregar()};$('fEstoque').onchange=function(){pagina=1;carregar()};$('q').onkeydown=function(e){if(e.key==='Enter'){pagina=1;carregar()}};
 $('bMais').onclick=function(){$('maisFiltros').classList.toggle('oculto')};
 $('pAnt').onclick=function(){if(pagina>1){pagina--;carregar()}};$('pProx').onclick=function(){if(pagina*porPagina<totalFiltro){pagina++;carregar()}};
