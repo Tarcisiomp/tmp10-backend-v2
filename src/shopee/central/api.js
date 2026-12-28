@@ -29,12 +29,15 @@ function criarApi(shopee) {
   const modelos = (conta, id) => get(conta, 'product/get_model_list', { item_id: Number(id) })
   function nomeDoModelo(m, tiers) { return (m.tier_index || []).map((ix, i) => ((tiers[i] || {}).option_list || [])[ix]).filter(Boolean).map((o) => o.option).join(' / ') || m.model_name || '' }
 
+  // a Shopee devolve as variações em ordem diferente a cada leitura: aqui ficam sempre na ordem do anúncio (senão a conferência "muda" sozinha)
+  const naOrdem = (l) => [...l].sort((a, z) => { const x = a.tier_index || [], y = z.tier_index || []; for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0); return Number(a.model_id) - Number(z.model_id) })
+
   // item + variações no formato da tela. Produto simples = uma "variação" de model_id '0'.
   function montar(bruto, det) {
     const img = bruto.image || {}, base = { item_id: String(bruto.item_id), titulo: String(bruto.item_name || ''), situacao: bruto.item_status || null, sku: String(bruto.item_sku || '').trim(), imagem: (img.image_url_list || [])[0] || null, categoria: bruto.category_id || null, tem_variacao: bruto.has_model === true, criado: mil(bruto.create_time) }
     if (!base.tem_variacao) return { ...base, modelos: [{ model_id: '0', nome: '', sku: base.sku, ...prec(bruto), ...estoque(bruto) }] }
     const tiers = (det && det.tier_variation) || []
-    return { ...base, modelos: ((det && det.model) || []).map((m) => ({ model_id: String(m.model_id), nome: nomeDoModelo(m, tiers), sku: String(m.model_sku || '').trim(), ...prec(m), ...estoque(m) })) }
+    return { ...base, modelos: naOrdem((det && det.model) || []).map((m) => ({ model_id: String(m.model_id), nome: nomeDoModelo(m, tiers), sku: String(m.model_sku || '').trim(), ...prec(m), ...estoque(m) })) }
   }
   const prec = (x) => { const p = preco(x); return { preco: p.cheio, preco_atual: p.atual } }
 

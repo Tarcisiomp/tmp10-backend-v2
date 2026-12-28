@@ -213,8 +213,10 @@ function criarServicoShopee({ sb, shopee, estoque, liberada = () => true, http, 
         if (signal && signal.aborted) throw erro('a conferência passou do tempo e parou')
         const p = { itens: l, modo: 'margem', margem: cfg.margem, margem_minima: cfg.margem_minima, maximo: cfg.maximo, dias: cfg.dias, so_sem_promocao: true, nome: `Auto TMP10 ${new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' }).format(new Date(agora()))}` }
         try {
-          const c = await promoConferir(empresaId, contaId, p); let linhas = c.linhas
-          if (linhas.some((x) => x.situacao === 'entrar')) { const r = await promoAplicar(empresaId, usuario, contaId, { ...p, promocao_id: promo, confirmar: true, digital: c.digital }); linhas = r.linhas; promo = r.promocao_id || promo }
+          let linhas = null
+          // preço, taxa ou promoção pode mudar entre a conferência e o envio: confere de novo, até 3 vezes
+          for (let t = 1; !linhas; t++) { const c = await promoConferir(empresaId, contaId, p); if (!c.linhas.some((x) => x.situacao === 'entrar')) { linhas = c.linhas; break }
+            try { const r = await promoAplicar(empresaId, usuario, contaId, { ...p, promocao_id: promo, confirmar: true, digital: c.digital }); linhas = r.linhas; promo = r.promocao_id || promo } catch (e) { if (!e.conferir_de_novo || t >= 3) throw e } }
           for (const x of linhas) {
             const nota = (motivo) => s.lista.push({ item_id: x.item_id, titulo: String(x.titulo || '').slice(0, 80), nome: x.nome, sku: x.sku, margem: x.margem ?? null, motivo })
             if (x.lucro !== undefined && x.lucro !== null && x.lucro < 0) { s.prejuizo++; nota('vendendo com prejuízo na promoção atual') }
