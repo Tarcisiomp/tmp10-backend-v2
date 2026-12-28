@@ -15,6 +15,8 @@
       .then(function (j) { if (!j.ok) { var e = new Error(j.error || 'Não deu certo.'); e.dados = j; throw e } return j })
   }
   var L = function (c) { return '/lojas/' + loja + c }
+  // Criação em lote (usada junto com a Central de Promoções aberta): mesma sessão, mesmas travas do servidor. Não entrega a sessão, só o envio.
+  window.TMP10Shopee = { pedir: function (met, cam, corpo, cru) { return token ? pedir(met, cam, corpo, cru) : Promise.reject(new Error('Sem sessão nesta aba.')) }, loja: function () { return loja } }
 
   // ── sessão: vem da janela que abriu esta página (mesma origem) ──
   function pedirSessao() { if (window.opener && !window.opener.closed) { try { window.opener.postMessage({ tipo: 'tmp10-shopee-pronta' }, location.origin) } catch (e) { /* sem acesso */ } } }

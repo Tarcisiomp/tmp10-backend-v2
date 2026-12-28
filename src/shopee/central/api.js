@@ -78,6 +78,11 @@ function criarApi(shopee) {
     criarVariacoes: (c, corpo) => post(c, 'product/init_tier_variation', corpo),
     apagarItem: (c, item) => post(c, 'product/delete_item', { item_id: Number(item) }),
     canais: async (c) => (await get(c, 'logistics/get_channel_list', {})).logistics_channel_list || [],
+    // criar do zero: categoria sugerida pela própria Shopee, campos obrigatórios e limites da categoria
+    categoriasSugeridas: async (c, nome, foto) => (await get(c, 'product/category_recommend', { item_name: nome, ...(foto ? { product_cover_image: foto } : {}) })).category_id || [],
+    categorias: async (c) => (await get(c, 'product/get_category', { language: 'pt-br' })).category_list || [],
+    atributos: async (c, id) => (((await get(c, 'product/get_attribute_tree', { category_id_list: String(id), language: 'pt-br' })).list || [])[0] || {}).attribute_tree || [],
+    limites: (c, id) => get(c, 'product/get_item_limit', { category_id: Number(id) }),
     foto: (c, bytes, tipo) => shopee.enviarImagem(c, bytes, tipo) }
 }
 module.exports = { criarApi, lotes }

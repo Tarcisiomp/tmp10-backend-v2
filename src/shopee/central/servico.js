@@ -259,15 +259,45 @@ function criarServicoShopee({ sb, shopee, estoque, liberada = () => true, http, 
 
   // ── CRIAR (a partir de um anúncio modelo da mesma loja ou de outra loja Shopee da empresa) ──
   async function modeloDe(empresaId, m) { const conta = await contaDe(empresaId, m && m.conta), [id] = idsValidos([m && m.item], 1), x = (await api.brutos(conta, [id])).get(id); if (!x) throw erro('O anúncio modelo não foi encontrado.', 404); return { conta, x, det: x.has_model ? await api.modelos(conta, id) : null, item: null } }
+  // DO ZERO: o anúncio modelo (da mesma loja) empresta só os envios e os dados fiscais; categoria, ficha, pacote e variações vêm do pedido.
+  async function doZero(conta, md, z) {
+    if (md.conta.id !== conta.id) throw erro('Para criar do zero, o anúncio de referência precisa ser da mesma loja.')
+    const cat = Number(z.categoria_id), pac = (o, nome) => { const p = num(o && o.peso), d = (o && o.medidas) || {}, m = { package_height: num(d.altura), package_length: num(d.comprimento), package_width: num(d.largura) }
+      if (!(p > 0 && p <= 100) || Object.values(m).some((v) => !Number.isInteger(v) || v < 1 || v > 200)) throw erro(`Informe peso (kg) e medidas (cm, número inteiro) do pacote de ${nome}.`); return { weight: p, dimension: m } }
+    if (!Number.isInteger(cat) || cat <= 0) throw erro('Escolha a categoria da Shopee.')
+    const ops = Array.isArray(z.opcoes) ? z.opcoes : [], nomeVar = String(z.variacao || '').trim(); if (!ops.length || ops.length > 50) throw erro('Informe de 1 a 50 opções.')
+    const nomes = ops.map((o) => String(o.nome || '').replace(/\s+/g, ' ').trim())
+    if (ops.length > 1 && (!nomeVar || nomeVar.length > 14 || nomes.some((n) => !n || n.length > 30) || new Set(nomes.map((n) => n.toLowerCase())).size !== nomes.length)) throw erro('Cada opção precisa de um nome próprio, de até 30 letras, e a variação, de um nome de até 14.')
+    const comFoto = ops.filter((o) => o.foto).length; if (ops.length > 1 && comFoto && comFoto !== ops.length) throw erro('Ponha foto em todas as opções ou em nenhuma.')
+    for (const o of ops) if (o.foto && !/^[\w-]{8,120}$/.test(String(o.foto))) throw erro('Foto de opção inválida.')
+    const atr = (Array.isArray(z.atributos) ? z.atributos : []).map((t) => ({ attribute_id: Number(t.id), attribute_value_list: (t.valores || []).map((v) => ({ value_id: Number(v.id) || 0, original_value_name: String(v.nome || '').slice(0, 100), ...(v.unidade ? { value_unit: String(v.unidade).slice(0, 20) } : {}) })) }))
+    const falta = (await api.atributos(conta, cat)).filter((t) => t.mandatory && !atr.some((y) => y.attribute_id === t.attribute_id && y.attribute_value_list.length)); if (falta.length) throw erro(`A Shopee exige nesta categoria: ${falta.map((t) => ((t.multi_lang || []).find((l) => /pt/i.test(l.language)) || {}).value || t.name).join(', ')}.`)
+    const ncm = String(z.ncm || '').replace(/\D/g, ''), cest = String(z.cest || '').replace(/\D/g, ''); if (ncm ? ncm.length !== 8 : !(md.x.tax_info || {}).ncm) throw erro('Informe o NCM (8 números).'); if (cest && cest.length !== 7) throw erro('O CEST tem 7 números.')
+    const fis = { ...(md.x.tax_info || {}) }; if (ncm) { fis.ncm = ncm; if (cest) fis.cest = cest; else delete fis.cest }  // sem NCM no pedido: vale o do anúncio de referência
+    const p0 = pac(ops[0], `"${nomes[0] || 'produto'}"`), simples = ops.length === 1
+    const x = { item_id: md.x.item_id, item_name: '', has_model: !simples, item_sku: '', category_id: cat, attribute_list: atr, brand: { brand_id: Number((z.marca || {}).id) || 0, original_brand_name: String((z.marca || {}).nome || 'NoBrand').slice(0, 100) }, logistic_info: md.x.logistic_info, tax_info: fis, condition: 'NEW', pre_order: { is_pre_order: false }, ...p0 }
+    const det = simples ? null : { tier_variation: [{ name: nomeVar, option_list: ops.map((o, i) => ({ option: nomes[i], ...(o.foto ? { image: { image_id: String(o.foto) } } : {}) })) }], model: ops.map((o, i) => ({ model_id: String(i + 1), tier_index: [i], model_sku: '', ...pac(o, `"${nomes[i]}"`) })) }
+    return { conta: md.conta, x, det, zero: true, pedido: { modelos: ops.map((o, i) => ({ model_id: simples ? '0' : String(i + 1), sku: o.sku, preco: o.preco, estoque: o.estoque })), extra: ops.map((o, i) => [nomes[i], o.foto || null, o.peso, o.medidas]) } }
+  }
+  let arvore = null
+  async function categorias(empresaId, contaId, p) {
+    const conta = await contaDe(empresaId, contaId), t = String(p.titulo || '').trim().slice(0, 120), ids = p.categoria ? [Number(p.categoria)] : t.length >= 5 ? (await api.categoriasSugeridas(conta, t, p.foto)).slice(0, 3) : []; if (!ids.length || !ids.every((i) => i > 0)) throw erro('Escreva o nome do produto.')
+    if (!arvore || agora() - arvore.em > 864e5) arvore = { em: agora(), m: new Map((await api.categorias(conta)).map((c) => [c.category_id, c])) }
+    const caminho = (id) => { const o = []; for (let c = arvore.m.get(id); c && o.length < 8; c = arvore.m.get(c.parent_category_id)) o.unshift(c.display_category_name || c.original_category_name); return o.join(' > ') }, l = []
+    for (const id of ids) { const at = await api.atributos(conta, id); let lim = null; try { lim = await api.limites(conta, id) } catch (e) { /* só informativo */ }
+      l.push({ id, nome: caminho(id), limites: lim, atributos: at.map((x) => ({ id: x.attribute_id, nome: ((x.multi_lang || []).find((y) => /pt/i.test(y.language)) || {}).value || x.name, obrigatorio: !!x.mandatory, tipo: (x.attribute_info || {}).input_type, formato: (x.attribute_info || {}).format_type, unidades: (x.attribute_info || {}).attribute_unit_list, valores: (x.attribute_value_list || []).slice(0, 200).map((v) => ({ id: v.value_id, nome: ((v.multi_lang || []).find((y) => /pt/i.test(y.language)) || {}).value || v.name })) })) }) }
+    return { categorias: l }
+  }
   async function planoNovo(empresaId, contaId, a) {
-    const conta = await contaDe(empresaId, contaId), md = await modeloDe(empresaId, a.modelo), outra = md.conta.id !== conta.id, b = await base(empresaId, conta), x = md.x
+    const conta = await contaDe(empresaId, contaId); let md = await modeloDe(empresaId, a.modelo); if (a.zero) { md = await doZero(conta, md, a.zero); a = { ...a, modelos: md.pedido.modelos } }
+    const outra = md.conta.id !== conta.id, b = await base(empresaId, conta), x = md.x
     const titulo = String(a.titulo || '').replace(/\s+/g, ' ').trim(), descricao = String(a.descricao || '').replace(/\r\n?/g, '\n').trim()
     if (titulo.length < 10 || titulo.length > 120) throw erro(`O título precisa ter de 10 a 120 letras (tem ${titulo.length}).`)
     if (descricao.length < 20 || descricao.length > 5000) throw erro('A descrição precisa ter de 20 a 5.000 letras.')
     const mem = memoria.get(conta.id); if (!mem || !mem.em || mem.estado === 'em_andamento') throw erro('Atualize a lista de anúncios desta loja antes de criar.', 409)
     if (mem.erros) throw erro('Alguns anúncios desta loja não foram lidos. Clique em "Atualizar anúncios da Shopee" e confira de novo, para não criar repetido.', 409)
     const rep = mem.itens.find((i) => chaveTitulo(i.titulo) === chaveTitulo(titulo)); if (rep) throw erro(`Esta loja já tem um anúncio com este título (${rep.item_id}). Mude as palavras: trocar só a ordem não conta.`, 409)
-    if (chaveTitulo(x.item_name) === chaveTitulo(titulo)) throw erro('Use um título diferente do anúncio modelo.', 409)
+    if (!md.zero && chaveTitulo(x.item_name) === chaveTitulo(titulo)) throw erro('Use um título diferente do anúncio modelo.', 409)
     const fotos = fotosValidas(a.fotos), item = api.montar(x, md.det), ped = new Map((Array.isArray(a.modelos) ? a.modelos : []).map((m) => [String(m.model_id), m])), vs = [], avisos = []
     for (const m of item.modelos) {
       const e = ped.get(m.model_id); if (!e) { if (item.modelos.length === 1) throw erro('Informe SKU, preço e estoque.'); continue }
@@ -299,9 +329,9 @@ function criarServicoShopee({ sb, shopee, estoque, liberada = () => true, http, 
       brand: { brand_id: (x.brand || {}).brand_id || 0, original_brand_name: (x.brand || {}).original_brand_name || 'NoBrand' }, ...(dim ? { dimension: { package_height: num(dim.package_height), package_length: num(dim.package_length), package_width: num(dim.package_width) } } : {}),
       ...(x.pre_order ? { pre_order: x.pre_order.is_pre_order ? { is_pre_order: true, days_to_ship: x.pre_order.days_to_ship } : { is_pre_order: false } } : {}), ...(Object.keys(fiscal).length ? { tax_info: fiscal } : {}),
       seller_stock: [{ stock: simples ? vs[0].estoque : 0 }], ...(simples ? { item_sku: vs[0].sku, gtin_code: gt(x.gtin_code, vs[0].mesmo) } : { item_sku: String(a.sku_principal || x.item_sku || '').slice(0, 100) }) }
-    return { conta, md, outra, corpo, vs, avisos, simples, digital: digitalDe([conta.id, md.x.item_id, { ...corpo, logistic_info: canais.map((c) => c.logistic_id) }, vs.map((v) => [v.model_id, v.sku, v.preco, v.estoque])]) }
+    return { conta, md, outra, corpo, vs, avisos, simples, digital: digitalDe([conta.id, md.x.item_id, { ...corpo, logistic_info: canais.map((c) => c.logistic_id) }, vs.map((v) => [v.model_id, v.sku, v.preco, v.estoque]), md.zero ? md.pedido.extra : null]) }
   }
-  const novoConferir = async (e, c, p) => { const x = await planoNovo(e, c, p.anuncio || {}); return { variacoes: x.vs, avisos: x.avisos, digital: x.digital } }
+  const novoConferir = async (e, c, p) => { const x = await planoNovo(e, c, p.anuncio || {}); return { variacoes: x.vs, avisos: x.avisos, fiscal: x.corpo.tax_info || null, envios: x.corpo.logistic_info, digital: x.digital } }
   async function baixar(url) { if (!hostDaShopee(url)) throw new Error('endereço de foto não permitido'); const r = await http.get(url, { responseType: 'arraybuffer', timeout: 30000, maxContentLength: 10 * 1024 * 1024, maxRedirects: 0 }); const b = Buffer.from(r.data); return { b, tipo: b.slice(0, 4).toString('hex') === '89504e47' ? 'image/png' : 'image/jpeg' } }
   // variações do anúncio novo: só as opções escolhidas, com as fotos das opções
   async function variacoes(x) {
@@ -328,7 +358,7 @@ function criarServicoShopee({ sb, shopee, estoque, liberada = () => true, http, 
         const vars = x.simples ? null : await variacoes(x)
         etapa = 'anúncio'; const r = await api.criarItem(conta, x.corpo); novo = r.item_id ? String(r.item_id) : null; if (!novo) throw new Error('a Shopee não devolveu o código do anúncio')
         // nasce ESCONDIDO; só aparece para o cliente depois de as variações estarem certas
-        if (vars) { etapa = 'variações'; await esperar(5000); try { await api.criarVariacoes(conta, { item_id: Number(novo), ...vars.padrao }) } catch (e) { if (e.tipo === 'temporario') throw e; await api.criarVariacoes(conta, { item_id: Number(novo), ...vars.antigo }) } }
+        if (vars) { etapa = 'variações'; await esperar(5000); try { await api.criarVariacoes(conta, { item_id: Number(novo), ...vars.padrao }) } catch (e) { if (e.tipo === 'temporario') throw e; try { await api.criarVariacoes(conta, { item_id: Number(novo), ...vars.antigo }) } catch (e2) { throw Object.assign(e2, { message: e2.message === e.message ? e2.message : `${e2.message} / ${e.message}` }) } } }
       } catch (e) {
         let msg = `A Shopee recusou (${etapa}): ${e.message}`
         if (novo) { try { await api.apagarItem(conta, novo); msg += ' — o anúncio incompleto foi apagado' } catch (e2) { msg += ` — ATENÇÃO: o anúncio ${novo} ficou escondido e incompleto: apague na Shopee` } }
@@ -375,6 +405,6 @@ function criarServicoShopee({ sb, shopee, estoque, liberada = () => true, http, 
   async function promoItens(empresaId, contaId, id) { const conta = await contaDe(empresaId, contaId); if (!/^\d{1,20}$/.test(String(id))) throw erro('Promoção inválida.'); return { itens: await api.itensDoDesconto(conta, id) } }
   async function historico(empresaId, contaId) { const conta = await contaDe(empresaId, contaId); return { historico: await q(sb.from('shopee_alteracoes').select('id, tipo, item_id, resumo, estado, resultado, criado_em').eq('empresa_id', empresaId).eq('conta_id', conta.id).order('criado_em', { ascending: false }).limit(60), 'o histórico') } }
 
-  return { contas, lista, atualizar, abrir, promoConferir, promoAplicar, promoTirar, promoItens, precoConferir, precoAplicar, editarConferir, editarAplicar, novoConferir, novoCriar, vincular, enviarFoto, historico, _memoria: memoria }
+  return { contas, lista, atualizar, abrir, promoConferir, promoAplicar, promoTirar, promoItens, precoConferir, precoAplicar, editarConferir, editarAplicar, categorias, novoConferir, novoCriar, vincular, enviarFoto, historico, _memoria: memoria }
 }
 module.exports = { criarServicoShopee, hostDaShopee }
