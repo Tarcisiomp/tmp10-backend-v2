@@ -54,7 +54,7 @@ function criarGestaoComposicao({ sb, q, ml, composicao, grupos = null, enfileira
   // ── VARIAÇÕES ─────────────────────────────────────────────────────────────────────────────────────────────
   // conta do anúncio: primeiro a do vínculo existente; senão, a conta ativa que consegue ler o anúncio
   async function contaDoAnuncio(empresaId, anuncioId) {
-    const contas = ((await q(sb.from('ml_accounts').select('id, nickname, ml_user_id, platform, active, empresa_id, access_token, refresh_token, expires_at').eq('empresa_id', empresaId), 'contas')) || [])
+    const contas = ((await q(sb.from('ml_accounts').select('id, nickname, ml_user_id, platform, active, empresa_id, access_token, refresh_token, expires_at, shopee_app').eq('empresa_id', empresaId), 'contas')) || [])
       .filter((c) => !ehShopee(c) && c.active === true)
     if (!contas.length) throw erro(400, 'Nenhuma conta do Mercado Livre conectada nesta empresa.')
     const links = (await q(sb.from('product_ml_links').select('sku, account_nickname, ml_user_id').eq('empresa_id', empresaId).eq('ml_item_id', anuncioId), 'vínculos do anúncio')) || []

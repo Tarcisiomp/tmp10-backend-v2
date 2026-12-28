@@ -394,7 +394,7 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
   // Valida conta + vínculo do destino (empresa certa, conta dona do anúncio). Devolve { conta, link } ou { bloqueio }
   async function resolverDestino(item) {
     if (item.destino === 'mercadolivre') {
-      let consulta = sb.from('ml_accounts').select('id, nickname, ml_user_id, platform, active, empresa_id, access_token, refresh_token, expires_at').eq('empresa_id', item.empresa_id)
+      let consulta = sb.from('ml_accounts').select('id, nickname, ml_user_id, platform, active, empresa_id, access_token, refresh_token, expires_at, shopee_app').eq('empresa_id', item.empresa_id)
       consulta = item.conta_ref.startsWith('nick:') ? consulta.eq('nickname', item.conta_ref.slice(5)) : consulta.eq('ml_user_id', item.conta_ref)
       const contas = ((await q(consulta, 'conta ML')) || []).filter((c) => !ehShopee(c) && c.active === true)
       if (contas.length !== 1) return { bloqueio: contas.length ? 'mais de uma conta do Mercado Livre com este identificador nesta empresa' : 'conta do Mercado Livre deste anúncio não está conectada/ativa nesta empresa' }
@@ -423,7 +423,7 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
       if (link.ml_variation_id) return { bloqueio: 'anúncio com variação no ML — PRECISA CONFIRMAR o envio por variação' }
       return { conta, link }
     }
-    const contas = ((await q(sb.from('ml_accounts').select('id, nickname, ml_user_id, platform, active, empresa_id, access_token, refresh_token, expires_at')
+    const contas = ((await q(sb.from('ml_accounts').select('id, nickname, ml_user_id, platform, active, empresa_id, access_token, refresh_token, expires_at, shopee_app')
       .eq('empresa_id', item.empresa_id).eq('platform', 'shopee').eq('ml_user_id', item.conta_ref), 'conta Shopee')) || []).filter((c) => c.active === true)
     if (contas.length !== 1) return { bloqueio: contas.length ? 'mais de uma loja Shopee com este shop_id nesta empresa' : 'loja Shopee deste anúncio não está conectada/ativa nesta empresa' }
     const g = await grupos.carregar(item.empresa_id)
@@ -650,7 +650,7 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
       for (const p of (lote || [])) { if (!produtos.has(p.sku)) produtos.set(p.sku, p); else produtos.set(p.sku, { ...p, duplicado: true }) }
       if (!lote || lote.length < 1000) break
     }
-    const contas = await q(sb.from('ml_accounts').select('id, nickname, ml_user_id, platform, active, empresa_id, access_token, refresh_token, expires_at').eq('empresa_id', empresaId), 'contas')
+    const contas = await q(sb.from('ml_accounts').select('id, nickname, ml_user_id, platform, active, empresa_id, access_token, refresh_token, expires_at, shopee_app').eq('empresa_id', empresaId), 'contas')
     const fila = await q(sb.from('estoque_sync_fila').select('destino, conta_ref, anuncio_id, variacao_id, status, quantidade_enviada, enviado_em, ultimo_erro, atualizado_em').eq('empresa_id', empresaId), 'fila')
     const cfgAgora = await lerConfig(empresaId)
     const filaPor = new Map((fila || []).map((f) => [`${f.destino}:${f.conta_ref}:${f.anuncio_id}:${f.variacao_id}`, f]))
@@ -1051,7 +1051,7 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
     const g = await grupos.carregar(empresaId)
     const links = ((await q(sb.from('product_shopee_links').select('sku, shop_id, item_id, model_id, sincronizar').eq('empresa_id', empresaId).in('sku', [...g.originais(sku)]), 'vínculos Shopee')) || [])
       .filter((l) => g.skuEfetivo('shopee', String(l.item_id), l.model_id ? String(l.model_id) : '', l.sku) === sku)   // anúncios que representam este produto hoje
-    const contas = (await q(sb.from('ml_accounts').select('id, nickname, ml_user_id, platform, active, empresa_id, access_token, refresh_token, expires_at').eq('empresa_id', empresaId).eq('platform', 'shopee'), 'contas Shopee')) || []
+    const contas = (await q(sb.from('ml_accounts').select('id, nickname, ml_user_id, platform, active, empresa_id, access_token, refresh_token, expires_at, shopee_app').eq('empresa_id', empresaId).eq('platform', 'shopee'), 'contas Shopee')) || []
     const prod = ((await q(sb.from('products').select('estoque_atual').eq('empresa_id', empresaId).eq('sku', sku), 'produto')) || [])[0]
     const estoqueTmp10 = prod ? prod.estoque_atual : null
     const alvo = estoqueTmp10 === null || estoqueTmp10 === undefined ? null : Math.max(0, inteiro(estoqueTmp10))
@@ -1142,7 +1142,7 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
     const destinos = await destinosDoSku(empresaId, sku, g)
     const fila = destinos.length ? (await q(sb.from('estoque_sync_fila').select('destino, conta_ref, anuncio_id, variacao_id, status, quantidade_alvo, quantidade_enviada, ultimo_erro, atualizado_em')
       .eq('empresa_id', empresaId).eq('sku', sku), 'fila')) || [] : []
-    const contas = await q(sb.from('ml_accounts').select('id, nickname, ml_user_id, platform, active, empresa_id, access_token, refresh_token, expires_at').eq('empresa_id', empresaId), 'contas')
+    const contas = await q(sb.from('ml_accounts').select('id, nickname, ml_user_id, platform, active, empresa_id, access_token, refresh_token, expires_at, shopee_app').eq('empresa_id', empresaId), 'contas')
     const anuncios = []
     for (const d of destinos) {
       const membro = membros.find((m) => m.plataforma === d.destino && m.anuncio_id === d.anuncio_id && (m.variacao_id || '') === d.variacao_id)

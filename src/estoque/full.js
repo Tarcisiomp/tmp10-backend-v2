@@ -28,7 +28,7 @@ function criarFull({ sb, ml, grupos, q, rpc, log = console.log, agora = () => ne
     }
   }
   async function contasML(empresaId) {
-    const c = (await q(sb.from('ml_accounts').select('id, nickname, ml_user_id, platform, active, empresa_id, access_token, refresh_token, expires_at').eq('empresa_id', empresaId), 'contas')) || []
+    const c = (await q(sb.from('ml_accounts').select('id, nickname, ml_user_id, platform, active, empresa_id, access_token, refresh_token, expires_at, shopee_app').eq('empresa_id', empresaId), 'contas')) || []
     return c.filter((x) => x.platform !== 'shopee')
   }
   const contaDoLink = (contas, l) => { const a = contas.filter((c) => (l.ml_user_id ? String(c.ml_user_id) === String(l.ml_user_id) : c.nickname === l.account_nickname)); return a.length === 1 ? a[0] : null }

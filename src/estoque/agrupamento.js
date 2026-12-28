@@ -54,7 +54,7 @@ function criarAgrupamento({ sb, ml, shopee, grupos, q, rpc, lerConfig, ajusteMas
   }
   const pedacos = (l, n) => { const r = []; for (let i = 0; i < l.length; i += n) r.push(l.slice(i, i + n)); return r }
   async function contasDaEmpresa(empresaId) {
-    return (await q(sb.from('ml_accounts').select('id, nickname, ml_user_id, platform, active, empresa_id, access_token, refresh_token, expires_at').eq('empresa_id', empresaId), 'contas')) || []
+    return (await q(sb.from('ml_accounts').select('id, nickname, ml_user_id, platform, active, empresa_id, access_token, refresh_token, expires_at, shopee_app').eq('empresa_id', empresaId), 'contas')) || []
   }
   async function produtosMap(empresaId, skus = null) {
     const lista = skus ? await (async () => { const r = []; for (const l of pedacos([...new Set(skus)], 300)) r.push(...((await q(sb.from('products').select('id, sku, name, estoque_atual, photo').eq('empresa_id', empresaId).in('sku', l), 'produtos')) || [])); return r })()

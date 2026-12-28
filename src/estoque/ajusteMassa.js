@@ -53,7 +53,7 @@ function criarAjusteMassa({ sb, ml, shopee, grupos, q, rpc, movimentar, lerConfi
   const pedacos = (lista, n) => { const r = []; for (let i = 0; i < lista.length; i += n) r.push(lista.slice(i, i + n)); return r }
   const refDe = (c) => (c.platform === 'shopee' ? 'sh:' : 'ml:') + String(c.ml_user_id)
   async function todasContas(empresaId) {
-    const contas = await q(sb.from('ml_accounts').select('id, nickname, ml_user_id, platform, active, empresa_id, access_token, refresh_token, expires_at').eq('empresa_id', empresaId), 'contas')
+    const contas = await q(sb.from('ml_accounts').select('id, nickname, ml_user_id, platform, active, empresa_id, access_token, refresh_token, expires_at, shopee_app').eq('empresa_id', empresaId), 'contas')
     return (contas || []).filter((c) => c.active === true)
   }
   async function contasML(empresaId) { return (await todasContas(empresaId)).filter((c) => c.platform !== 'shopee') }
