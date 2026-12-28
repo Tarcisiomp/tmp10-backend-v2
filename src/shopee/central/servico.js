@@ -141,33 +141,41 @@ function criarServicoShopee({ sb, shopee, estoque, liberada = () => true, http, 
       if (!(k.lucro > 0)) { l.motivo = `daria prejuízo de R$ ${Math.abs(k.lucro).toFixed(2)}`; continue }
       if (pr) { l.promo = pr; if (igual(pr.preco, r.preco)) { l.situacao = 'ja_esta'; continue } l.situacao = 'trocar'; continue }
       l.situacao = 'entrar'
+      // a Shopee não aceita o mesmo anúncio em duas promoções: se outra variação dele já está em uma, esta entra NA MESMA
+      const irma = i.modelos.map((y) => promos.mapa.get(`${i.item_id}:${y.model_id}`)).find(Boolean); if (irma) l.na_promo = { id: irma.id, nome: irma.nome, fim: irma.fim }
     }
     return { conta, linhas, dias, nome: String(p.nome || '').trim().slice(0, 25) || `TMP10 ${new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' }).format(new Date(agora()))}`,
-      digital: digitalDe([conta.id, dias, linhas.map((l) => [l.item_id, l.model_id, l.situacao, l.preco, l.promo && l.promo.id])]) }
+      digital: digitalDe([conta.id, dias, linhas.map((l) => [l.item_id, l.model_id, l.situacao, l.preco, (l.promo || l.na_promo || {}).id])]) }
   }
   const promoConferir = async (e, c, p) => { const x = await planoPromo(e, c, p); return { linhas: x.linhas, digital: x.digital, dias: x.dias, nome: x.nome } }
   async function promoAplicar(empresaId, usuario, contaId, p) {
     const conta = await contaDe(empresaId, contaId)
     return comTrava(conta, async () => {
       const x = await planoPromo(empresaId, contaId, p); confirmado(p, p.digital, x.digital)
-      const novas = x.linhas.filter((l) => l.situacao === 'entrar'), trocas = x.linhas.filter((l) => l.situacao === 'trocar')
-      if (!novas.length && !trocas.length) return { linhas: x.linhas, promocao_id: null }
+      const juntas = x.linhas.filter((l) => l.situacao === 'entrar' && l.na_promo), novas = x.linhas.filter((l) => l.situacao === 'entrar' && !l.na_promo), trocas = x.linhas.filter((l) => l.situacao === 'trocar')
+      if (!novas.length && !trocas.length && !juntas.length) return { linhas: x.linhas, promocao_id: null }
       let id = p.promocao_id ? String(p.promocao_id) : null
       if (id && !(await api.descontos(conta, 'upcoming')).some((d) => d.id === id)) throw erro('A promoção informada não está mais agendada. Confira de novo.', 409)
-      const fechar = await registrar(empresaId, usuario, conta, 'promocao', null, `${novas.length} entram, ${trocas.length} trocam o preço · ${x.nome}`, trocas.map((l) => [l.item_id, l.model_id, l.promo.id, l.promo.preco]), x.linhas.filter((l) => l.preco && l.situacao !== 'nao_entra').map((l) => [l.item_id, l.model_id, l.preco]))
+      const fechar = await registrar(empresaId, usuario, conta, 'promocao', null, `${novas.length + juntas.length} entram, ${trocas.length} trocam o preço · ${x.nome}`, trocas.map((l) => [l.item_id, l.model_id, l.promo.id, l.promo.preco]), x.linhas.filter((l) => l.preco && l.situacao !== 'nao_entra').map((l) => [l.item_id, l.model_id, l.preco]))
       const marcar = (ls, falhas, ok) => { for (const l of ls) { const f = falhas.find((y) => y.item_id === l.item_id && (!y.model_id || y.model_id === l.model_id)); l.situacao = f ? 'recusado' : ok; if (f) l.motivo = f.motivo } }
+      // a prova é a releitura: só conta como "entrou" o que aparece na promoção com o preço certo
+      const provar = async (pid, ls) => { try { const m = new Map((await api.itensDoDesconto(conta, pid)).map((y) => [`${y.item_id}:${y.model_id}`, y])); for (const l of ls) if (l.situacao === 'entrou') { const y = m.get(`${l.item_id}:${l.model_id}`); if (!y) { l.situacao = 'recusado'; l.motivo = 'a Shopee não mostrou este item na promoção' } else if (y.preco !== null && !igual(y.preco, l.preco)) { l.situacao = 'conferir'; l.motivo = `a Shopee mostra R$ ${y.preco}` } } return m.size } catch (e) { log(`[SHOPEE-CENTRAL] releitura da promoção: ${e.message}`); return null } }
       let criada = false
       try {
         for (const pid of [...new Set(trocas.map((l) => l.promo.id))]) { const ls = trocas.filter((l) => l.promo.id === pid); try { marcar(ls, await api.mudarDesconto(conta, pid, ls), 'trocou') } catch (e) { for (const l of ls) { l.situacao = 'recusado'; l.motivo = e.message } } }
+        for (const pid of [...new Set(juntas.map((l) => l.na_promo.id))]) {
+          const ls = juntas.filter((l) => l.na_promo.id === pid), por = async (f, l) => { try { return await f(conta, pid, l) } catch (e) { return l.map((y) => ({ item_id: y.item_id, model_id: y.model_id, motivo: e.message })) } }
+          marcar(ls, await por(api.porEmDesconto, ls), 'entrou')
+          const nao = ls.filter((l) => l.situacao === 'recusado'); if (nao.length) { for (const l of nao) l.motivo = null; marcar(nao, await por(api.mudarDesconto, nao), 'entrou') }
+          await provar(pid, ls)
+        }
         if (novas.length) {
           // a Shopee exige começar pelo menos 1 hora depois de agora
           if (!id) { id = await api.criarDesconto(conta, x.nome, seg() + HORA + 300, seg() + HORA + 300 + x.dias * 86400); if (!id) throw new Error('a Shopee não devolveu o código da promoção'); criada = true }
           marcar(novas, await api.porEmDesconto(conta, id, novas), 'entrou')
         }
       } catch (e) { for (const l of novas) if (l.situacao === 'entrar') { l.situacao = 'recusado'; l.motivo = e.message } }
-      // a prova é a releitura: só conta como "entrou" o que aparece na promoção com o preço certo
-      if (id) try { const m = new Map((await api.itensDoDesconto(conta, id)).map((y) => [`${y.item_id}:${y.model_id}`, y])); for (const l of novas) if (l.situacao === 'entrou') { const y = m.get(`${l.item_id}:${l.model_id}`); if (!y) { l.situacao = 'recusado'; l.motivo = 'a Shopee não mostrou este item na promoção' } else if (y.preco !== null && !igual(y.preco, l.preco)) { l.situacao = 'conferir'; l.motivo = `a Shopee mostra R$ ${y.preco}` } }
-        if (criada && !m.size) { try { await api.apagarDesconto(conta, id) } catch (e) { /* fica vazia */ } id = null } } catch (e) { log(`[SHOPEE-CENTRAL] releitura da promoção: ${e.message}`) }
+      if (id && (await provar(id, novas)) === 0 && criada) { try { await api.apagarDesconto(conta, id) } catch (e) { /* fica vazia */ } id = null }
       const ok = x.linhas.filter((l) => ['entrou', 'trocou'].includes(l.situacao)).length, ruim = x.linhas.filter((l) => ['recusado', 'conferir'].includes(l.situacao)).length
       await fechar(!ok ? 'recusado' : ruim ? 'parcial' : 'aplicado', { ok, recusados: x.linhas.filter((l) => l.situacao === 'recusado').map((l) => [l.item_id, l.model_id, l.motivo]).slice(0, 100), promocao_id: id })
       log(`[SHOPEE-CENTRAL][auditoria] ${conta.nickname}: promoção ${id || '-'} · ${ok} ok, ${ruim} com problema — ${usuario.id}`)
