@@ -441,7 +441,19 @@ function criarShopee({ axios, host, partnerId, assinar, getToken, refreshToken, 
       itens: (o.item_list || []).map((i) => ({ item_id: String(i.item_id), sku: String(i.model_sku || i.item_sku || i.item_id).trim(), qtd: Number(i.model_quantity_purchased) || 1 })) }))
   }
 
-  return { lerItens, lerModelos, enviar, lerPromocoes, ehSandbox, buscarPedidos, detalharPedidos }
+  // Foto para a Shopee (multipart). A media_space/upload_image é assinada só com o aplicativo (sem loja e sem token).
+  async function enviarImagem(conta, bytes, tipo = 'image/jpeg') {
+    const path = '/api/v2/media_space/upload_image', app = appDe(conta), timestamp = Math.floor(Date.now() / 1000)
+    const form = new FormData(); form.append('image', new Blob([bytes], { type: tipo }), tipo === 'image/png' ? 'foto.png' : 'foto.jpg')
+    let r
+    try { r = await axios.post(`${app.host}${path}`, form, { params: { partner_id: Number(app.partnerId), timestamp, sign: app.assinar(path, timestamp, '', '') }, timeout: 60000, maxBodyLength: 12 * 1024 * 1024 }) } catch (e) { throw classificarErroHttp(e, 'Shopee upload_image') }
+    const d = (r && r.data) || {}, x = d.response || {}, info = x.image_info || (x.image_info_list && x.image_info_list[0] && x.image_info_list[0].image_info) || {}
+    if (d.error || !info.image_id) throw new ErroPlataforma(`Shopee não aceitou a foto: ${d.message || d.error || 'sem código da imagem'}`, { tipo: 'permanente', categoria: 'negocio' })
+    return { id: String(info.image_id), url: (info.image_url_list && info.image_url_list[0] && info.image_url_list[0].image_url) || info.image_url || null }
+  }
+
+  // chamar + enviarImagem: usados pela Central Shopee (src/shopee/central) — mesma assinatura, renovação de token e leitura de erro
+  return { lerItens, lerModelos, enviar, lerPromocoes, ehSandbox, buscarPedidos, detalharPedidos, chamar, enviarImagem }
 }
 
 module.exports = { criarMercadoLivre, criarShopee, ErroPlataforma, classificarErroHttp, resumir, motivosFalha, reservaDoTexto, skuDeclaradoML, urlItensML, entradasItensML, recusaPoliticaML }
