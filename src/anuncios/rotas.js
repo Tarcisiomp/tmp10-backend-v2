@@ -3,13 +3,15 @@
 const path = require('path')
 const express = require('express')
 const { criarServicoAnuncios, criarClienteAnuncios, explicarErro } = require('./servico')
-const { criarNovoAnuncio } = require('./criar')
+const { criarNovoAnuncio, chaveTitulo } = require('./criar')
+const { criarDoZero } = require('./doZero')
 const { criarTrocaDeTipo } = require('./tipo')
 
 function instalarAnuncios({ router, base, responder, sb, http, getToken, mlPromo, apoio, env = process.env, log = console.log, agora, esperar }) {
   const ml = criarClienteAnuncios({ http, getToken, ...(esperar ? { esperar } : {}) })
   const s = criarServicoAnuncios({ sb, ml, mlPromo, apoio, log, ...(agora ? { agora } : {}) })
   const novo = criarNovoAnuncio({ sb, ml, apoio, log, explicarErro, ...(agora ? { agora } : {}), ...(esperar ? { esperar } : {}) })
+  const zero = criarDoZero({ sb, ml, apoio, chaveTitulo, explicarErro, log, ...(agora ? { agora } : {}), ...(esperar ? { esperar } : {}) })
   const tipo = criarTrocaDeTipo({ sb, ml, mlPromo, apoio, log, explicarErro, ...(agora ? { agora } : {}), ...(esperar ? { esperar } : {}) })
   const ligada = String(env.ANUNCIOS_EDICAO || '1') !== '0'
   const podeAlterar = (req) => {
@@ -32,6 +34,11 @@ function instalarAnuncios({ router, base, responder, sb, http, getToken, mlPromo
   router.get(`${p}/:item/dados-produto`, ...base, r(async (req) => novo.dadosDoProduto(req.empresaId, req.params.conta, modelo(req))))
   router.post(`${p}/:item/novo/preparar`, ...base, r(async (req) => { podeAlterar(req); return novo.preparar(req.empresaId, req.params.conta, modelo(req), (req.body || {}).anuncio) }))
   router.post(`${p}/:item/novo/criar`, ...base, r(async (req) => { podeAlterar(req); return { criado: await novo.criar(req.empresaId, req.usuario, req.params.conta, modelo(req), req.body || {}) } }))
+  // produto novo, sem anúncio modelo, com variação de cor (doZero.js)
+  const z = '/api/promocoes/contas/:conta/anuncio-novo'
+  router.post(`${z}/categorias`, ...base, r(async (req) => { podeAlterar(req); return zero.categorias(req.empresaId, req.params.conta, req.body || {}) }))
+  router.post(`${z}/preparar`, ...base, r(async (req) => { podeAlterar(req); return zero.preparar(req.empresaId, req.params.conta, (req.body || {}).anuncio) }))
+  router.post(`${z}/criar`, ...base, r(async (req) => { podeAlterar(req); return zero.criar(req.empresaId, req.usuario, req.params.conta, req.body || {}) }))
   return s
 }
 module.exports = { instalarAnuncios }

@@ -53,6 +53,8 @@ function criarClienteAnuncios({ http, getToken, esperar = (ms) => new Promise((r
     fichaDaCategoria: (conta, cat) => chamar(conta, 'GET', `/categories/${c(cat)}/attributes`),
     mudarTipo: (conta, id, tipo) => chamar(conta, 'POST', `/items/${c(id)}/listing_type`, { id: tipo }),
     criar: (conta, corpo) => chamar(conta, 'POST', '/items', corpo),
+    sugerirCategoria: (conta, t) => chamar(conta, 'GET', `/sites/MLB/domain_discovery/search?limit=4&q=${c(t)}`),
+    freteEstimado: (conta, { medidas, preco, tipo }) => chamar(conta, 'GET', `/users/${c(conta.ml_user_id)}/shipping_options/free?dimensions=${c(medidas)}&item_price=${c(preco)}&listing_type_id=${c(tipo)}&mode=me2&condition=new&free_shipping=true&verbose=true`),
     moderacao: (conta, id) => chamar(conta, 'GET', `/moderations/last_moderation/${c(id)}-ITM`),
     vendedor: (conta) => chamar(conta, 'GET', `/users/${c(conta.ml_user_id)}`),
     anunciosDoSku: async (conta, sku) => ((await chamar(conta, 'GET', `/users/${c(conta.ml_user_id)}/items/search?seller_sku=${c(sku)}&limit=100`)).results || []).map(String),
