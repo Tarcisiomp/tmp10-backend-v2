@@ -39,6 +39,7 @@ function instalarAnuncios({ router, base, responder, sb, http, getToken, mlPromo
   router.post(`${z}/categorias`, ...base, r(async (req) => { podeAlterar(req); return zero.categorias(req.empresaId, req.params.conta, req.body || {}) }))
   router.post(`${z}/preparar`, ...base, r(async (req) => { podeAlterar(req); return zero.preparar(req.empresaId, req.params.conta, (req.body || {}).anuncio) }))
   router.post(`${z}/criar`, ...base, r(async (req) => { podeAlterar(req); return zero.criar(req.empresaId, req.usuario, req.params.conta, req.body || {}) }))
+  router.post(`${z}/ligar-estoque`, ...base, r(async (req) => { podeAlterar(req); return zero.ligarEstoque(req.empresaId, req.usuario, req.params.conta, (req.body || {}).itens) }))
   return s
 }
 module.exports = { instalarAnuncios }

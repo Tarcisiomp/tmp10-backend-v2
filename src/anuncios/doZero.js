@@ -15,6 +15,7 @@ const TRAVADOS = /^(SELLER_SKU|COLOR|GTIN|EMPTY_GTIN_REASON|ITEM_CONDITION|LISTI
 const TIPOS = ['gold_special', 'gold_pro']
 
 function criarDoZero({ sb, ml, apoio, chaveTitulo, explicarErro, log = console.log, agora = () => Date.now(), esperar = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+  const skuDe = (i) => String(((i.attributes || []).find((a) => a.id === 'SELLER_SKU') || {}).value_name || i.seller_custom_field || '').trim()
   const { contaML, impostoDaEmpresa, tarifa, freteDaLoja } = apoio, iso = () => new Date(agora()).toISOString(), ocupadas = new Set()
 
   async function categorias(empresaId, contaId, { titulo, categoria } = {}) {
@@ -76,6 +77,21 @@ function criarDoZero({ sb, ml, apoio, chaveTitulo, explicarErro, log = console.l
     return { conta, corpos, titulo, descricao, fake, publico: { digital: crypto.createHash('sha256').update(JSON.stringify([conta.id, corpos, descricao])).digest('hex'), modelo: familia ? 'um anúncio por cor, agrupados' : 'um anúncio com variações', resumo: { conta: conta.nickname, titulo, preco: r2(preco), cores: faltam.map((o) => ({ cor: o.cor, sku: o.sku, estoque: o.estoque })) }, calculo: pior, avisos } }
   }
 
+  // liga o anúncio ao estoque do TMP10 (mesmo vínculo da importação de produtos): vendeu em uma conta, as outras acompanham
+  async function ligar(empresaId, conta, itemId) {
+    const i = await ml.item(conta, itemId); if (!i || String(i.seller_id || '') !== String(conta.ml_user_id || '')) throw erro(`${itemId} não é desta conta.`, 404)
+    const pares = (i.variations || []).length ? i.variations.map((v) => skuDe(v)) : [skuDe(i)]; if ((i.variations || []).length > 1) throw erro(`${itemId} tem variações: ligue pela tela Estoque → Variações.`, 409)
+    const sku = pares[0]; if (!sku) throw erro(`${itemId} está sem SKU.`, 409)
+    const { data: p, error } = await sb.from('products').select('sku').eq('empresa_id', empresaId).in('sku', [sku]); if (error) throw erro('Não consegui ler os produtos agora.', 500); if (!p || p.length !== 1) throw erro(`O SKU ${sku} não está cadastrado no TMP10.`, 409)
+    const r = await sb.from('product_ml_links').upsert({ empresa_id: empresaId, sku, account_nickname: conta.nickname, ml_item_id: String(i.id), ml_user_id: conta.ml_user_id, quantity: num(i.available_quantity) || 0, updated_at: iso() }, { onConflict: 'account_nickname,ml_item_id' }); if (r && r.error) throw erro('Não foi possível gravar a ligação com o estoque.', 500)
+    return { item: String(i.id), sku }
+  }
+  async function ligarEstoque(empresaId, usuario, contaId, itens) {
+    const conta = await contaML(empresaId, contaId), l = [...new Set((Array.isArray(itens) ? itens : []).map(String))]; if (!l.length || l.length > 50 || l.some((x) => !/^MLB\d{5,15}$/.test(x))) throw erro('Informe de 1 a 50 anúncios.')
+    const ligados = [], fora = []; for (const id of l) try { ligados.push(await ligar(empresaId, conta, id)) } catch (e) { fora.push({ item: id, motivo: e.message }) }
+    log(`[ANUNCIOS][auditoria] ${conta.nickname}: ${ligados.length} anúncio(s) ligado(s) ao estoque por ${usuario.id}`); return { ligados, fora }
+  }
+
   async function criar(empresaId, usuario, contaId, { anuncio, digital, confirmar } = {}) {
     if (confirmar !== true) throw erro('Confirme clicando em "Criar anúncio".'); if (ocupadas.has(contaId)) throw erro('Já existe uma criação em andamento nesta conta.', 409)
     ocupadas.add(contaId)
@@ -93,12 +109,13 @@ function criarDoZero({ sb, ml, apoio, chaveTitulo, explicarErro, log = console.l
         }
         r.item = String(novo.id); try { await ml.alterarDescricao(conta, r.item, false, descricao) } catch (e) { r.problemas.push(`descrição: ${explicarErro(e)}`) }
         try { const v = await ml.item(conta, r.item); Object.assign(r, { titulo: v.title, situacao: v.status, motivo_situacao: v.sub_status || [], preco: num(v.price), fotos: (v.pictures || []).length, variacoes: (v.variations || []).length, link: v.permalink || null }) } catch (e) { r.problemas.push('não consegui reler o anúncio') }
+        if (c.skus.length === 1) try { await ligar(empresaId, conta, r.item); r.estoque_ligado = true } catch (e) { r.problemas.push(`estoque não ligado: ${e.message}`) }
       }
       const ok = res.filter((r) => r.item).length; await sb.from('anuncios_alteracoes').update({ estado: !ok ? 'recusado' : ok < res.length || res.some((r) => r.problemas.length) ? 'parcial' : 'aplicado', resultado: { anuncios: res }, atualizado_em: iso() }).eq('id', reg)
       log(`[ANUNCIOS][auditoria] ${conta.nickname}: criado do zero "${p.titulo}" — ${ok} de ${res.length} por ${usuario.id}`)
       if (!ok) throw erro(`O Mercado Livre recusou: ${res[0].erro}`, 409, { anuncios: res }); return { anuncios: res }
     } finally { ocupadas.delete(contaId) }
   }
-  return { categorias, preparar: async (...a) => (await preparar(...a)).publico, criar }
+  return { categorias, preparar: async (...a) => (await preparar(...a)).publico, criar, ligarEstoque }
 }
 module.exports = { criarDoZero }
