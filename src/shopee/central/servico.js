@@ -120,6 +120,8 @@ function criarServicoShopee({ sb, shopee, estoque, liberada = () => true, http, 
     const conta = await contaDe(empresaId, contaId), ids = idsValidos(p.itens), modo = p.modo === 'pct' ? 'pct' : 'margem'
     const margem = num(p.margem) ?? 30, max = num(p.maximo) ?? 20, pct = num(p.desconto_pct), dias = num(p.dias) ?? 30
     if (modo === 'pct' && (!Number.isInteger(pct) || pct < 1 || pct > 70)) throw erro('Informe o desconto: um número inteiro de 1 a 70.')
+    const piso = p.margem_minima === undefined || p.margem_minima === null ? null : num(p.margem_minima)
+    if (p.margem_minima !== undefined && p.margem_minima !== null && (piso === null || piso < 1 || piso > margem)) throw erro('A margem mínima precisa ser de 1 até a margem desejada.')
     if (modo === 'margem' && (margem < 0 || margem > 90 || !Number.isInteger(max) || max < 5 || max > 70)) throw erro('Margem de 0 a 90 e desconto máximo de 5 a 70.')
     if (!Number.isInteger(dias) || dias < 1 || dias > 179) throw erro('A promoção pode durar de 1 a 179 dias.')
     const [itens, b, promos] = await Promise.all([lerItens(conta, ids), base(empresaId, conta), promosDaLoja(conta)]), linhas = []
@@ -130,9 +132,11 @@ function criarServicoShopee({ sb, shopee, estoque, liberada = () => true, http, 
       if (i.situacao !== 'NORMAL') { l.motivo = 'o anúncio está pausado'; continue }
       if (!(m.preco > 0)) { l.motivo = 'sem preço na Shopee'; continue }
       if (c.custo === null) { l.motivo = 'sem custo cadastrado'; continue }
+      if (pr && p.so_sem_promocao === true) { const k = conta1(b, pr.preco, c.custo); Object.assign(l, { situacao: 'tem_promocao', promo: pr, preco: pr.preco, lucro: k.lucro, margem: k.margem, motivo: 'já está em promoção' }); continue }
       const d = { imposto: b.imposto, extra: b.extra, custo: c.custo }
-      const r = modo === 'pct' ? { desconto: pct, preco: precoComDesconto(m.preco, pct) } : descontoParaMargem({ ...d, preco: m.preco, margem, max })
-      if (!r) { const k = conta1(b, m.preco, c.custo); l.motivo = `não sobra ${margem}% nem com 5% de desconto (no preço cheio sobra ${k.margem}%)`; l.margem = k.margem; continue }
+      let r = modo === 'pct' ? { desconto: pct, preco: precoComDesconto(m.preco, pct) } : descontoParaMargem({ ...d, preco: m.preco, margem, max })
+      if (!r && piso !== null) r = descontoParaMargem({ ...d, preco: m.preco, margem: piso, max })
+      if (!r) { const k = conta1(b, m.preco, c.custo); l.motivo = `não sobra ${piso ?? margem}% nem com 5% de desconto (no preço cheio sobra ${k.margem}%)`; l.margem = k.margem; continue }
       const k = conta1(b, r.preco, c.custo); Object.assign(l, { desconto: r.desconto, preco: r.preco, lucro: k.lucro, margem: k.margem })
       if (!(k.lucro > 0)) { l.motivo = `daria prejuízo de R$ ${Math.abs(k.lucro).toFixed(2)}`; continue }
       if (pr) { l.promo = pr; if (igual(pr.preco, r.preco)) { l.situacao = 'ja_esta'; continue } l.situacao = 'trocar'; continue }
@@ -182,6 +186,50 @@ function criarServicoShopee({ sb, shopee, estoque, liberada = () => true, http, 
         await fechar(f.length ? 'parcial' : 'aplicado', { falhas: f }); if (memoria.get(conta.id)) await reler(conta, alvo ? [String(p.item_id)] : [], true); if (f.length) throw erro(f[0].motivo, 409); return { feito: true }
       } catch (e) { if (!e.status || e.status !== 409) await fechar('recusado', { mensagem: e.message }); throw e.status ? e : erro(e.message, 409) }
     })
+  }
+
+  // ── PROMOÇÃO AUTOMÁTICA (SQL 61) ── todo dia: anúncio ativo SEM promoção recebe o maior desconto (5% a máximo) que ainda deixa a margem
+  // desejada (30%); se não der, a margem mínima (20%); se nem assim, fica de fora e aparece na lista. Nunca mexe em promoção que já existe.
+  const PADRAO_AUTO = { ligado: false, margem: 30, margem_minima: 20, maximo: 20, dias: 30 }, rodando = new Map()
+  const semTabela = (e) => (/shopee_promo_auto/.test(String(e.message)) && /exist|find|schema/i.test(String(e.message)) ? erro('Falta rodar o SQL 61 no Supabase para usar a promoção automática.', 503) : erro('Não consegui ler a promoção automática agora.', 500))
+  async function autoLer(empresaId, contaId) {
+    const conta = await contaDe(empresaId, contaId), { data, error } = await sb.from('shopee_promo_auto').select('*').eq('empresa_id', empresaId).eq('conta_id', conta.id).maybeSingle(); if (error) throw semTabela(error)
+    const c = data || PADRAO_AUTO; return { ligado: c.ligado === true, margem: num(c.margem), margem_minima: num(c.margem_minima), maximo: num(c.maximo), dias: num(c.dias), ultima_rodada: c.ultima_rodada || null, resumo: c.resumo || null, em_andamento: rodando.has(conta.id) }
+  }
+  async function autoSalvar(empresaId, usuario, contaId, p) {
+    const conta = await contaDe(empresaId, contaId), a = await autoLer(empresaId, contaId), n = { ligado: p.ligado === undefined ? a.ligado : p.ligado === true, margem: num(p.margem ?? a.margem), margem_minima: num(p.margem_minima ?? a.margem_minima), maximo: num(p.maximo ?? a.maximo), dias: num(p.dias ?? a.dias) }
+    if (!(n.margem >= 5 && n.margem <= 60) || !(n.margem_minima >= 5 && n.margem_minima <= n.margem)) throw erro('A margem desejada vai de 5 a 60, e a mínima, de 5 até a desejada.')
+    if (!Number.isInteger(n.maximo) || n.maximo < 5 || n.maximo > 50 || !Number.isInteger(n.dias) || n.dias < 2 || n.dias > 179) throw erro('Desconto máximo de 5 a 50 e duração de 2 a 179 dias.')
+    const { error } = await sb.from('shopee_promo_auto').upsert({ empresa_id: empresaId, conta_id: conta.id, ...n, usuario_id: usuario.id, atualizado_em: iso() }, { onConflict: 'conta_id' }); if (error) throw semTabela(error)
+    log(`[SHOPEE-CENTRAL][auditoria] promoção automática ${n.ligado ? 'LIGADA' : 'desligada'} em ${conta.nickname} por ${usuario.id}`); return autoLer(empresaId, contaId)
+  }
+  async function autoRodada(empresaId, contaId, usuario, signal) {
+    const conta = await contaDe(empresaId, contaId), cfg = await autoLer(empresaId, contaId); if (rodando.has(conta.id)) throw erro('Já existe uma conferência em andamento nesta loja.', 409)
+    rodando.set(conta.id, true); const s = { anuncios: 0, entraram: 0, com_desejada: 0, com_minima: 0, ja_tinham: 0, sem_margem: 0, sem_custo: 0, prejuizo: 0, recusados: 0, erros: 0, lista: [] }
+    const gravar = (erroMsg) => sb.from('shopee_promo_auto').update({ ultima_rodada: iso(), resumo: { ...s, lista: s.lista.slice(0, 300), ...(erroMsg ? { erro: erroMsg } : {}) } }).eq('empresa_id', empresaId).eq('conta_id', conta.id)
+    try {
+      const ids = await api.idsDaLoja(conta, 'NORMAL'); s.anuncios = ids.length; let promo = null
+      for (const l of api.lotes(ids, MAX)) {
+        if (signal && signal.aborted) throw erro('a conferência passou do tempo e parou')
+        const p = { itens: l, modo: 'margem', margem: cfg.margem, margem_minima: cfg.margem_minima, maximo: cfg.maximo, dias: cfg.dias, so_sem_promocao: true, nome: `Auto TMP10 ${new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' }).format(new Date(agora()))}` }
+        try {
+          const c = await promoConferir(empresaId, contaId, p); let linhas = c.linhas
+          if (linhas.some((x) => x.situacao === 'entrar')) { const r = await promoAplicar(empresaId, usuario, contaId, { ...p, promocao_id: promo, confirmar: true, digital: c.digital }); linhas = r.linhas; promo = r.promocao_id || promo }
+          for (const x of linhas) {
+            const nota = (motivo) => s.lista.push({ item_id: x.item_id, titulo: String(x.titulo || '').slice(0, 80), nome: x.nome, sku: x.sku, margem: x.margem ?? null, motivo })
+            if (x.lucro !== undefined && x.lucro !== null && x.lucro < 0) { s.prejuizo++; nota('vendendo com prejuízo na promoção atual') }
+            if (x.situacao === 'entrou') { s.entraram++; x.margem >= cfg.margem ? s.com_desejada++ : s.com_minima++ } else if (x.situacao === 'tem_promocao') s.ja_tinham++
+            else if (x.situacao === 'nao_entra') { if (/sem custo/.test(x.motivo)) { s.sem_custo++; nota('sem custo cadastrado') } else { s.sem_margem++; nota(x.motivo) } } else { s.recusados++; nota(x.motivo || x.situacao) }
+          }
+        } catch (e) { s.erros += l.length; log(`[SHOPEE-CENTRAL] promoção automática ${conta.nickname}: lote não feito — ${e.message}`); s.lista.push({ titulo: `${l.length} anúncios não conferidos`, motivo: String(e.message).slice(0, 200) }) }
+      }
+      await gravar(); log(`[SHOPEE-CENTRAL] promoção automática ${conta.nickname}: ${s.entraram} entraram, ${s.ja_tinham} já tinham, ${s.sem_margem} sem margem, ${s.erros} não conferidos`); return s
+    } catch (e) { await gravar(String(e.message).slice(0, 200)); throw e } finally { rodando.delete(conta.id) }
+  }
+  async function autoIniciar(empresaId, usuario, contaId) { const a = await autoLer(empresaId, contaId); if (a.em_andamento) throw erro('Já existe uma conferência em andamento nesta loja.', 409); if (!a.ligado) throw erro('Ligue a promoção automática nesta loja primeiro.', 409); autoRodada(empresaId, contaId, usuario).catch((e) => log(`[SHOPEE-CENTRAL] promoção automática: ${e.message}`)); return { iniciado: true } }
+  async function autoTodas({ signal } = {}) {
+    const { data, error } = await sb.from('shopee_promo_auto').select('empresa_id, conta_id').eq('ligado', true); if (error) { log(`[SHOPEE-CENTRAL] promoção automática: ${error.message}`); return }
+    for (const c of data || []) { if (signal && signal.aborted) return; try { await autoRodada(c.empresa_id, c.conta_id, { id: null }, signal) } catch (e) { log(`[SHOPEE-CENTRAL] promoção automática ${c.conta_id}: ${e.message}`) } }
   }
 
   // ── PREÇO ──
@@ -405,6 +453,6 @@ function criarServicoShopee({ sb, shopee, estoque, liberada = () => true, http, 
   async function promoItens(empresaId, contaId, id) { const conta = await contaDe(empresaId, contaId); if (!/^\d{1,20}$/.test(String(id))) throw erro('Promoção inválida.'); return { itens: await api.itensDoDesconto(conta, id) } }
   async function historico(empresaId, contaId) { const conta = await contaDe(empresaId, contaId); return { historico: await q(sb.from('shopee_alteracoes').select('id, tipo, item_id, resumo, estado, resultado, criado_em').eq('empresa_id', empresaId).eq('conta_id', conta.id).order('criado_em', { ascending: false }).limit(60), 'o histórico') } }
 
-  return { contas, lista, atualizar, abrir, promoConferir, promoAplicar, promoTirar, promoItens, precoConferir, precoAplicar, editarConferir, editarAplicar, categorias, novoConferir, novoCriar, vincular, enviarFoto, historico, _memoria: memoria }
+  return { contas, lista, atualizar, abrir, promoConferir, promoAplicar, promoTirar, promoItens, autoLer, autoSalvar, autoIniciar, autoRodada, autoTodas, precoConferir, precoAplicar, editarConferir, editarAplicar, categorias, novoConferir, novoCriar, vincular, enviarFoto, historico, _memoria: memoria }
 }
 module.exports = { criarServicoShopee, hostDaShopee }

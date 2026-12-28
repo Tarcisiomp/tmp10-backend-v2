@@ -34,7 +34,7 @@ ${ligada ? '' : '<section><div class="aviso">A Central Shopee está <b>desligada
 <div id="resumo" class="linha"></div>
 <div class="tabela"><table><thead><tr><th class="c"><input type="checkbox" id="todos" aria-label="Selecionar a página"></th><th class="t">Anúncio</th><th>Preço cheio</th><th>Vende por</th><th>Custo</th><th>Taxa Shopee</th><th>Lucro</th><th>Livre</th><th>Estoque Shopee</th><th>Estoque TMP10</th><th></th></tr></thead><tbody id="lista"></tbody></table></div>
 <div class="linha"><button class="sec" id="ant">‹ Anterior</button><span id="pag" class="muted"></span><button class="sec" id="prox">Próxima ›</button></div></section>
-<section id="pP" class="oculto"><h2>Promoções da loja (descontos)</h2><div id="promos"></div></section>
+<section id="pP" class="oculto"><h2>Promoção automática</h2><div id="auto"></div><h2 style="margin-top:16px">Promoções da loja (descontos)</h2><div id="promos"></div></section>
 <section id="pH" class="oculto"><h2>O que foi enviado à Shopee</h2><div id="hist" class="tabela"></div></section>
 </div></main>
 <div id="barra" class="oculto"><b><span id="nSel">0</span> selecionado(s)</b><button class="sec" id="selFiltro">Selecionar todos do filtro</button><button class="sec" id="selLimpa">Limpar</button><button id="bPromo">Colocar promoção</button><button id="bPreco">Ajustar preço</button><button class="sec" id="bVinc">Ligar estoque ao TMP10</button></div>

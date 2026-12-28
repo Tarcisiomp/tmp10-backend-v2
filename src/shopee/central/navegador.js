@@ -34,7 +34,7 @@
     }).catch(function (e) { $('entrando').textContent = e.message })
   }
   $('loja').onchange = trocar
-  function trocar() { loja = $('loja').value; sel.clear(); pg = 1; dados = { itens: [], promocoes: [] }; desenhar(); carregar(true) }
+  function trocar() { loja = $('loja').value; sel.clear(); pg = 1; dados = { itens: [], promocoes: [] }; desenhar(); carregar(true); if (!$('pP').classList.contains('oculto')) automatica() }
   function carregar(primeira) {
     clearTimeout(timer); var minha = loja
     return pedir('GET', L('/anuncios')).then(function (j) {
@@ -48,8 +48,25 @@
   }
   $('bAt').onclick = function () { pedir('POST', L('/atualizar')).then(function () { $('bAt').disabled = true; carregar() }).catch(function (e) { msg(e.message) }) }
 
+  // ── promoção automática: todo dia, só anúncio sem promoção ──
+  function automatica(avisar) {
+    var d = $('auto'), minha = loja
+    pedir('GET', L('/promocao-automatica')).then(function (c) {
+      if (minha !== loja) return; d.textContent = ''
+      el('p', 'Todo dia às 3h, o anúncio ativo sem promoção recebe o maior desconto que ainda deixa a margem desejada. Se não der, usa a margem mínima. Se nem assim, fica de fora e aparece aqui. Nunca vende com prejuízo e não mexe em promoção que já existe.', 'muted', d)
+      var l = el('div', null, 'linha', d), campos = {}
+      ;[['margem', 'Margem desejada %', 5, 60], ['margem_minima', 'Margem mínima %', 5, 60], ['maximo', 'Desconto máximo %', 5, 50], ['dias', 'Dias', 2, 179]].forEach(function (x) { var r = el('label', x[1] + ' ', null, l), i = el('input', null, null, r); i.type = 'number'; i.min = x[2]; i.max = x[3]; i.value = c[x[0]]; i.disabled = !admin; campos[x[0]] = i })
+      function salvar(ligado) { var b = { ligado: ligado }; Object.keys(campos).forEach(function (k) { b[k] = Number(campos[k].value) }); return pedir('PUT', L('/promocao-automatica'), b).then(function () { msg(ligado ? 'Promoção automática ligada.' : 'Promoção automática desligada.', true); automatica() }).catch(function (e) { msg(e.message) }) }
+      if (admin) { bt(c.ligado ? 'Salvar regra' : 'Ligar todo dia', function () { salvar(true) }, null, l); if (c.ligado) { bt('Desligar', function () { salvar(false) }, 'sec', l); var ro = bt(c.em_andamento ? 'Conferindo…' : 'Conferir e colocar agora', function () { ro.disabled = true; pedir('POST', L('/promocao-automatica/rodar'), {}).then(function () { msg('Conferindo a loja. Leva alguns minutos.', true); setTimeout(function () { automatica(true) }, 4000) }).catch(function (e) { ro.disabled = false; msg(e.message) }) }, 'sec', l); ro.disabled = c.em_andamento } }
+      el('span', c.ligado ? (c.agendado ? 'LIGADA' : 'ligada, mas o agendador do servidor está desligado') : 'desligada', 'tag ' + (c.ligado && c.agendado ? 'v' : 'a'), l)
+      var s = c.resumo; if (s) { el('p', 'Última conferência: ' + new Date(c.ultima_rodada).toLocaleString('pt-BR') + ' · ' + s.entraram + ' opções entraram (' + s.com_desejada + ' na margem desejada, ' + s.com_minima + ' na mínima) · ' + s.ja_tinham + ' já tinham · ' + s.sem_margem + ' sem margem · ' + s.sem_custo + ' sem custo · ' + s.recusados + ' recusadas pela Shopee' + (s.prejuizo ? ' · ' + s.prejuizo + ' COM PREJUÍZO' : '') + (s.erro ? ' · parou: ' + s.erro : ''), null, d)
+        if (s.lista && s.lista.length) { var de = el('details', null, null, d); el('summary', 'Ver o que ficou de fora (' + s.lista.length + ')', null, de); s.lista.forEach(function (x) { el('div', (x.sku ? x.sku + ' · ' : '') + x.titulo + (x.nome ? ' · ' + x.nome : '') + ' — ' + x.motivo, 'muted', de) }) } }
+      if (c.em_andamento) setTimeout(function () { if (minha === loja && !$('pP').classList.contains('oculto')) automatica(true) }, 6000); else if (avisar) { msg('Conferência terminada.', true); carregar() }
+    }).catch(function (e) { d.textContent = ''; el('p', e.message, 'aviso', d) })
+  }
+
   // ── abas ──
-  ;['A', 'P', 'H'].forEach(function (a) { $('aba' + a).onclick = function () { ['A', 'P', 'H'].forEach(function (x) { $('aba' + x).classList.toggle('on', x === a); $('p' + x).classList.toggle('oculto', x !== a) }); if (a === 'H') historico(); barra() } })
+  ;['A', 'P', 'H'].forEach(function (a) { $('aba' + a).onclick = function () { ['A', 'P', 'H'].forEach(function (x) { $('aba' + x).classList.toggle('on', x === a); $('p' + x).classList.toggle('oculto', x !== a) }); if (a === 'H') historico(); if (a === 'P') automatica(); barra() } })
 
   // ── lista ──
   var TESTE = { prejuizo: function (m) { return m.lucro !== null && m.lucro < 0 }, baixa: function (m) { return m.margem !== null && m.margem < 30 }, boa: function (m) { return m.margem !== null && m.margem >= 30 }, semcusto: function (m) { return m.custo === null }, sempromo: function (m) { return !m.promo }, promo: function (m) { return !!m.promo }, semvinculo: function (m) { return m.vinculo !== 'sim' }, semestoque: function (m) { return !(m.estoque > 0) } }

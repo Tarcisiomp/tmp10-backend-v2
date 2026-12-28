@@ -10,10 +10,11 @@ const { criarServicoShopee } = require('./servico')
 const { pagina } = require('./pagina')
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-function criarRotasShopeeCentral({ sb, env = process.env, shopee, estoque, liberada, http, log = console.log, agora, esperar }) {
+function criarRotasShopeeCentral({ sb, env = process.env, shopee, estoque, liberada, http, log = console.log, agora, esperar, cron, rotinas }) {
   const router = express.Router(), ligada = String(env.SHOPEE_CENTRAL_HABILITADO || '1') !== '0'
   const piloto = String(env.COMANDOS_EMPRESAS_PILOTO || '').split(',').map((s) => s.trim().toLowerCase()).filter((s) => UUID.test(s))
   const s = criarServicoShopee({ sb, shopee, estoque, liberada, http, log, ...(agora ? { agora } : {}), ...(esperar ? { esperar } : {}) })
+  const autoLigado = !!cron && ligada && String(env.SHOPEE_PROMO_AUTO || '1') !== '0'
   const nao = (res, st, m) => res.status(st).json({ ok: false, error: m })
   router.get('/shopee-central', (req, res) => { res.set('Cache-Control', 'no-store'); res.type('html').send(pagina({ ligada })) })
   router.get('/shopee-central/tela.js', (req, res) => { res.set('Cache-Control', 'no-cache'); res.type('application/javascript'); res.sendFile(path.join(__dirname, 'navegador.js')) })
@@ -37,6 +38,9 @@ function criarRotasShopeeCentral({ sb, env = process.env, shopee, estoque, liber
   router.post(`${c}/promocao/conferir`, ...guarda, r((q) => s.promoConferir(...v(q), b(q))))
   router.post(`${c}/promocao/aplicar`, ...guarda, admin, r((q) => s.promoAplicar(...u(q), b(q))))
   router.post(`${c}/promocao/tirar`, ...guarda, admin, r((q) => s.promoTirar(...u(q), b(q))))
+  router.get(`${c}/promocao-automatica`, ...guarda, r(async (q) => ({ ...(await s.autoLer(...v(q))), agendado: autoLigado })))
+  router.put(`${c}/promocao-automatica`, ...guarda, admin, r((q) => s.autoSalvar(...u(q), b(q))))
+  router.post(`${c}/promocao-automatica/rodar`, ...guarda, admin, r((q) => s.autoIniciar(...u(q))))
   router.get(`${c}/promocao/:id`, ...guarda, r((q) => s.promoItens(...v(q), q.params.id)))
   router.post(`${c}/preco/conferir`, ...guarda, r((q) => s.precoConferir(...v(q), b(q))))
   router.post(`${c}/preco/aplicar`, ...guarda, admin, r((q) => s.precoAplicar(...u(q), b(q))))
@@ -46,6 +50,8 @@ function criarRotasShopeeCentral({ sb, env = process.env, shopee, estoque, liber
   router.post(`${c}/vincular`, ...guarda, admin, r((q) => s.vincular(...u(q), b(q))))
   router.post(`${c}/foto`, ...guarda, admin, express.raw({ type: ['image/jpeg', 'image/png'], limit: '10mb' }), r((q) => s.enviarFoto(...v(q), q.body)))
   router.get(`${c}/historico`, ...guarda, r((q) => s.historico(...v(q))))
+  // Todo dia às 3h (Brasília), só nas lojas ligadas na tela. SHOPEE_PROMO_AUTO=0 desliga; SHOPEE_PROMO_AUTO_HORARIO muda o horário (cron).
+  if (autoLigado) { const h = String(env.SHOPEE_PROMO_AUTO_HORARIO || '0 3 * * *').trim(), t = (o) => s.autoTodas({ signal: o && o.signal }); cron.schedule(h, rotinas && rotinas.agendada ? rotinas.agendada('shopee-promo-auto', t, { limiteMs: 90 * 60 * 1000 }) : () => t().catch((e) => log(`[SHOPEE-CENTRAL] ${e.message}`)), { timezone: 'America/Sao_Paulo' }) }
   return Object.assign(router, { servico: s })
 }
 module.exports = { criarRotasShopeeCentral }
