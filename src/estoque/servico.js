@@ -57,10 +57,16 @@ const { criarComposicao } = require('./composicao')
 const { criarGestaoComposicao } = require('./gestaoComposicao')
 const inteiro = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Math.trunc(Number(v)))
 
+// lista de SKUs: igual, ou começo do SKU quando termina com "*" (o começo precisa ter 4 letras ou mais: "*" sozinho nunca libera tudo)
+const skuNaLista = (lista, sku) => lista.some((p) => (p.endsWith('*') ? p.length > 4 && String(sku).startsWith(p.slice(0, -1)) : String(sku) === p))
+
 function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitado = () => false, permitirSandbox = false,
   // 08/12/2026: a Shopee só recebe envio REAL com ESTOQUE_SHOPEE_ENVIO_HABILITADO=1 (liga depois que o app for aprovado e as
   // credenciais de produção estiverem no Railway). Desligada: os anúncios da Shopee ficam em SIMULAÇÃO, mesmo no modo ATIVO.
   envioShopeeHabilitado = () => process.env.ESTOQUE_SHOPEE_ENVIO_HABILITADO === '1',
+  // 28/12/2026: com a chave geral DESLIGADA, só estes SKUs têm envio real à Shopee (lista por vírgula; "*" no fim = começa com).
+  // Começou pela bolsa de praia, que tem 1 peça por cor em várias contas. ESTOQUE_SHOPEE_SOMENTE=nenhum desliga.
+  shopeeSomente = () => String(process.env.ESTOQUE_SHOPEE_SOMENTE || 'BOLSA-PRAIA-*').split(',').map((x) => x.trim()).filter(Boolean),
   opcoesSincronizacaoTotal = null,   // só testes (tempo de pausa/espera)
   agendar = true, esperaEntreEnviosMs = 300, limiteAjusteMassa = 999 }) {
   const dormir = (ms) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve())
@@ -367,9 +373,10 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
     return !!(u && u.usuario_id && ORIGENS_DEFINIDAS_POR_PESSOA.includes(u.origem))
   }
 
+  const shopeeLiberadaPara = (sku) => envioShopeeHabilitado() || skuNaLista(shopeeSomente(), sku)
   function decidirEnvio(cfg, sku, { agrupado = false, destino = null } = {}) {
     if (!envioHabilitado()) return { real: false, motivo: 'envio desligado no servidor (ESTOQUE_ENVIO_HABILITADO≠1)' }
-    if (destino === 'shopee' && !envioShopeeHabilitado()) return { real: false, motivo: 'Shopee aguardando liberação (ESTOQUE_SHOPEE_ENVIO_HABILITADO≠1)' }
+    if (destino === 'shopee' && (agrupado ? !envioShopeeHabilitado() : !shopeeLiberadaPara(sku))) return { real: false, motivo: 'Shopee aguardando liberação (ESTOQUE_SHOPEE_ENVIO_HABILITADO≠1)' }
     if (cfg.modo === 'ativo') return { real: true, motivo: 'modo ativo' }
     if (cfg.modo === 'piloto' && agrupado) return { real: false, motivo: 'anúncio agrupado — em PILOTO só o anúncio com o próprio SKU do piloto recebe envio real' }
     if (cfg.modo === 'piloto') return (cfg.skus_piloto || []).includes(sku) ? { real: true, motivo: 'SKU no piloto' } : { real: false, motivo: 'SKU fora do piloto' }
@@ -1237,4 +1244,4 @@ function criarServicoEstoque({ sb, ml, shopee, log = console.log, envioHabilitad
     movimentosDoSku, sincronizacaoDoProduto, liberarPausa, agendarProcessamento }
 }
 
-module.exports = { criarServicoEstoque, ESPERAS, MAX_TENTATIVAS, LIMITE_LOOP }
+module.exports = { skuNaLista, criarServicoEstoque, ESPERAS, MAX_TENTATIVAS, LIMITE_LOOP }
