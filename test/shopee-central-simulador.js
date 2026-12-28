@@ -2,15 +2,16 @@
 const EMP = '11111111-1111-4111-8111-111111111111', C1 = '22222222-2222-4222-8222-222222222222', C2 = '33333333-3333-4333-8333-333333333333'
 function banco() {
   const venda = (n, nick, preco, extra) => ({ id: n, empresa_id: EMP, platform: 'shopee', account_nickname: nick, created_at: new Date().toISOString(), total_amount: preco, sale_fee: Math.round((preco * (20 + extra) / 100 + 4.5) * 100) / 100, items: [{ qty: 1, sku: 'x' }] })
-  const db = { empresas: [{ id: EMP, status: 'ativo' }], users: [{ id: 'u1', auth_id: 'a1', active: true, empresa_id: EMP, role: 'admin', is_vendedor_externo: false }], config_financeiro: [{ empresa_id: EMP, imposto_global: 17 }], shopee_alteracoes: [], product_shopee_links: [{ empresa_id: EMP, sku: 'LIGADO', shop_id: '900', item_id: 1001, model_id: null }],
+  const db = { empresas: [{ id: EMP, status: 'ativo' }], users: [{ id: 'u1', auth_id: 'a1', active: true, empresa_id: EMP, role: 'admin', is_vendedor_externo: false }], config_financeiro: [{ empresa_id: EMP, imposto_global: 17 }], shopee_alteracoes: [], shopee_promo_auto: [], product_shopee_links: [{ empresa_id: EMP, sku: 'LIGADO', shop_id: '900', item_id: 1001, model_id: null }],
     ml_accounts: [{ id: C1, nickname: 'Loja A', platform: 'shopee', ml_user_id: '900', active: true, empresa_id: EMP }, { id: C2, nickname: 'Loja B', platform: 'shopee', ml_user_id: '901', active: true, empresa_id: EMP }],
     products: [['LIGADO', 5, 50], ['02-PRETA-10CM', 4, 844], ['TELA-15', 2, 100], ['CARO', 30, 10], ['KIT-20', 40, 99]].map(([sku, c, e]) => ({ empresa_id: EMP, sku, custo_produto: c, custo_embalagem: 0.3, estoque_atual: e })), ml_orders: [...Array(20)].map((_, i) => venda(i, 'Loja A', 15.99 + i, 0)).concat([...Array(20)].map((_, i) => venda(100 + i, 'Loja B', 15.99 + i, 5))) }
   let n = 0
   const sb = { auth: { getUser: async (t) => (t === 'sessao' ? { data: { user: { id: 'a1' } } } : { error: {} }) }, falhar: null, from: (t) => {
     let l = db[t] || (db[t] = []), modo = 'ler', val = null, um = false, ran = null, lim = null; const fs = []
-    const b = { select: () => b, eq: (k, v) => { fs.push((x) => String(x[k]) === String(v)); return b }, gte: () => b, order: () => b, limit: (x) => { lim = x; return b }, range: (a, z) => { ran = [a, z]; return b }, maybeSingle: () => { um = true; return b }, insert: (v) => { modo = 'inserir'; val = v; return b }, update: (v) => { modo = 'mudar'; val = v; return b },
+    const b = { select: () => b, eq: (k, v) => { fs.push((x) => String(x[k]) === String(v)); return b }, gte: () => b, order: () => b, limit: (x) => { lim = x; return b }, range: (a, z) => { ran = [a, z]; return b }, maybeSingle: () => { um = true; return b }, insert: (v) => { modo = 'inserir'; val = v; return b }, upsert: (v) => { modo = 'juntar'; val = v; return b }, update: (v) => { modo = 'mudar'; val = v; return b },
       then: (ok, ko) => Promise.resolve().then(() => { if (sb.falhar === t) return { data: null, error: { message: `relation ${t} does not exist` } }
         if (modo === 'inserir') { const x = { id: 'id' + ++n, criado_em: new Date().toISOString(), ...val }; l.push(x); return { data: [x], error: null } }
+        if (modo === 'juntar') { const x = l.find((y) => y.conta_id === val.conta_id); x ? Object.assign(x, val) : l.push({ ...val }); return { data: null, error: null } }
         let r = l.filter((x) => fs.every((f) => f(x))); if (modo === 'mudar') { r.forEach((x) => Object.assign(x, val)); return { data: r, error: null } }
         if (ran) r = r.slice(ran[0], ran[1] + 1); if (lim) r = r.slice(0, lim); return { data: um ? r[0] || null : r, error: null } }).then(ok, ko) }
     return b } }

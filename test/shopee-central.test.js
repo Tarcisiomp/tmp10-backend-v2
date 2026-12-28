@@ -115,3 +115,17 @@ test('criar do zero: categoria, ficha, pacote e fotos por opção; envio e fisca
   const um = an(zero({ opcoes: [{ nome: '', sku: 'KIT-20', preco: 120, estoque: 9, ...pac }] }), { titulo: 'Kit Vinte Telas Para Ralo' }), d = await s.novoConferir(EMP, C1, { anuncio: um }), q = await s.novoCriar(EMP, U, C1, { anuncio: um, digital: d.digital, confirmar: true })
   assert.equal(sh.lojas[900].itens.find((x) => String(x.item_id) === q.novo_item).item_sku, 'KIT-20')
 })
+test('promoção automática: 30% quando dá, senão 20%, senão fica de fora; não mexe em quem já tem e só roda ligada', async () => {
+  const { s, sh, db, env } = await montar(); let a = await s.autoLer(EMP, C1); assert.deepEqual([a.ligado, a.margem, a.margem_minima], [false, 30, 20]); await assert.rejects(s.autoIniciar(EMP, U, C1), /Ligue/)
+  await s.autoTodas(); assert.equal(sh.lojas[900].descontos.length, 0)
+  await s.autoSalvar(EMP, U, C1, { ligado: true }); await assert.rejects(s.autoSalvar(EMP, U, C1, { margem_minima: 40 }), /mínima/)
+  // KIT-20 custa 40,30: a R$ 105 sobra ~25% no cheio → só entra pela margem mínima
+  sh.lojas[900].itens.push({ ...sh.lojas[900].itens[0], item_id: 1005, item_name: 'Kit Vinte Peças Para Casa', item_sku: 'KIT-20', price: 0, est: 5 }); const kit = sh.lojas[900].itens.at(-1); const { calcular: k } = require('../src/shopee/central/calculo'); kit.price = [...Array(400)].map((_, i) => 110 + i).find((p) => { const m = k({ preco: p, custo: 40.3, imposto: 17 }).margem; return m >= 25 && m < 29 })
+  await s.autoTodas(); const d = sh.lojas[900].descontos; assert.equal(d.length, 1); const por = new Map(d[0].itens.map((x) => [`${x.item_id}:${x.model_id}`, x.preco]))
+  assert.ok(!por.has('1003:0') && !por.has('1004:0')); for (const [id, custo, cheio, piso] of [['1001:0', 5.3, 39.9, 30], ['1005:0', 40.3, kit.price, 20]]) { const m = k({ preco: por.get(id), custo, imposto: 17 }).margem; assert.ok(m >= piso && por.get(id) <= cheio * 0.951, `${id} ${m}`) }
+  a = await s.autoLer(EMP, C1); assert.equal(a.resumo.sem_custo, 1); assert.ok(a.resumo.com_minima >= 1 && a.resumo.com_desejada >= 1 && a.resumo.sem_margem >= 1); assert.ok(a.ultima_rodada)
+  const antes = JSON.stringify(d), n = env('discount/add_discount_item').length + env('discount/update_discount_item').length; await s.autoTodas(); assert.equal(env('discount/add_discount_item').length + env('discount/update_discount_item').length, n); assert.equal(JSON.stringify(sh.lojas[900].descontos), antes)
+  assert.equal((await s.autoLer(EMP, C1)).resumo.ja_tinham, d[0].itens.length); assert.equal(sh.lojas[901].descontos.length, 0)
+  await s.autoSalvar(EMP, U, C1, { ligado: false }); sh.lojas[900].descontos.length = 0; await s.autoTodas(); assert.equal(sh.lojas[900].descontos.length, 0)
+  db.shopee_promo_auto[0].ligado = true; sh.falhar['discount/add_discount'] = 'limite'; await s.autoTodas(); assert.ok((await s.autoLer(EMP, C1)).resumo.recusados > 0)
+})

@@ -11,7 +11,7 @@ after(() => setTimeout(() => process.exit(0), 50))
 test('log diz desligada (Central e testemunha); nenhuma rotina extra (16 da Etapa 0 + 1 das devoluções do ML)', () => {
   assert.ok(registro.logs.some((l) => /\[CENTRAL\] desligada/.test(l)))
   assert.ok(registro.logs.some((l) => /\[TESTEMUNHA\] desligada/.test(l)))
-  assert.equal(registro.crons, 17) // + 1 (21/12/2026): devoluções do ML (src/financeiro/devolucoesML.js), 6h40 e 18h40
+  assert.equal(registro.crons, 18) // + 1 (21/12/2026): devoluções do ML (src/financeiro/devolucoesML.js), 6h40 e 18h40 + 1 (28/12/2026): promoção automática da Shopee, 3h, só nas lojas ligadas
 })
 
 test('todas as rotas /api/comandos respondem 503 "desligada" sem consultar o banco nem a sessão', async () => {
