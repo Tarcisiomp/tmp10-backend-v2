@@ -3207,7 +3207,7 @@ app.use(criarRotasPromocoes({ sb, env: process.env, http: axios, getToken, urlIt
 // (abre pelo botão "Shopee" da Central de Promoções). Mesmas empresas e papéis. Desligar: SHOPEE_CENTRAL_HABILITADO=0
 // Só envia depois de o administrador conferir e confirmar; tudo fica em shopee_alteracoes (SQL 60).
 const { criarRotasShopeeCentral } = require('./src/shopee/central/rotas')
-app.use(criarRotasShopeeCentral({ sb, env: process.env, shopee: shopeeCliente, estoque, liberada: shopeeLiberada, http: axios }))
+app.use(criarRotasShopeeCentral({ sb, env: process.env, shopee: shopeeCliente, estoque, liberada: shopeeLiberada, http: axios, cron, rotinas }))
 
 // ── CONTAS A PAGAR: leitura de fotos/PDFs de boletos e notas (src/financeiro/) — só LÊ e devolve a proposta;
 // a gravação é feita pelo ERP, depois da confirmação da pessoa, pela função do banco fin_cadastrar_compra (SQL 52).
