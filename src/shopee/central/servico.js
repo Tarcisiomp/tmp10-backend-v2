@@ -22,7 +22,7 @@ function criarServicoShopee({ sb, shopee, estoque, liberada = () => true, http, 
 
   async function contas(empresaId) {
     const l = await q(sb.from('ml_accounts').select('*').eq('empresa_id', empresaId).eq('active', true).eq('platform', 'shopee'), 'as lojas da Shopee')
-    return (l || []).map((c) => ({ id: c.id, apelido: c.nickname, loja: String(c.ml_user_id), liberada: !!liberada(c) }))
+    return (l || []).map((c) => ({ id: c.id, apelido: c.nickname, loja: String(c.ml_user_id), liberada: !!liberada(c) && /^\d+$/.test(String(c.ml_user_id)), conectada: /^\d+$/.test(String(c.ml_user_id)) })).sort((a, z) => Number(z.liberada) - Number(a.liberada))
   }
   async function contaDe(empresaId, id) {
     if (!/^[0-9a-f-]{36}$/i.test(String(id))) throw erro('Loja inválida.')

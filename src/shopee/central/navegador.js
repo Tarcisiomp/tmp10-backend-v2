@@ -25,7 +25,7 @@
     pedir('GET', '/lojas').then(function (j) {
       admin = j.pode_enviar; lojas = j.lojas; $('secEntrar').classList.add('oculto'); $('area').classList.remove('oculto')
       if (!lojas.length) return msg('Nenhuma loja da Shopee conectada nesta empresa.')
-      lojas.forEach(function (x) { var o = el('option', x.apelido + (x.liberada ? '' : ' (aplicativo desligado)'), null, $('loja')); o.value = x.id; o.disabled = !x.liberada })
+      lojas.forEach(function (x) { var o = el('option', x.apelido + (x.liberada ? '' : x.conectada ? ' (aplicativo desligado)' : ' (não conectada)'), null, $('loja')); o.value = x.id; o.disabled = !x.liberada })
       if (!j.estoque_ligado) { $('avisoEst').classList.remove('oculto'); $('avisoEst').textContent = 'O envio de estoque para a Shopee está DESLIGADO no servidor. Para ligar: Railway → Variables → ESTOQUE_SHOPEE_ENVIO_HABILITADO = 1.' }
       ;[].forEach.call(document.querySelectorAll('#bPromo,#bPreco,#bVinc'), function (b) { b.disabled = !admin })
       trocar()
@@ -102,7 +102,7 @@
   function tabelaPlano(c, linhas, de) {
     var h = {}; linhas.forEach(function (l) { h[l.situacao] = (h[l.situacao] || 0) + 1 }); var r = el('div', null, 'linha', c); Object.keys(h).forEach(function (k) { el('span', h[k] + ' ' + SIT[k][0], 'tag ' + SIT[k][1], r) })
     var d = el('div', null, 'tabela', c), t = el('table', null, null, d); d.style.maxHeight = '46vh'; var th = el('tr', null, null, el('thead', null, null, t)); [['Anúncio', 't'], [de === 'preco' ? 'Preço hoje' : 'Preço cheio'], [de === 'preco' ? 'Preço novo' : 'Na promoção'], ['Lucro'], ['Livre'], ['Resultado', 't']].forEach(function (x) { el('th', x[0], x[1], th) })
-    var tb = el('tbody', null, null, t); linhas.slice(0, 600).forEach(function (l) { var tr = el('tr', null, null, tb), a = el('td', l.titulo, 't', tr); el('div', [l.nome, l.sku].filter(Boolean).join(' · '), 'muted', a); el('td', brl(de === 'preco' ? l.antes : l.cheio), null, tr); el('td', l.preco ? brl(l.preco) + (l.desconto ? ' (−' + l.desconto + '%)' : '') : '—', null, tr); el('td', brl(l.lucro), cor(l.margem), tr); el('td', pct(l.margem), cor(l.margem), tr); var s = el('td', null, 't', tr); el('span', SIT[l.situacao][0], 'tag ' + SIT[l.situacao][1], s); if (l.motivo) el('div', l.motivo, 'muted', s) })
+    var tb = el('tbody', null, null, t); linhas.slice(0, 600).forEach(function (l) { var tr = el('tr', null, null, tb), a = el('td', l.titulo, 't', tr); el('div', [l.nome, l.sku].filter(Boolean).join(' · '), 'muted', a); var pc = el('td', brl(de === 'preco' ? l.antes : l.cheio), null, tr); if (l.promo && l.promo.preco) el('div', 'na promoção de hoje: ' + brl(l.promo.preco), 'muted', pc); var mostra = l.preco && l.situacao !== 'nao_muda'; el('td', mostra ? brl(l.preco) + (l.desconto ? ' (−' + l.desconto + '%)' : '') : '—', null, tr); el('td', l.situacao === 'nao_muda' ? '—' : brl(l.lucro), cor(l.margem), tr); var mg = l.situacao === 'nao_muda' ? l.margem_antes : l.margem; el('td', pct(mg), cor(mg), tr); var s = el('td', null, 't', tr); el('span', SIT[l.situacao][0], 'tag ' + SIT[l.situacao][1], s); if (l.motivo) el('div', l.motivo, 'muted', s) })
     if (linhas.length > 600) el('p', 'Mostrando 600 de ' + linhas.length + ' linhas.', 'muted', c)
   }
 
