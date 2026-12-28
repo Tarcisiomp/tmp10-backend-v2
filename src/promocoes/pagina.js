@@ -39,7 +39,7 @@ tr.alerta td{background:#fee2e2;color:#7f1d1d;text-align:left;white-space:normal
 .grade div{border:1px solid var(--b);border-radius:8px;padding:6px 8px}.grade b{display:block;font-size:16px}
 @media(max-width:700px){main{padding:8px}td.t{min-width:150px}}
 </style></head><body>
-<header><b>TMP10 · <span>Central de Promoções</span></b><span id="quem" class="muted" style="color:#cbd5e1"></span></header>
+<header><b>TMP10 · <span>Central de Promoções</span></b><button id="bShopee" style="background:#ee4d2d;font-weight:700">🟠 Shopee: anúncios, promoções e estoque</button><span id="quem" class="muted" style="color:#cbd5e1"></span></header>
 <script src="/promocoes/editor.js" defer></script>
 <main>
 <div id="msg"></div>
@@ -149,6 +149,10 @@ window.addEventListener('message',function(e){
   var d=e.data||{};if(d.tipo!=='tmp10-sessao'||typeof d.access_token!=='string'||d.access_token.length<20)return;
   if(entrou){token=d.access_token;return} // renovação da sessão (o ERP renova sozinho)
   entrarComToken(d.access_token)});
+// Central Shopee: página do MESMO servidor, aberta por este botão; recebe a sessão só da janela que a abriu e só desta origem
+var janShopee=null;$('bShopee').onclick=function(){janShopee=window.open('/shopee-central')};
+window.addEventListener('message',function(e){if(e.origin!==location.origin||!janShopee||e.source!==janShopee||!token)return;
+  if((e.data||{}).tipo==='tmp10-shopee-pronta')janShopee.postMessage({tipo:'tmp10-sessao',access_token:token},location.origin)});
 if(pedirSessaoAoErp()){$('secEntrando').classList.remove('oculto');$('secLogin').classList.add('oculto');
   setTimeout(function(){if(!entrou){$('secEntrando').classList.add('oculto');$('secLogin').classList.remove('oculto')}},6000)}
 setInterval(function(){if(entrou)pedirSessaoAoErp()},20*60*1000); // pede a sessão renovada ao ERP a cada 20 min
