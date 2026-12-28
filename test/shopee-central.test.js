@@ -129,3 +129,10 @@ test('promoção automática: 30% quando dá, senão 20%, senão fica de fora; n
   await s.autoSalvar(EMP, U, C1, { ligado: false }); sh.lojas[900].descontos.length = 0; await s.autoTodas(); assert.equal(sh.lojas[900].descontos.length, 0)
   db.shopee_promo_auto[0].ligado = true; sh.falhar['discount/add_discount'] = 'limite'; await s.autoTodas(); assert.ok((await s.autoLer(EMP, C1)).resumo.recusados > 0)
 })
+test('variação nova de anúncio que já está em promoção entra na MESMA promoção (a Shopee recusa o anúncio em duas)', async () => {
+  const { s, sh, env } = await montar(), L = sh.lojas[900]; L.itens.find((i) => i.item_id === 1002).model[0].price = 39.9
+  L.descontos.push({ discount_id: 555, discount_name: 'promo 001', status: 'ongoing', start_time: 1, end_time: 9e9, itens: [{ item_id: 1002, model_id: 5002, preco: 40 }] })
+  await s.autoSalvar(EMP, U, C1, { ligado: true }); await s.autoTodas(); const a = (await s.autoLer(EMP, C1)).resumo
+  assert.equal(a.recusados, 0); assert.equal(a.ja_tinham, 1); const p1 = L.descontos.find((d) => d.discount_id === 555); assert.deepEqual(p1.itens.map((x) => x.model_id).sort(), [5001, 5002]); assert.equal(p1.itens.find((x) => x.model_id === 5002).preco, 40)
+  const nova = L.descontos.find((d) => d.discount_id !== 555); assert.ok(nova.itens.some((x) => x.item_id === 1001) && !nova.itens.some((x) => x.item_id === 1002))
+})
