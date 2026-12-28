@@ -280,11 +280,12 @@ app.use(inteligencia.router)
 const { criarServicoEstoque } = require('./src/estoque/servico')
 const { criarMercadoLivre, criarShopee, urlItensML, entradasItensML } = require('./src/estoque/plataformas')
 const { criarRotasEstoque } = require('./src/estoque/rotas')
+const shopeeCliente = criarShopee({ axios, host: SHOPEE_HOST, partnerId: SHOPEE_PARTNER_ID, assinar: shopeeSign, getToken: getShopeeToken, refreshToken: refreshShopeeToken,
+    appDaConta: (conta) => { const a = shopeeAppDe(conta); return { host: a.host, partnerId: a.partnerId, assinar: (path, ts, token, shopId) => appsShopee.assinar(a, path, ts, token, shopId) } } })
 const estoque = criarServicoEstoque({
   sb,
   ml: criarMercadoLivre({ axios, getToken, refreshToken }),
-  shopee: criarShopee({ axios, host: SHOPEE_HOST, partnerId: SHOPEE_PARTNER_ID, assinar: shopeeSign, getToken: getShopeeToken, refreshToken: refreshShopeeToken,
-    appDaConta: (conta) => { const a = shopeeAppDe(conta); return { host: a.host, partnerId: a.partnerId, assinar: (path, ts, token, shopId) => appsShopee.assinar(a, path, ts, token, shopId) } } }),
+  shopee: shopeeCliente,
   envioHabilitado: () => process.env.ESTOQUE_ENVIO_HABILITADO === '1',
   permitirSandbox: process.env.ESTOQUE_PERMITIR_SHOPEE_SANDBOX === '1'
 })
@@ -3201,6 +3202,12 @@ require('./src/comandos/integracaoTestemunha').instalarTestemunha({ app, cron, r
 const { criarRotasPromocoes } = require('./src/promocoes/rotas')
 app.use(criarRotasPromocoes({ sb, env: process.env, http: axios, getToken, urlItensML, entradasItensML,
   servicos: servicosCentral, envioPush, cron, rotinas }))
+
+// ── CENTRAL SHOPEE (src/shopee/central/) — anúncios, preços, promoções e estoque da Shopee, página /shopee-central
+// (abre pelo botão "Shopee" da Central de Promoções). Mesmas empresas e papéis. Desligar: SHOPEE_CENTRAL_HABILITADO=0
+// Só envia depois de o administrador conferir e confirmar; tudo fica em shopee_alteracoes (SQL 60).
+const { criarRotasShopeeCentral } = require('./src/shopee/central/rotas')
+app.use(criarRotasShopeeCentral({ sb, env: process.env, shopee: shopeeCliente, estoque, liberada: shopeeLiberada, http: axios }))
 
 // ── CONTAS A PAGAR: leitura de fotos/PDFs de boletos e notas (src/financeiro/) — só LÊ e devolve a proposta;
 // a gravação é feita pelo ERP, depois da confirmação da pessoa, pela função do banco fin_cadastrar_compra (SQL 52).
