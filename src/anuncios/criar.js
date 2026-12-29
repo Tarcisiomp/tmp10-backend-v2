@@ -29,6 +29,13 @@ const chaveTitulo = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u0
 const pedacos = (t) => { const w = String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' '), s = new Set(); for (let i = 0; i + 4 <= w.length; i++) s.add(w.slice(i, i + 4).join(' ')); return s }
 const copiaDe = (novo, antigo) => { const a = pedacos(novo), b = pedacos(antigo); return a.size && b.size ? [...a].filter((x) => b.has(x)).length / a.size : 0 }
 const MAX_COPIA = 0.5
+// PACOTE DO MESMO PRODUTO (29/12/2026): em algumas categorias o Mercado Livre exige o código de barras mesmo em kit. A regra dele
+// (ajuda/Codigo-universal-de-produto_3430): pacote com vários produtos IGUAIS leva o código de 1 unidade. codigo_barras: 'unidade' usa
+// o código do anúncio modelo, e só vale se o SKU for "kit<n>" + SKU do modelo (ou o mesmo SKU, entre contas) e a ficha disser Pack de n.
+function pacoteDaUnidade(sku, skuModelo, ficha) {
+  const m = /^kit(\d{1,3})(.+)$/i.exec(String(sku || '')), igual = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase(), v = (id) => String((ficha.get(id) || {}).value_name || '').trim()
+  return !!m && Number(m[1]) >= 2 && (igual(m[2], skuModelo) || igual(sku, skuModelo)) && /^pack$/i.test(v('SALE_FORMAT')) && Number(v('UNITS_PER_PACK')) === Number(m[1])
+}
 
 const { criarCompletar, medidasDigitadas, MEDIDAS } = require('./completar')
 
@@ -116,7 +123,14 @@ function criarNovoAnuncio({ sb, ml, apoio, log = console.log, agora = () => Date
     if (error) throw erro('Não consegui ler o custo do produto agora.', 500)
     if (!prods || prods.length !== 1) throw erro(`O SKU ${sku} não está cadastrado nos produtos do TMP10.`, 409)
     const t = await tarifa(conta, { preco: r2(preco), categoria: m.category_id, tipoAnuncio: m.listing_type_id })
+    // o modelo de 1 unidade costuma custar menos de R$ 79 (sem frete grátis); o pacote acima disso tem frete grátis obrigatório
+    const pacote = String(p.codigo_barras || '').trim() === 'unidade', gratis = preco >= 79 && (pacote || !!(m.shipping && m.shipping.free_shipping))
     let f = null; try { f = await freteDaLoja(origem, { item_id: modeloId, frete_gratis: !!(m.shipping && m.shipping.free_shipping) }) } catch (e) { f = null }
+    if (pacote && gratis) {
+      const g = medidasDigitadas(p.embalagem), n = (id) => parseInt(g[id], 10); if (!g) throw erro('Informe a embalagem do pacote.')
+      const d = await ml.freteEstimado(conta, { medidas: `${n(MEDIDAS[0])}x${n(MEDIDAS[1])}x${n(MEDIDAS[2])},${n(MEDIDAS[3])}`, preco: r2(preco), tipo: m.listing_type_id }).catch(() => null), v = d && d.coverage && d.coverage.all_country ? num(d.coverage.all_country.list_cost) : null
+      if (v === null) throw erro('Não consegui calcular o frete grátis deste pacote agora. Nada foi criado.', 409); f = { valor: v }
+    }
     const k = calcularItem({ precoOriginal: r2(preco), descontoPct: 0, produto: prods[0], impostoPct: await impostoDaEmpresa(empresaId), tarifa: t, frete: f })
     const av = avaliarBloqueio(k, { margemMinimaPct: null, prejuizoAutorizado: false, limites: { maxItemPct: 0, maxLote: 0 } })
     const calculo = { preco: r2(preco), lucro: k.lucro, margem_pct: k.margem_pct, custo: k.custo_produto, embalagem: k.embalagem, comissao: k.comissao, taxas: k.taxas, envio: k.frete, imposto: k.impostos, outros: k.outros }
@@ -132,8 +146,8 @@ function criarNovoAnuncio({ sb, ml, apoio, log = console.log, agora = () => Date
     }
     // embalagem e código de barras: o que falta vem de anúncios do MESMO produto nas contas da empresa
     const completados = [], digitada = medidasDigitadas(p.embalagem), falta = !digitada && !MEDIDAS.every((id) => ficha.has(id)), cod = String(p.codigo_barras || '').trim()
-    if (cod && cod !== 'kit' && !/^\d{8,14}$/.test(cod)) throw erro('Código de barras inválido.')
-    const iguaisDados = falta || (cod && cod !== 'kit') ? await dados.procurar(empresaId, sku) : []
+    if (cod && !['kit', 'unidade'].includes(cod) && !/^\d{8,14}$/.test(cod)) throw erro('Código de barras inválido.')
+    const iguaisDados = falta || (cod && !['kit', 'unidade'].includes(cod)) ? await dados.procurar(empresaId, sku) : []
     if (digitada) { for (const id of MEDIDAS) ficha.set(id, { id, value_name: digitada[id] }); completados.push(`Embalagem digitada: ${MEDIDAS.map((id) => digitada[id]).join(' x ')}.`) }
     if (falta) {
       const e = dados.escolherMedidas(iguaisDados)
@@ -143,6 +157,11 @@ function criarNovoAnuncio({ sb, ml, apoio, log = console.log, agora = () => Date
       const o = (((cat || []).find((a) => a.id === 'EMPTY_GTIN_REASON') || {}).values || []).find((v) => /\bkit\b/i.test(v.name || ''))
       if (!o) throw erro('Esta categoria não aceita "kit" como motivo para ficar sem código de barras.', 409)
       ficha.delete('GTIN'); ficha.set('EMPTY_GTIN_REASON', { id: 'EMPTY_GTIN_REASON', ...(o.id ? { value_id: String(o.id) } : {}), value_name: o.name }); completados.push(`Sem código de barras. Motivo informado: ${o.name}.`)
+    } else if (cod === 'unidade') {
+      const g = String((atr.find((a) => a.id === 'GTIN') || {}).value_name || '').split(',')[0].trim()
+      if (!pacoteDaUnidade(sku, skuModelo, ficha)) throw erro('O código da unidade só vale para pacote do mesmo produto do anúncio modelo: SKU "kit" + quantidade + SKU do modelo, e ficha com Formato de venda "Pack" e a mesma quantidade.', 409)
+      if (!/^\d{8,14}$/.test(g)) throw erro('O anúncio modelo não tem código de barras.', 409)
+      ficha.delete('EMPTY_GTIN_REASON'); ficha.set('GTIN', { id: 'GTIN', value_name: g }); completados.push(`Código de barras da unidade (${g}), como o Mercado Livre pede para pacote de produtos iguais.`)
     } else if (cod) {
       const x = iguaisDados.find((a) => a.gtin.split(',').map((g) => g.trim()).includes(cod)); if (!x) throw erro('Este código de barras não está em nenhum anúncio deste produto. Nada foi criado.', 409)
       ficha.delete('EMPTY_GTIN_REASON'); ficha.set('GTIN', { id: 'GTIN', value_name: cod }); completados.push(`Código de barras ${cod} copiado do anúncio ${x.item}, em ${x.conta}.`)
@@ -153,7 +172,7 @@ function criarNovoAnuncio({ sb, ml, apoio, log = console.log, agora = () => Date
     const corpo = { ...(porFamilia ? { family_name: titulo } : { title: titulo }), category_id: m.category_id, price: r2(preco), currency_id: m.currency_id || 'BRL', available_quantity: estoque, buying_mode: 'buy_it_now', listing_type_id: m.listing_type_id, condition: m.condition || 'new',
       pictures: fotos.map((id) => (entreContas ? { source: enderecos.get(id) } : { id })), attributes: [...ficha.values(), { id: 'SELLER_SKU', value_name: sku }],
       sale_terms: (m.sale_terms || []).filter((x) => /^WARRANTY_/.test(x.id) && x.value_name).map((x) => ({ id: x.id, ...(x.value_id ? { value_id: x.value_id } : {}), value_name: x.value_name })),
-      shipping: { mode: (m.shipping || {}).mode || 'me2', local_pick_up: !!(m.shipping || {}).local_pick_up, free_shipping: !!(m.shipping || {}).free_shipping && preco >= 79 } }
+      shipping: { mode: (m.shipping || {}).mode || 'me2', local_pick_up: !!(m.shipping || {}).local_pick_up, free_shipping: gratis } }
     const avisos = [...completados]
     if (daSku.length) avisos.push(`Esta conta já tem ${daSku.length} anúncio(s) com o SKU ${sku}. O Mercado Livre pode tratar anúncios do mesmo produto como repetidos, mesmo com título diferente.`)
     if (entreContas) avisos.push(`O envio usado na conta é o do anúncio modelo, em ${origem.nickname}. Confira na primeira venda em ${conta.nickname}.`)
