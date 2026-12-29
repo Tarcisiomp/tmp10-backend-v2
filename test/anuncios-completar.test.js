@@ -14,8 +14,8 @@ function montar({ modelo = {}, outros = [], categoria = [] } = {}) {
   const itens = { MLB10001: { id: 'MLB10001', seller_id: 1, title: 'Modelo', status: 'active', category_id: 'C', listing_type_id: 'gold_special', pictures: [{ id: 'F-10001', secure_url: 'https://f/1.jpg' }], attributes: at({ BRAND: 'Lotus', SELLER_SKU: SKU, ...modelo }) } }
   const espelho = [{ item_id: 'MLB10001', sku: SKU, conta_id: 'adao', status_ml: 'active' }, { item_id: 'MLB999', sku: 'gesso5kg', conta_id: 'tmp', status_ml: 'active' }]
   outros.forEach((o, i) => { const id = o.id || 'MLB2000' + i, c = o.conta || 'rib'; itens[id] = { id, seller_id: Number(CONTAS[c].ml_user_id), status: 'active', category_id: 'C', attributes: at({ SELLER_SKU: o.sku || SKU, ...o.at }), ...(o.item || {}) }; espelho.push({ item_id: id, sku: o.sku || SKU, conta_id: c, status_ml: 'active' }) })
-  const criados = []
-  const ml = { item: async (c, id) => { if (!itens[id]) throw new Error('x'); return JSON.parse(JSON.stringify(itens[id])) }, descricao: async (c, id) => ({ texto: itens[id].desc || '' }), alterarDescricao: async (c, id, e, t) => { itens[id].desc = t }, anunciosDoSku: async () => [], vendedor: async () => ({ tags: [] }), fichaDaCategoria: async () => categoria,
+  const criados = [], fretes = []
+  const ml = { item: async (c, id) => { if (!itens[id]) throw new Error('x'); return JSON.parse(JSON.stringify(itens[id])) }, descricao: async (c, id) => ({ texto: itens[id].desc || '' }), freteEstimado: async (c, x) => { fretes.push(x); return { coverage: { all_country: { list_cost: 21.5 } } } }, alterarDescricao: async (c, id, e, t) => { itens[id].desc = t }, anunciosDoSku: async () => [], vendedor: async () => ({ tags: [] }), fichaDaCategoria: async () => categoria,
     criar: async (c, corpo) => { criados.push({ conta: c.id, corpo }); itens.MLB70001 = { ...corpo, id: 'MLB70001', status: 'active' }; return itens.MLB70001 } }
   const sb = { from: (t) => { const f = []; let ins; const q = {}; for (const m of ['select', 'order', 'limit', 'range', 'update']) q[m] = () => q; q.eq = (c, v) => { if (c === 'conta_id') f.push((r) => r[c] === v); return q }; q.insert = (x) => { ins = x; return q }
     q.then = (ok, no) => Promise.resolve({ data: t === 'promocoes_anuncios' ? espelho.filter((r) => f.every((g) => g(r))) : t === 'products' ? [{ sku: SKU, name: 'P', custo_produto: 10 }] : [{ id: 'h', ...(ins || {}) }], error: null }).then(ok, no); return q } }
@@ -23,7 +23,7 @@ function montar({ modelo = {}, outros = [], categoria = [] } = {}) {
   const s = criarNovoAnuncio({ sb, ml, explicarErro, log: () => {}, esperar: async () => {}, apoio: { contaML, impostoDaEmpresa: async () => 17, tarifa: async () => ({ percentual: 11.5, fixa: 0, adicional: 0 }), freteDaLoja: async () => ({ valor: 7 }) } })
   const ped = (x) => ({ conta_origem: 'adao', titulo: 'Torneira Dupla Tanque E Lavadora Lotus', preco: 59.99, estoque: 5, descricao: DESC, fotos: ['F-10001'], ...x })
   const fazer = async (x) => { const anuncio = ped(x), p = await s.preparar('e', 'tmp', 'MLB10001', anuncio); await s.criar('e', U, 'tmp', 'MLB10001', { anuncio, digital: p.digital, confirmar: true }); return { p, a: Object.fromEntries(criados[0].corpo.attributes.map((y) => [y.id, y.value_name])) } }
-  return { s, ped, fazer, criados, dados: criarCompletar({ sb, ml, contaML }) }
+  return { s, ped, fazer, criados, fretes, dados: criarCompletar({ sb, ml, contaML }) }
 }
 
 test('embalagem que falta vem do mesmo produto em outra conta; a do modelo, quando completa, não muda', async () => {
@@ -66,4 +66,11 @@ test('embalagem digitada vale mais que a do modelo; incompleta ou absurda é rec
   await assert.rejects(m.s.preparar('e', 'tmp', 'MLB10001', m.ped({ embalagem: { altura: '', largura: '15', comprimento: '20', peso_g: '100' } })), /3 medidas e o peso/)
   await assert.rejects(m.s.preparar('e', 'tmp', 'MLB10001', m.ped({ embalagem: { altura: 0, largura: 15, comprimento: 20, peso_g: 100 } })), /inválido/)
   assert.equal((await montar({ modelo: emb('1 cm', '2 cm', '3 cm', '50 g') }).fazer({ embalagem: { altura: '', peso_g: '' } })).a.SELLER_PACKAGE_WEIGHT, '50 g')
+})
+
+test('pacote do mesmo produto: usa o código de 1 unidade e frete grátis a partir de R$ 79; fora disso recusa', async () => {
+  const base = { codigo_barras: 'unidade', sku: 'kit3ref4446', preco: 179.97, embalagem: { altura: 26, largura: 22, comprimento: 11, peso_g: 690 }, ficha: { SALE_FORMAT: 'Pack', UNITS_PER_PACK: '3' } }, md = { modelo: { GTIN: '7890000000017' } }
+  const m = montar(md), { a, p } = await m.fazer(base); assert.equal(a.GTIN, '7890000000017'); assert.equal(a.EMPTY_GTIN_REASON, undefined); assert.equal(m.criados[0].corpo.shipping.free_shipping, true); assert.equal(p.calculo.envio, 21.5); assert.equal(m.fretes[0].medidas, '26x22x11,690')
+  const nao = async (x, re, y = md) => { const n = montar(y); await assert.rejects(n.s.preparar('e', 'tmp', 'MLB10001', n.ped({ ...base, ...x })), re); assert.equal(n.criados.length, 0) }
+  await nao({ sku: 'kit3outro' }, /só vale para pacote/); await nao({ sku: SKU }, /só vale para pacote/); await nao({ ficha: { SALE_FORMAT: 'Pack', UNITS_PER_PACK: '2' } }, /só vale para pacote/); await nao({ ficha: { SALE_FORMAT: 'Unidade', UNITS_PER_PACK: '3' } }, /só vale para pacote/); await nao({}, /não tem código/, {})
 })
