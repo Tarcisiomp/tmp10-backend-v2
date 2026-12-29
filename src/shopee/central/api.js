@@ -79,6 +79,8 @@ function criarApi(shopee) {
     listar: async (c, item, ativo) => falhas(await post(c, 'product/unlist_item', { item_list: [{ item_id: Number(item), unlist: !ativo }] })),
     criarItem: (c, corpo) => post(c, 'product/add_item', corpo),
     criarVariacoes: (c, corpo) => post(c, 'product/init_tier_variation', corpo),
+    // troca só as fotos das opções: as mesmas opções e os mesmos model_id (preço, SKU e estoque ficam como estão)
+    mudarVariacoes: (c, corpo) => post(c, 'product/update_tier_variation', corpo),
     apagarItem: (c, item) => post(c, 'product/delete_item', { item_id: Number(item) }),
     canais: async (c) => (await get(c, 'logistics/get_channel_list', {})).logistics_channel_list || [],
     // criar do zero: categoria sugerida pela própria Shopee, campos obrigatórios e limites da categoria

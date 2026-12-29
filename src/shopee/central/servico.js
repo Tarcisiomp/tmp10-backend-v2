@@ -293,11 +293,25 @@ function criarServicoShopee({ sb, shopee, estoque, liberada = () => true, http, 
     if (t !== null && t !== atual.item.titulo) { if (t.length < 10 || t.length > 120) throw erro(`O título precisa ter de 10 a 120 letras (tem ${t.length}).`); d.titulo = t }
     if (s !== null && s !== atual.descricao.trim()) { if (atual.descricao_com_fotos) throw erro('Esta descrição tem fotos no meio do texto. Mude pela Shopee para não perder as fotos.', 409); if (s.length < 20 || s.length > 5000) throw erro('A descrição precisa ter de 20 a 5.000 letras.'); d.descricao = s }
     if (a.fotos !== undefined) { const f = fotosValidas(a.fotos); if (JSON.stringify(f) !== JSON.stringify(atual.fotos.map((x) => x.id))) d.fotos = f }
+    if (a.fotos_opcoes !== undefined) { const ids = new Set(atual.item.modelos.map((m) => m.model_id)), l = Object.entries(a.fotos_opcoes || {}).map(([k, v]) => [String(k), String(v)]); if (!atual.item.tem_variacao) throw erro('Este anúncio não tem opções.')
+      if (!l.length || l.some(([k, v]) => !ids.has(k) || !/^[\w-]{8,120}$/.test(v))) throw erro('Foto de opção inválida.'); d.fotos_opcoes = Object.fromEntries(l) }
     if (a.situacao !== undefined && a.situacao !== atual.item.situacao) { if (!['NORMAL', 'UNLIST'].includes(a.situacao)) throw erro('Situação inválida.'); d.situacao = a.situacao }
     if (!Object.keys(d).length) throw erro('Nada mudou.')
     return d
   }
   const fotosValidas = (l) => { const f = (Array.isArray(l) ? l : []).map(String); if (!f.length || f.length > 9 || new Set(f).size !== f.length || f.some((x) => !/^[\w-]{8,120}$/.test(x))) throw erro('Escolha de 1 a 9 fotos, sem repetir.'); return f }
+  // relê as opções na hora do envio e devolve tudo igual, mudando só a foto. A foto fica na 1ª variação (ex.: Quantidade)
+  async function trocarFotosDasOpcoes(conta, itemId, mapa) {
+    const det = await api.modelos(conta, itemId), tv = det.tier_variation || [], st = det.standardise_tier_variation || [], nova = new Map()
+    for (const m of det.model || []) { const f = mapa[String(m.model_id)]; if (f) nova.set(m.tier_index[0], f) }
+    const op = (o, i, t) => (t === 0 && nova.get(i)) || (o.image || {}).image_id || null
+    if (tv.length && !tv[0].option_list.every((o, i) => op(o, i, 0))) throw new Error('a Shopee exige foto em todas as opções')
+    const model_list = det.model.map((m) => ({ tier_index: m.tier_index, model_id: Number(m.model_id) })), item_id = Number(itemId)
+    const padrao = { item_id, standardise_tier_variation: tv.map((t, n) => ({ variation_id: (st[n] || {}).variation_id || 0, variation_group_id: (st[n] || {}).variation_group_id || 0, variation_name: t.name, variation_option_list: t.option_list.map((o, i) => { const f = op(o, i, n); return { variation_option_id: (((st[n] || {}).variation_option_list || [])[i] || {}).variation_option_id || 0, variation_option_name: o.option, ...(f ? { image_id: f } : {}) } }) })), model_list }
+    const antigo = { item_id, tier_variation: tv.map((t, n) => ({ name: t.name, option_list: t.option_list.map((o, i) => { const f = op(o, i, n); return { option: o.option, ...(f ? { image: { image_id: f } } : {}) } }) })), model_list }
+    try { await api.mudarVariacoes(conta, padrao) } catch (e) { if (e.tipo === 'temporario') throw e; try { await api.mudarVariacoes(conta, antigo) } catch (e2) { throw Object.assign(e2, { message: e2.message === e.message ? e2.message : `${e2.message} / ${e.message}` }) } }
+    const dep = await api.modelos(conta, itemId), k = (l) => JSON.stringify(l.map((m) => [String(m.model_id), m.model_sku]).sort()); if (k(dep.model || []) !== k(det.model)) throw new Error('as opções mudaram depois da troca: confira o anúncio')
+  }
   async function editarConferir(e, c, id, p) { const a = await abrir(e, c, id), d = lerAlteracoes(p.alteracoes || {}, a); return { mudancas: d, antes: { titulo: a.item.titulo, descricao: a.descricao, situacao: a.item.situacao }, digital: digitalDe([id, d, a.item.titulo, a.descricao, a.item.situacao, a.fotos.map((f) => f.id)]) } }
   async function editarAplicar(empresaId, usuario, contaId, itemId, p) {
     const conta = await contaDe(empresaId, contaId)
@@ -306,6 +320,7 @@ function criarServicoShopee({ sb, shopee, estoque, liberada = () => true, http, 
       const fechar = await registrar(empresaId, usuario, conta, 'editar', itemId, x.antes.titulo, x.antes, d)
       const corpo = { ...(d.titulo ? { item_name: d.titulo } : {}), ...(d.descricao ? { description: d.descricao, description_type: 'normal' } : {}), ...(d.fotos ? { image: { image_id_list: d.fotos } } : {}) }
       if (Object.keys(corpo).length) try { await api.mudarItem(conta, itemId, corpo) } catch (e) { falhas.push(e.message) }
+      if (d.fotos_opcoes) try { await trocarFotosDasOpcoes(conta, itemId, d.fotos_opcoes) } catch (e) { falhas.push(`fotos das opções: ${e.message}`) }
       if (d.situacao) try { falhas.push(...(await api.listar(conta, itemId, d.situacao === 'NORMAL')).map((f) => f.motivo)) } catch (e) { falhas.push(e.message) }
       await esperar(1500); let v = null; try { v = await abrir(empresaId, contaId, itemId) } catch (e) { /* sem releitura */ }
       const difere = v ? [d.titulo && v.item.titulo !== d.titulo && 'título', d.descricao && v.descricao.trim() !== d.descricao && 'descrição', d.situacao && v.item.situacao !== d.situacao && 'situação'].filter(Boolean) : ['não consegui reler']
