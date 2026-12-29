@@ -22,6 +22,7 @@ const DIA_MS = 864e5
 const num = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v))
 const diaBrasilia = (ms) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms))
 function erro(msg, status = 400) { return Object.assign(new Error(msg), { status }) }
+const { margemComPiso } = require('./piso')
 function skuDoAnuncio(it) {
   const a = ((it && it.attributes) || []).find((x) => x && x.id === 'SELLER_SKU')
   return String((a && a.value_name) || (it && it.seller_custom_field) || '').trim() || null
@@ -57,12 +58,13 @@ function criarDescontoAutomatico({ sb, ml, servico, log = console.log, agora = (
   }
 
   async function melhorDesconto({ conta, imposto, vivo, produto }) {
+    const margem = margemComPiso(R.margem, vivo, produto)
     const f = await freteDaLoja(conta, { item_id: String(vivo.id), frete_gratis: !!(vivo.shipping && vivo.shipping.free_shipping) })
     const calcular = async (d) => {
       const previa = calcularItem({ precoOriginal: vivo.price, descontoPct: d, produto, impostoPct: imposto, tarifa: null, frete: f })
       const t = await tarifa(conta, { preco: previa.preco_promocional, categoria: vivo.category_id, tipoAnuncio: vivo.listing_type_id })
-      const k = calcularItem({ precoOriginal: vivo.price, descontoPct: d, produto, impostoPct: imposto, tarifa: t, frete: f, margemMinimaPct: R.margem })
-      return { k, av: avaliarBloqueio(k, { margemMinimaPct: R.margem, prejuizoAutorizado: false, limites: { maxItemPct: 0, maxLote: 0 } }) }
+      const k = calcularItem({ precoOriginal: vivo.price, descontoPct: d, produto, impostoPct: imposto, tarifa: t, frete: f, margemMinimaPct: margem })
+      return { k, av: avaliarBloqueio(k, { margemMinimaPct: margem, prejuizoAutorizado: false, limites: { maxItemPct: 0, maxLote: 0 } }) }
     }
     let bom = await calcular(R.minimo)
     if (!bom.av.aprovado) return { motivo: bom.av.motivo, bloqueio: bom.av.bloqueio, k: bom.k }

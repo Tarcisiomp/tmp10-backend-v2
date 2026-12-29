@@ -39,6 +39,7 @@ function precoDeHoje(vivo, cls) {
 }
 const temDescontoProprio = (cls) => cls.ativas.some((a) => a.tipo === 'desconto_proprio')
 
+const { margemComPiso } = require('./piso')
 function criarAnunciosParados({ sb, ml, servico, descontoAuto, log = console.log, agora = () => Date.now(), execucaoReal = () => false, concorrencia = 3, pausaMs = 200, regras = {} }) {
   const R = { ...PADRAO_PARADOS, ...regras }
   const { contaML, impostoDaEmpresa, produtosPorItem, tarifa, freteDaLoja } = servico.apoio
@@ -99,7 +100,7 @@ function criarAnunciosParados({ sb, ml, servico, descontoAuto, log = console.log
     const degraus = DEGRAUS[modo] || DEGRAUS.normal
     let ultimo = null
     for (const g of degraus) {
-      const pesoAds = g.comAds ? ads : 0, livre = g.livre === null ? R.livre : g.livre, minima = livre + pesoAds
+      const pesoAds = g.comAds ? ads : 0, livre = g.livre === null ? R.livre : g.livre, minima = margemComPiso(livre + pesoAds, vivo, produto)
       const calcular = async (d) => { const k = await contaDe(d); return { k, av: avaliarBloqueio(k, { margemMinimaPct: minima, prejuizoAutorizado: false, limites: { maxItemPct: 0, maxLote: 0 } }) } }
       const maior = async (lo, hi, bom) => { // maior desconto aprovado em [lo, hi], sabendo que lo passa
         const topo = await calcular(hi); if (topo.av.aprovado) return topo

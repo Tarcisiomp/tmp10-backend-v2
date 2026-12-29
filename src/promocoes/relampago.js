@@ -38,6 +38,7 @@ const agoraIsoDe = (ms) => new Date(ms).toISOString()
 function erro(msg, status = 400) { return Object.assign(new Error(msg), { status }) }
 function falhaBanco(error, oQue) { return Object.assign(new Error(`Não foi possível ${oQue} agora.`), { status: 500, interno: error && error.message }) }
 
+const { margemComPiso } = require('./piso')
 const PADRAO = { ligado: false, pausado: false, margem_minima: 10, margem_alvo: 15, estoque_max: 100, limite_rodada: 20, limite_dia: 100 }
 const LIMITES_CONFIG = { margem_minima: [0, 90], margem_alvo: [0, 90], estoque_max: [1, 10000], limite_rodada: [1, 200], limite_dia: [1, 5000] }
 const MAX_CONVITES_POR_CONTA = 2000
@@ -201,7 +202,8 @@ function criarRelampago({ sb, ml, servico, log = console.log, agora = () => Date
   // ── decisão de UM convite de UM anúncio (sem enviar nada) ─────────────────────────────────────────────
   // Devolve { item_id, titulo, tipo, tipo_nome, campanha, situacao: 'aprovado'|'bloqueado'|'ja_na_oferta'|'sem_convite',
   //           motivo, preco_atual, preco_oferta, desconto_pct, estoque, lucro, margem_pct, calculo, oferta_id, offer_id, inicio, fim }
-  async function avaliarConvite({ conta, cfg, imposto, vivo, produto, item_id, cand, cls }) {
+  async function avaliarConvite({ conta, cfg: cfg0, imposto, vivo, produto, item_id, cand, cls }) {
+    const cfg = cfg0.sem_piso ? cfg0 : { ...cfg0, margem_minima: margemComPiso(cfg0.margem_minima, vivo, produto) }
     const tipo = cand.tipo_ml, def = TIPOS[tipo]
     const r = { item_id, titulo: vivo ? String(vivo.title || '').slice(0, 120) : null, tipo, tipo_nome: def.nome, campanha: cand.nome || null,
       oferta_id: cand.id || null, offer_id: cand.oferta_id || null, inicio: cand.inicio || null, fim: cand.fim || null,
@@ -330,7 +332,7 @@ function criarRelampago({ sb, ml, servico, log = console.log, agora = () => Date
     emAndamento.add(conta.id)
     try {
       const cfg = await lerConfig(empresaId, conta.id)
-      const cfgManual = { ...cfg, margem_minima: 0 }
+      const cfgManual = { ...cfg, margem_minima: 0, sem_piso: true }
       const imposto = await impostoDaEmpresa(empresaId)
       const real = execucaoReal()
       const { data: feitas, error: e0 } = await sb.from('promocoes_relampago_adesoes').select('item_id, oferta_id, estado').eq('empresa_id', empresaId).eq('conta_id', conta.id).in('estado', ['enviando', 'ativado'])
