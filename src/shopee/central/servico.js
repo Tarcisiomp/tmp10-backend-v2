@@ -14,6 +14,7 @@ const chaveTitulo = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u0
 const digitalDe = (x) => crypto.createHash('sha256').update(JSON.stringify(x)).digest('hex')
 const hostDaShopee = (u) => { try { const x = new URL(u); return x.protocol === 'https:' && /(^|\.)(shopee\.com\.br|susercontent\.com|shopeemobile\.com)$/i.test(x.hostname) } catch (e) { return false } }
 
+const { margemComPiso } = require('../../promocoes/piso')
 function criarServicoShopee({ sb, shopee, estoque, liberada = () => true, http, agora = () => Date.now(), log = console.log, esperar = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const api = criarApi(shopee), memoria = new Map(), ocupadas = new Set()
   const iso = () => new Date(agora()).toISOString(), seg = () => Math.floor(agora() / 1000)
@@ -134,9 +135,11 @@ function criarServicoShopee({ sb, shopee, estoque, liberada = () => true, http, 
       if (c.custo === null) { l.motivo = 'sem custo cadastrado'; continue }
       if (pr && p.so_sem_promocao === true) { const k = conta1(b, pr.preco, c.custo); Object.assign(l, { situacao: 'tem_promocao', promo: pr, preco: pr.preco, lucro: k.lucro, margem: k.margem, motivo: 'já está em promoção' }); continue }
       const d = { imposto: b.imposto, extra: b.extra, custo: c.custo }
-      let r = modo === 'pct' ? { desconto: pct, preco: precoComDesconto(m.preco, pct) } : descontoParaMargem({ ...d, preco: m.preco, margem, max })
-      if (!r && piso !== null) r = descontoParaMargem({ ...d, preco: m.preco, margem: piso, max })
-      if (!r) { const k = conta1(b, m.preco, c.custo); l.motivo = `não sobra ${piso ?? margem}% nem com 5% de desconto (no preço cheio sobra ${k.margem}%)`; l.margem = k.margem; continue }
+      // robô (só entra em quem está sem promoção): kits com margem própria nunca descem dela (src/promocoes/piso.js)
+      const propria = p.so_sem_promocao === true ? margemComPiso(0, null, { sku: m.sku }) : 0, alvo = Math.max(margem, propria), minimo = piso === null ? null : Math.max(piso, propria)
+      let r = modo === 'pct' ? { desconto: pct, preco: precoComDesconto(m.preco, pct) } : descontoParaMargem({ ...d, preco: m.preco, margem: alvo, max })
+      if (!r && minimo !== null) r = descontoParaMargem({ ...d, preco: m.preco, margem: minimo, max })
+      if (!r) { const k = conta1(b, m.preco, c.custo); l.motivo = `não sobra ${minimo ?? alvo}% nem com 5% de desconto (no preço cheio sobra ${k.margem}%)`; l.margem = k.margem; continue }
       const k = conta1(b, r.preco, c.custo); Object.assign(l, { desconto: r.desconto, preco: r.preco, lucro: k.lucro, margem: k.margem })
       if (!(k.lucro > 0)) { l.motivo = `daria prejuízo de R$ ${Math.abs(k.lucro).toFixed(2)}`; continue }
       if (pr) { l.promo = pr; if (igual(pr.preco, r.preco)) { l.situacao = 'ja_esta'; continue } l.situacao = 'trocar'; continue }
