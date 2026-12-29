@@ -143,3 +143,9 @@ test('troca só as fotos das opções: mesmos model_id, SKU, preço e estoque; o
     assert.deepEqual(i.tier_variation[0].option_list.map((o) => o.image.image_id), outras.map((o, n) => (n === ix ? 'br-foto-nova-1' : o))); assert.equal(JSON.stringify(i.model), antes); assert.equal(env('product/update_tier_variation').length, quebra ? 2 : 1); assert.equal(env('product/update_item').length, 0)
     await assert.rejects(s.editarConferir(EMP, C1, '1002', { alteracoes: { fotos_opcoes: { 999: 'br-foto-nova-1' } } }), /inválida/) }
 })
+test('robô da Shopee respeita a margem própria do kit novo de tela branca (50%)', async () => {
+  const { db, s, sh } = await montar(), i = sh.lojas[900].itens.find((x) => x.item_id === 1001); db.products.push({ empresa_id: EMP, sku: '7Tela10cmBranco', custo_produto: 14, custo_embalagem: 0.3, estoque_atual: 9 }); i.item_sku = '7Tela10cmBranco'; i.price = 199.99
+  await s.atualizar(EMP, C1); await s._memoria.get(C1).fim; const p = { itens: ['1001'], modo: 'margem', margem: 30, margem_minima: 20, maximo: 20, dias: 30 }
+  const robo = (await s.promoConferir(EMP, C1, { ...p, so_sem_promocao: true })).linhas[0], mao = (await s.promoConferir(EMP, C1, p)).linhas[0]
+  assert.equal(mao.situacao, 'entrar'); assert.ok(robo.situacao === 'nao_entra' ? /50%/.test(robo.motivo) : robo.margem >= 50)
+})

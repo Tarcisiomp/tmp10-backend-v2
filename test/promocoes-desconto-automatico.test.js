@@ -90,3 +90,8 @@ test('a página continua com script válido e tem os botões novos', () => {
   for (const s of h.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)) new Function(s[1])
   assert.match(h, /id="daRodar"/)
 })
+test('kit novo de tela branca: o robô só dá o desconto que deixa 50% livre', async () => {
+  const m = montar({ itens: { MLB10020: { preco: 199.99, custo: 14, sku: '7Tela10cmBranco' }, MLB10021: { preco: 199.99, custo: 14, sku: '7Tela10cmPreto' }, MLB10022: { preco: 78.99, custo: 14, sku: '3Tela10cmE3Tela15cmBranco' } } })
+  const r = await m.rodar(), p = Object.fromEntries(r.lista.map((a) => [a.item_id, a]))
+  assert.ok(p.MLB10020.margem_pct >= 50 && p.MLB10020.desconto_pct < 20 || p.MLB10020.margem_pct >= 50); assert.equal(p.MLB10021.desconto_pct, 20); assert.ok(!m.envios.some((e) => e.id === 'MLB10022'), 'sem 50%, fica sem desconto')
+})
