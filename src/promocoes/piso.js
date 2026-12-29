@@ -1,5 +1,5 @@
 // PISO DE MARGEM POR PRODUTO (28/12/2026) — pedido do Tarcisio: nos kits novos de tela BRANCA, sobrar 50% livre.
-// Os robôs (campanhas/relâmpago, desconto próprio, parados e o da Shopee) usam a margem de cada conta; nos SKUs desta lista
+// Os robôs (campanhas/relâmpago, desconto próprio e parados do Mercado Livre) usam a margem de cada conta; nos SKUs desta lista
 // vale o MAIOR entre a margem do robô e o piso daqui. A escolha manual do administrador não passa por aqui.
 // A promoção de fim de semana (sexta a domingo) NÃO usa este piso: pedido dele em 28/12/2026, para girar mais.
 // PROMOCOES_PISO_SKU no servidor troca a lista: "expressão=margem", separadas por ";". Vazio ("0") desliga.
