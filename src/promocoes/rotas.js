@@ -278,6 +278,9 @@ function criarRotasPromocoes({ sb, env = process.env, http, getToken, urlItensML
   const escolhido = criarDescontoEscolhido({ sb, ml, servico, descontoAuto, log, agora, execucaoReal: () => habilitada && relampagoReal, ...(esperar ? { esperaMs: 0 } : {}) })
   router.post('/api/promocoes/contas/:conta/desconto-escolhido/conferir', ...base, responder(async (req) => { soAdmin(req); return escolhido.conferir(req.empresaId, req.params.conta, b(req)) }))
   router.post('/api/promocoes/contas/:conta/desconto-escolhido/aplicar', ...base, responder(async (req) => { soAdmin(req); return escolhido.aplicar(req.empresaId, req.usuario, req.params.conta, b(req)) }))
+  // tirar da promoção (campanha do ML, campanha da loja e desconto próprio): confere e só depois tira
+  router.post('/api/promocoes/contas/:conta/tirar-da-promocao/conferir', ...base, responder(async (req) => { soAdmin(req); return escolhido.tirarConferir(req.empresaId, req.params.conta, b(req)) }))
+  router.post('/api/promocoes/contas/:conta/tirar-da-promocao/aplicar', ...base, responder(async (req) => { soAdmin(req); return escolhido.tirar(req.empresaId, req.usuario, req.params.conta, b(req)) }))
   if (habilitada && descontoAutoLigado && cron) {
     const tarefaDesconto = (o) => descontoAuto.rodadaAutomatica({ signal: o && o.signal })
     const horarioDesconto = String(env.PROMOCOES_DESCONTO_AUTO_HORARIO || '30 2 * * *').trim()

@@ -7,6 +7,11 @@
 //   • desconto próprio já no ar com outro preço é trocado (o ML só aceita um). Se o novo falhar, o anterior é devolvido;
 //   • conferir → aplicar com confirmar=true e a mesma impressão digital. O preço cheio NUNCA muda;
 //   • tudo fica em promocoes_relampago_adesoes. Não precisa de SQL novo.
+//
+// TIRAR DA PROMOÇÃO (29/12/2026) — pedido do Tarcisio: subir o preço cheio e tirar o desconto das telas que não chegam a 50% livre.
+//   • só sai das promoções em que o vendedor define o preço (as mesmas em que este módulo coloca), valendo ou programadas;
+//   • tirarConferir (só lê) → tirar com confirmar=true e a mesma impressão digital. O preço cheio NUNCA muda aqui;
+//   • a prova é a releitura: só conta como "saiu" o que o Mercado Livre não mostra mais.
 const crypto = require('crypto')
 const { calcularItem, avaliarBloqueio, r2 } = require('./calculo')
 const { classificarPromocoes } = require('./classificar')
@@ -120,7 +125,53 @@ function criarDescontoEscolhido({ sb, ml, servico, descontoAuto, log = console.l
       return publico(pl)
     } finally { emAndamento.delete(contaId) }
   }
-  return { conferir: async (...a) => publico(await planejar(...a)), aplicar }
+
+  const chave = (a) => `${a.tipo_ml}|${a.id || ''}`
+  async function planoTirar(empresaId, contaId, { itens, tipos } = {}) {
+    const conta = await contaML(empresaId, contaId), ids = [...new Set((Array.isArray(itens) ? itens : []).map(String))]
+    if (!ids.length || ids.length > MAX_ITENS || ids.some((i) => !/^MLB\d{5,15}$/.test(i))) throw erro(`Informe de 1 a ${MAX_ITENS} anúncios.`)
+    const quais = Array.isArray(tipos) && tipos.length ? tipos.map(String) : Object.keys(FAIXA)
+    if (quais.some((t) => !FAIXA[t])) throw erro('Só dá para tirar de campanha do Mercado Livre, campanha da loja e desconto próprio.')
+    const vivos = (await ml.detalhes(conta, ids)).filter((v) => String(v.seller_id || conta.ml_user_id) === String(conta.ml_user_id)), plano = []
+    for (const id of ids) {
+      const v = vivos.find((x) => String(x.id) === id), l = { item_id: id, titulo: v ? String(v.title || '').slice(0, 120) : null, promocoes: [], motivo: v ? null : 'anúncio não encontrado nesta conta' }
+      plano.push(l); if (!v) continue
+      for (const a of classificarPromocoes(await ml.promocoesDoItem(conta, id)).ativas) {
+        const sai = quais.includes(a.tipo_ml)
+        l.promocoes.push({ tipo: a.tipo_ml, nome: a.nome || FAIXA[a.tipo_ml] || a.tipo_ml, promocao_id: a.id || null, preco: a.preco, status: a.status, fim: a.fim, situacao: sai ? 'sair' : 'fica', motivo: sai || FAIXA[a.tipo_ml] ? null : 'o preço é definido pelo Mercado Livre: não sai por aqui' })
+      }
+      l.promocoes.sort((a, b) => (a.tipo === 'PRICE_DISCOUNT') - (b.tipo === 'PRICE_DISCOUNT'))
+    }
+    const digital = crypto.createHash('sha256').update(JSON.stringify(['tirar', conta.id, plano.map((l) => [l.item_id, l.motivo, l.promocoes.map((p) => [p.tipo, p.promocao_id, p.preco, p.situacao])])])).digest('hex')
+    return { conta, plano, digital }
+  }
+  const tirarConferir = async (...a) => { const p = await planoTirar(...a); return { itens: p.plano, digital: p.digital, real: execucaoReal() } }
+  async function tirar(empresaId, usuario, contaId, { itens, tipos, digital, confirmar } = {}) {
+    if (confirmar !== true) throw erro('Confirme clicando em "Tirar da promoção".')
+    if (!execucaoReal()) throw erro('O envio real está desligado no servidor.', 409)
+    if (emAndamento.has(contaId)) throw erro('Já existe um envio em andamento nesta conta.', 409)
+    emAndamento.add(contaId)
+    try {
+      const pl = await planoTirar(empresaId, contaId, { itens, tipos }), { conta } = pl
+      if (!digital || digital !== pl.digital) throw erro('Algo mudou desde que você conferiu. Nada foi enviado: confira de novo.', 409, { conferir_de_novo: true })
+      for (const l of pl.plano) {
+        const alvos = l.promocoes.filter((p) => p.situacao === 'sair'); if (!alvos.length) continue
+        for (const p of alvos) try { await ml.sairDaPromocao(conta, l.item_id, { tipo: p.tipo, promocaoId: p.promocao_id }); p.situacao = 'conferir' } catch (e) { p.situacao = e.status >= 400 && e.status < 500 ? 'recusado' : 'conferir'; p.motivo = String(e.message || 'falha').slice(0, 250) }
+        // o Mercado Livre pode demorar uns segundos para mostrar a saída
+        for (let i = 0; i < 3 && alvos.some((p) => p.situacao === 'conferir'); i++) {
+          await ml.esperar(esperaMs)
+          try { const ainda = new Set(classificarPromocoes(await ml.promocoesDoItem(conta, l.item_id)).ativas.map(chave)); for (const p of alvos) if (p.situacao === 'conferir' && !ainda.has(`${p.tipo}|${p.promocao_id || ''}`)) Object.assign(p, { situacao: 'saiu', motivo: null }) } catch (e) { /* tenta de novo */ }
+        }
+        for (const p of alvos) {
+          if (p.situacao === 'conferir') p.motivo = p.motivo || 'o Mercado Livre ainda mostra o anúncio nesta promoção: confira de novo em alguns minutos'
+          log(`[DESCONTO-ESCOLHIDO][auditoria] ${conta.nickname} ${l.item_id}: TIRAR de ${p.nome} (${p.tipo}, R$ ${p.preco}) → ${p.situacao} — ${usuario.id}`)
+        }
+      }
+      try { await servico.atualizarEspelhoDosItens(empresaId, conta, pl.plano.map((l) => l.item_id)) } catch (e) { /* o espelho é só cache */ }
+      return { itens: pl.plano, digital: pl.digital, real: true }
+    } finally { emAndamento.delete(contaId) }
+  }
+  return { conferir: async (...a) => publico(await planejar(...a)), aplicar, tirarConferir, tirar }
 }
 
 module.exports = { criarDescontoEscolhido }
