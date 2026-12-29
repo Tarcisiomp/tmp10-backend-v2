@@ -1,9 +1,10 @@
 // PISO DE MARGEM POR PRODUTO (28/12/2026) — pedido do Tarcisio: nos kits novos de tela BRANCA, sobrar 50% livre.
+// 29/12/2026: a mesma regra nos kits novos de tela CINZA.
 // Os robôs (campanhas/relâmpago, desconto próprio e parados do Mercado Livre) usam a margem de cada conta; nos SKUs desta lista
 // vale o MAIOR entre a margem do robô e o piso daqui. A escolha manual do administrador não passa por aqui.
 // A promoção de fim de semana (sexta a domingo) NÃO usa este piso: pedido dele em 28/12/2026, para girar mais.
 // PROMOCOES_PISO_SKU no servidor troca a lista: "expressão=margem", separadas por ";". Vazio ("0") desliga.
-const PADRAO = '^(7|9|11|13|15|16|17|18|19|20|24|25|30|35|40|50|100)Tela1[05]cmBranco$=50;^(1Tela10cm1|[2-4]Tela10cmE[1-4])Tela15cmBranco$=50'
+const PADRAO = '^(7|9|11|13|15|16|17|18|19|20|24|25|30|35|40|50|100)Tela1[05]cm(Branco|Cinza)$=50;^(1Tela10cm1|[2-4]Tela10cmE[1-4])Tela15cm(Branco|Cinza)$=50;^kit10tela10cmCinza$=50;^(8|10|12|14)Tela1[05]cmCinza$=50'
 function lerPisos(texto) {
   const v = texto === undefined || texto === null || String(texto).trim() === '' ? PADRAO : String(texto).trim()
   if (v === '0') return []
