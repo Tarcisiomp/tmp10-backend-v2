@@ -136,3 +136,10 @@ test('variação nova de anúncio que já está em promoção entra na MESMA pro
   assert.equal(a.recusados, 0); assert.equal(a.ja_tinham, 1); const p1 = L.descontos.find((d) => d.discount_id === 555); assert.deepEqual(p1.itens.map((x) => x.model_id).sort(), [5001, 5002]); assert.equal(p1.itens.find((x) => x.model_id === 5002).preco, 40)
   const nova = L.descontos.find((d) => d.discount_id !== 555); assert.ok(nova.itens.some((x) => x.item_id === 1001) && !nova.itens.some((x) => x.item_id === 1002))
 })
+
+test('troca só as fotos das opções: mesmos model_id, SKU, preço e estoque; opção de outro anúncio é recusada', async () => {
+  for (const quebra of [false, true]) { const { s, sh, env } = await montar(); sh.padraoQuebrado(quebra); const i = sh.lojas[900].itens.find((x) => x.item_id === 1002), antes = JSON.stringify(i.model), id = String(i.model[0].model_id), ix = i.model[0].tier_index[0], outras = i.tier_variation[0].option_list.map((o) => o.image.image_id)
+    const alteracoes = { fotos_opcoes: { [id]: 'br-foto-nova-1' } }, c = await s.editarConferir(EMP, C1, '1002', { alteracoes }); await s.editarAplicar(EMP, U, C1, '1002', { alteracoes, digital: c.digital, confirmar: true })
+    assert.deepEqual(i.tier_variation[0].option_list.map((o) => o.image.image_id), outras.map((o, n) => (n === ix ? 'br-foto-nova-1' : o))); assert.equal(JSON.stringify(i.model), antes); assert.equal(env('product/update_tier_variation').length, quebra ? 2 : 1); assert.equal(env('product/update_item').length, 0)
+    await assert.rejects(s.editarConferir(EMP, C1, '1002', { alteracoes: { fotos_opcoes: { 999: 'br-foto-nova-1' } } }), /inválida/) }
+})
