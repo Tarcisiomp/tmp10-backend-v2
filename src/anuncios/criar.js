@@ -37,6 +37,9 @@ function pacoteDaUnidade(sku, skuModelo, ficha) {
   return !!m && Number(m[1]) >= 2 && (igual(m[2], skuModelo) || igual(sku, skuModelo)) && /^pack$/i.test(v('SALE_FORMAT')) && Number(v('UNITS_PER_PACK')) === Number(m[1])
 }
 
+// EAN/GTIN com o último dígito certo (evita código digitado errado)
+const gtinValido = (g) => /^(\d{8}|\d{12,14})$/.test(g) && [...g].reverse().reduce((t, d, i) => t + Number(d) * (i % 2 ? 3 : 1), 0) % 10 === 0
+
 const { criarCompletar, medidasDigitadas, MEDIDAS } = require('./completar')
 
 function criarNovoAnuncio({ sb, ml, apoio, log = console.log, agora = () => Date.now(), explicarErro, esperar = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
@@ -158,10 +161,18 @@ function criarNovoAnuncio({ sb, ml, apoio, log = console.log, agora = () => Date
       if (!o) throw erro('Esta categoria não aceita "kit" como motivo para ficar sem código de barras.', 409)
       ficha.delete('GTIN'); ficha.set('EMPTY_GTIN_REASON', { id: 'EMPTY_GTIN_REASON', ...(o.id ? { value_id: String(o.id) } : {}), value_name: o.name }); completados.push(`Sem código de barras. Motivo informado: ${o.name}.`)
     } else if (cod === 'unidade') {
-      const g = String((atr.find((a) => a.id === 'GTIN') || {}).value_name || '').split(',')[0].trim()
+      let g = String((atr.find((a) => a.id === 'GTIN') || {}).value_name || '').split(',')[0].trim(), doCadastro = false
       if (!pacoteDaUnidade(sku, skuModelo, ficha)) throw erro('O código da unidade só vale para pacote do mesmo produto do anúncio modelo: SKU "kit" + quantidade + SKU do modelo, e ficha com Formato de venda "Pack" e a mesma quantidade.', 409)
-      if (!/^\d{8,14}$/.test(g)) throw erro('O anúncio modelo não tem código de barras.', 409)
-      ficha.delete('EMPTY_GTIN_REASON'); ficha.set('GTIN', { id: 'GTIN', value_name: g }); completados.push(`Código de barras da unidade (${g}), como o Mercado Livre pede para pacote de produtos iguais.`)
+      // 30/12/2026: o anúncio modelo não tem código? Usa o que está no cadastro do produto (de 1 unidade) no TMP10
+      if (!g) {
+        const { data: cad, error: eCad } = await sb.from('products').select('sku, barcode').eq('empresa_id', empresaId).eq('sku', skuModelo).limit(2)
+        if (eCad) throw erro('Não consegui ler o código de barras do produto agora.', 500)
+        g = cad && cad.length === 1 ? String(cad[0].barcode || '').trim() : ''
+        if (g && !gtinValido(g)) throw erro(`O código de barras ${g}, do cadastro de ${skuModelo}, está errado. Confira na embalagem.`, 409)
+        doCadastro = !!g
+      }
+      if (!/^\d{8,14}$/.test(g)) throw erro('O anúncio modelo não tem código de barras, nem o cadastro do produto.', 409)
+      ficha.delete('EMPTY_GTIN_REASON'); ficha.set('GTIN', { id: 'GTIN', value_name: g }); completados.push(`Código de barras da unidade (${g}${doCadastro ? ', do cadastro do produto' : ''}), como o Mercado Livre pede para pacote de produtos iguais.`)
     } else if (cod) {
       const x = iguaisDados.find((a) => a.gtin.split(',').map((g) => g.trim()).includes(cod)); if (!x) throw erro('Este código de barras não está em nenhum anúncio deste produto. Nada foi criado.', 409)
       ficha.delete('EMPTY_GTIN_REASON'); ficha.set('GTIN', { id: 'GTIN', value_name: cod }); completados.push(`Código de barras ${cod} copiado do anúncio ${x.item}, em ${x.conta}.`)
