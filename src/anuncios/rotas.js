@@ -7,6 +7,7 @@ const { criarNovoAnuncio, chaveTitulo } = require('./criar')
 const { criarDoZero } = require('./doZero')
 const { criarTrocaDeTipo } = require('./tipo')
 const { criarTrocaDeSku } = require('./trocarSku')
+const { criarAtacado } = require('./atacado')
 
 function instalarAnuncios({ router, base, responder, sb, http, getToken, mlPromo, apoio, env = process.env, log = console.log, agora, esperar }) {
   const ml = criarClienteAnuncios({ http, getToken, ...(esperar ? { esperar } : {}) })
@@ -15,6 +16,7 @@ function instalarAnuncios({ router, base, responder, sb, http, getToken, mlPromo
   const zero = criarDoZero({ sb, ml, apoio, chaveTitulo, explicarErro, log, ...(agora ? { agora } : {}), ...(esperar ? { esperar } : {}) })
   const tipo = criarTrocaDeTipo({ sb, ml, mlPromo, apoio, log, explicarErro, ...(agora ? { agora } : {}), ...(esperar ? { esperar } : {}) })
   const sku = criarTrocaDeSku({ sb, ml, apoio, log, explicarErro, ...(agora ? { agora } : {}), ...(esperar ? { esperar } : {}) })
+  const atacado = criarAtacado({ sb, ml, mlPromo, apoio, log, explicarErro, ...(agora ? { agora } : {}), ...(esperar ? { esperar } : {}) })
   const ligada = String(env.ANUNCIOS_EDICAO || '1') !== '0'
   const podeAlterar = (req) => {
     if (req.usuario.role !== 'admin' || req.usuario.is_vendedor_externo) throw Object.assign(new Error('Só um administrador pode alterar anúncios.'), { status: 403 })
@@ -30,6 +32,9 @@ function instalarAnuncios({ router, base, responder, sb, http, getToken, mlPromo
   router.post(`${p}/:item/preparar`, ...base, r(async (req) => { podeAlterar(req); return s.preparar(req.empresaId, req.params.conta, req.params.item, (req.body || {}).alteracoes) }))
   router.post(`${p}/:item/aplicar`, ...base, r(async (req) => { podeAlterar(req); return s.aplicar(req.empresaId, req.usuario, req.params.conta, req.params.item, req.body || {}) }))
   router.post(`${p}/:item/sku`, ...base, r(async (req) => { podeAlterar(req); return sku.trocar(req.empresaId, req.usuario, req.params.conta, req.params.item, req.body || {}) }))
+  router.get(`${p}/:item/objetivos`, ...base, r(async (req) => atacado.objetivos(req.empresaId, req.params.conta, req.params.item)))
+  router.post(`${p}/:item/atacado/conferir`, ...base, r(async (req) => atacado.conferir(req.empresaId, req.params.conta, req.params.item, req.body || {})))
+  router.post(`${p}/:item/atacado`, ...base, r(async (req) => { podeAlterar(req); return atacado.aplicar(req.empresaId, req.usuario, req.params.conta, req.params.item, req.body || {}) }))
   // Premium → Clássico, a conta inteira (a tela envia em blocos)
   router.post('/api/promocoes/contas/:conta/tipo-anuncio/conferir', ...base, r(async (req) => { podeAlterar(req); return tipo.conferir(req.empresaId, req.params.conta) }))
   router.post('/api/promocoes/contas/:conta/tipo-anuncio/trocar', ...base, r(async (req) => { podeAlterar(req); return tipo.trocar(req.empresaId, req.usuario, req.params.conta, req.body || {}) }))

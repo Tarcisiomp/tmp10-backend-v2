@@ -59,6 +59,11 @@ function criarClienteAnuncios({ http, getToken, esperar = (ms) => new Promise((r
     vendedor: (conta) => chamar(conta, 'GET', `/users/${c(conta.ml_user_id)}`),
     anunciosDoSku: async (conta, sku) => ((await chamar(conta, 'GET', `/users/${c(conta.ml_user_id)}/items/search?seller_sku=${c(sku)}&limit=100`)).results || []).map(String),
     alterar: (conta, id, corpo) => chamar(conta, 'PUT', `/items/${c(id)}`, corpo),
+    // atacado (preço por quantidade) e objetivos do anúncio — atacado.js
+    precos: (conta, id) => chamar(conta, 'GET', `/items/${c(id)}/prices?display_version=true`, null, { 'show-all-prices': 'true' }),
+    gravarAtacado: (conta, id, versao, faixas) => chamar(conta, 'POST', `/items/${c(id)}/prices/price-per-quantity`, { price_per_quantity: faixas }, { 'X-Version': String(versao) }),
+    recomendacaoAtacado: (conta, id, minimo, preco) => chamar(conta, 'POST', '/prices-per-quantity/v1/recommendations', { item_id: id, range_item_quantities: [minimo], price: { standard_amount: preco, currency: 'BRL' } }),
+    objetivos: (conta, id) => chamar(conta, 'GET', `/item/${c(id)}/performance`),
     alterarDescricao: (conta, id, existe, t) => chamar(conta, existe ? 'PUT' : 'POST', `/items/${c(id)}/description${existe ? '?api_version=2' : ''}`, { plain_text: t }),
     enviarFoto: async (conta, bytes, tipo) => {
       const f = new FormData(); f.append('file', new Blob([bytes], { type: tipo }), tipo === 'image/png' ? 'foto.png' : 'foto.jpg')
