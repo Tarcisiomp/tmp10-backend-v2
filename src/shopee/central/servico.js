@@ -330,6 +330,38 @@ function criarServicoShopee({ sb, shopee, estoque, liberada = () => true, http, 
     })
   }
 
+  // ── TROCAR SKU das opções (30/12/2026): muda só o SKU na Shopee e passa a ligação do estoque para o SKU novo ──
+  async function trocarSku(empresaId, usuario, contaId, itemId, p) {
+    if (p.confirmar !== true) throw erro('Confirme antes de enviar.')
+    const conta = await contaDe(empresaId, contaId), [id] = idsValidos([itemId], 1), l = (Array.isArray(p.trocas) ? p.trocas : []).map((t) => ({ model_id: String((t || {}).model_id || ''), de: String((t || {}).sku_atual || '').trim(), sku: String((t || {}).novo_sku || '').trim() }))
+    if (!l.length || l.length > 50 || new Set(l.map((t) => t.model_id)).size !== l.length || new Set(l.map((t) => t.sku)).size !== l.length) throw erro('Informe de 1 a 50 trocas, sem repetir opção nem SKU.')
+    return comTrava(conta, async () => {
+      const [i] = await lerItens(conta, [id]); if (!i) throw erro('Anúncio não encontrado nesta loja.', 404); if (!i.tem_variacao) throw erro('Este anúncio não tem opções: o SKU dele não é trocado aqui.', 409)
+      const b = await base(empresaId, conta)
+      for (const t of l) {
+        const m = i.modelos.find((x) => x.model_id === t.model_id); if (!m) throw erro('Opção não encontrada neste anúncio.', 404)
+        if (!t.sku || t.sku.length > 100 || t.sku === t.de) throw erro('SKU novo inválido.')
+        if (m.sku !== t.de && m.sku !== t.sku) throw erro(`O SKU da opção "${m.nome}" é ${m.sku || '(vazio)'}, e não ${t.de}. Nada foi enviado.`, 409)
+        if (!b.exato.has(t.sku)) throw erro(`O SKU ${t.sku} não está cadastrado nos produtos do TMP10.`, 409)
+        const v = b.vinculos.get(t.sku); if (v && v !== `${id}:${t.model_id}`) throw erro(`O SKU ${t.sku} já está ligado a outro anúncio desta loja.`, 409)
+        t.enviar = m.sku !== t.sku; t.ligado = !!v
+      }
+      const enviar = l.filter((t) => t.enviar), fechar = await registrar(empresaId, usuario, conta, 'editar', id, i.titulo, { skus: l.map((t) => [t.model_id, t.de]) }, { skus: l.map((t) => [t.model_id, t.sku]) })
+      let falha = null; if (enviar.length) try { await api.mudarSkus(conta, id, enviar) } catch (e) { falha = e.message }
+      let vivo = null; for (let n = 0; n < 4; n++) { if (n || enviar.length) await esperar(1500); try { vivo = (await lerItens(conta, [id]))[0] || vivo } catch (e) { /* tenta de novo */ } if (vivo && l.every((t) => (vivo.modelos.find((m) => m.model_id === t.model_id) || {}).sku === t.sku)) break; if (falha) break }
+      const linhas = []
+      for (const t of l) {
+        const mudou = !!vivo && (vivo.modelos.find((m) => m.model_id === t.model_id) || {}).sku === t.sku, x = { model_id: t.model_id, antes: t.de, sku: t.sku, mudou, estoque_ligado: t.ligado }; linhas.push(x); if (!mudou || t.ligado) continue
+        // só passa a ligação que já existia para esta mesma opção; sem ligação antiga, fica para o botão "Ligar estoque"
+        const { data, error } = await sb.from('product_shopee_links').update({ sku: t.sku }).eq('empresa_id', empresaId).eq('shop_id', String(conta.ml_user_id)).eq('item_id', Number(id)).eq('model_id', Number(t.model_id)).eq('sku', t.de).select('sku')
+        x.estoque_ligado = !error && !!data && data.length > 0
+      }
+      const ok = linhas.filter((x) => x.mudou).length; await fechar(ok === l.length ? 'aplicado' : ok ? 'parcial' : 'recusado', { linhas, falha }); await reler(conta, [id])
+      if (!ok) throw erro(falha ? `A Shopee recusou: ${falha}` : 'A Shopee ainda mostra os SKUs antigos. Confira daqui a pouco.', 409)
+      return { linhas }
+    })
+  }
+
   // ── CRIAR (a partir de um anúncio modelo da mesma loja ou de outra loja Shopee da empresa) ──
   async function modeloDe(empresaId, m) { const conta = await contaDe(empresaId, m && m.conta), [id] = idsValidos([m && m.item], 1), x = (await api.brutos(conta, [id])).get(id); if (!x) throw erro('O anúncio modelo não foi encontrado.', 404); return { conta, x, det: x.has_model ? await api.modelos(conta, id) : null, item: null } }
   // DO ZERO: o anúncio modelo (da mesma loja) empresta só os envios e os dados fiscais; categoria, ficha, pacote e variações vêm do pedido.
@@ -478,6 +510,6 @@ function criarServicoShopee({ sb, shopee, estoque, liberada = () => true, http, 
   async function promoItens(empresaId, contaId, id) { const conta = await contaDe(empresaId, contaId); if (!/^\d{1,20}$/.test(String(id))) throw erro('Promoção inválida.'); return { itens: await api.itensDoDesconto(conta, id) } }
   async function historico(empresaId, contaId) { const conta = await contaDe(empresaId, contaId); return { historico: await q(sb.from('shopee_alteracoes').select('id, tipo, item_id, resumo, estado, resultado, criado_em').eq('empresa_id', empresaId).eq('conta_id', conta.id).order('criado_em', { ascending: false }).limit(60), 'o histórico') } }
 
-  return { contas, lista, atualizar, abrir, promoConferir, promoAplicar, promoTirar, promoItens, autoLer, autoSalvar, autoIniciar, autoRodada, autoTodas, precoConferir, precoAplicar, editarConferir, editarAplicar, categorias, novoConferir, novoCriar, vincular, enviarFoto, historico, _memoria: memoria }
+  return { contas, lista, atualizar, abrir, promoConferir, promoAplicar, promoTirar, promoItens, autoLer, autoSalvar, autoIniciar, autoRodada, autoTodas, precoConferir, precoAplicar, editarConferir, editarAplicar, trocarSku, categorias, novoConferir, novoCriar, vincular, enviarFoto, historico, _memoria: memoria }
 }
 module.exports = { criarServicoShopee, hostDaShopee }

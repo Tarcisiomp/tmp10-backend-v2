@@ -76,6 +76,8 @@ function criarApi(shopee) {
     tirarDoDesconto: async (c, id, x) => falhas(await post(c, 'discount/delete_discount_item', { discount_id: Number(id), item_id: Number(x.item_id), ...(x.model_id !== '0' ? { model_id: Number(x.model_id) } : {}) })),
     mudarPrecos: async (c, item, l) => { const f = []; for (const x of lotes(l, 50)) f.push(...falhas(await post(c, 'product/update_price', { item_id: Number(item), price_list: x.map((m) => ({ ...(m.model_id !== '0' ? { model_id: Number(m.model_id) } : { model_id: 0 }), original_price: m.preco })) }))); return f },
     mudarItem: (c, item, corpo) => post(c, 'product/update_item', { item_id: Number(item), ...corpo }),
+    // muda só o SKU das opções (preço, estoque, fotos e model_id ficam como estão)
+    mudarSkus: (c, item, l) => post(c, 'product/update_model', { item_id: Number(item), model: l.map((m) => ({ model_id: Number(m.model_id), model_sku: m.sku })) }),
     listar: async (c, item, ativo) => falhas(await post(c, 'product/unlist_item', { item_list: [{ item_id: Number(item), unlist: !ativo }] })),
     criarItem: (c, corpo) => post(c, 'product/add_item', corpo),
     criarVariacoes: (c, corpo) => post(c, 'product/init_tier_variation', corpo),
