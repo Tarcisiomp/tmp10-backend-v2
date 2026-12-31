@@ -26,7 +26,7 @@ function montar({ item = {}, custo = 4, sem59 = false, recusar = null, ignorar =
       if ('price' in c) it.price = c.price
       if ('status' in c) it.status = c.status
       if ('title' in c) it.title = c.title
-      if (c.attributes) for (const a of c.attributes) { const x = it.attributes.find((y) => y.id === a.id); if (x) x.value_name = a.value_name; else it.attributes.push({ ...a }) }
+      if (c.attributes) for (const a of c.attributes) { const x = it.attributes.find((y) => y.id === a.id); if (x) Object.assign(x, { value_id: a.value_id, value_name: a.value_name }); else it.attributes.push({ ...a }) }
       if (c.pictures) it.pictures = c.pictures
       if (c.variations) { it.variations = c.variations.map((v) => ({ ...it.variations.find((y) => y.id === v.id), ...v })); if ('price' in c.variations[0]) it.price = c.variations[0].price }
       return { data: {} }
@@ -111,6 +111,10 @@ test('anúncio de outra conta e outra empresa: recusado', async () => {
 })
 test('foto: só JPG ou PNG de verdade', async () => {
   const m = montar(); await assert.rejects(m.s.enviarFoto(EMP, 'c1', Buffer.from('<svg>')), /JPG ou PNG/); assert.equal((await m.s.enviarFoto(EMP, 'c1', Buffer.from([0xff, 0xd8, 1]))).foto.id, 'FOTO-9')
+})
+test('ficha: "N/A" vai como não se aplica do Mercado Livre, é conferido e repetir não envia de novo', async () => {
+  const m = montar(), { r } = await m.mudar({ ficha: { LINE: 'N/A' } }); assert.deepEqual(m.puts, [{ attributes: [{ id: 'LINE', value_id: '-1', value_name: null }] }]); assert.equal(r.estado, 'aplicado')
+  assert.equal((await m.s.abrir(EMP, 'c1', ID)).ficha.find((a) => a.id === 'LINE').valor, 'N/A'); await assert.rejects(m.s.preparar(EMP, 'c1', ID, { ficha: { LINE: 'N/A' } })); assert.equal(m.puts.length, 1)
 })
 test('em revisão esperando correção: deixa trocar fotos, título e descrição; preço e ficha continuam travados; outra revisão trava tudo', async () => {
   const FOTOS = { fotos: ['FOTO-3', 'FOTO-1'] }, a = montar({ item: { status: 'under_review', sub_status: ['waiting_for_patch'] } })

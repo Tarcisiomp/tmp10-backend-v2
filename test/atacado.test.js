@@ -6,11 +6,11 @@ const { criarAtacado } = require('../src/anuncios/atacado')
 const { criarClienteAnuncios } = require('../src/anuncios/servico')
 const U = { id: 'u1' }, ID = 'MLB1000001', P = { minimo: 3, desconto_pct: 10 }
 
-function monta({ item = {}, custo = 20, custos = null, promos = [], faixas = [], tags = ['business'], rec = { recommendations: [{ quantity: 3, discount: { percentage: 6 } }] }, recusar = null, perf = null } = {}) {
+function monta({ item = {}, custo = 20, custos = null, promos = [], faixas = [], tags = ['business'], antigas = [], rec = { recommendations: [{ quantity: 3, discount: { percentage: 6 } }] }, recusar = null, perf = null } = {}) {
   const it = { id: ID, seller_id: 7, title: 'Kit', status: 'active', price: 100, category_id: 'C', listing_type_id: 'gold_special', shipping: { free_shipping: true }, variations: [], attributes: [{ id: 'SELLER_SKU', value_name: 'A' }], ...item }
-  const envios = [], gravou = {}; let atual = faixas, versao = 9
-  const ml = { item: async () => JSON.parse(JSON.stringify(it)), vendedor: async () => ({ tags }), precos: async () => ({ version: versao, prices: [{ id: '1', amount: it.price, conditions: {} }], price_per_quantity: atual }), recomendacaoAtacado: async () => rec,
-    gravarAtacado: async (c, id, v, f) => { envios.push({ v, f }); if (recusar) throw Object.assign(new Error(recusar), { statusML: 400, doML: true }); versao++; atual = f.map((x, i) => ({ id: String(20 + i), ...x })) },
+  const envios = [], gravou = {}; let atual = faixas, versao = 9, velhas = antigas
+  const ml = { item: async () => JSON.parse(JSON.stringify(it)), vendedor: async () => ({ tags }), precos: async () => ({ version: versao, prices: [{ id: '1', amount: it.price, conditions: {} }, ...velhas], price_per_quantity: atual }), recomendacaoAtacado: async () => rec,
+    gravarAtacado: async (c, id, v, f, tirar) => { envios.push(tirar ? { v, f, tirar } : { v, f }); if (tirar) velhas = []; if (recusar) throw Object.assign(new Error(recusar), { statusML: 400, doML: true }); versao++; atual = f.map((x, i) => ({ id: String(20 + i), ...x })) },
     objetivos: async () => { if (!perf) throw Object.assign(new Error('nf'), { statusML: 404 }); return perf } }
   const sb = { from: (t) => { const q = { select: () => q, eq: () => q, in: () => q, insert: (v) => { (gravou[t] = gravou[t] || []).push(v); return q }, update: (v) => { (gravou[t + ':u'] = gravou[t + ':u'] || []).push(v); return q }, then: (a, b) => Promise.resolve({ data: t === 'products' ? custos || [] : [{ id: 'h' }], error: null }).then(a, b) }; return q } }
   const apoio = { contaML: async () => ({ id: 'c', nickname: 'LOJA', ml_user_id: '7' }), impostoDaEmpresa: async () => 10, produtosPorItem: async () => new Map(custo === null ? [] : [[ID, { sku: 'A', custo_produto: custo, custo_embalagem: 0 }]]), tarifa: async () => ({ percentual: 12, fixo: 0, percentage_fee: 12, fixed_fee: 0 }), freteDaLoja: async () => ({ valor: 15, custo: 15 }) }
@@ -34,6 +34,13 @@ test('sem custo, conta não liberada, outro atacado, desconto abaixo do exigido 
 test('frete das 3 unidades juntas maior que o contado desconta do lucro e pode bloquear', async () => {
   const rec = (cost) => ({ recommendations: [{ quantity: 3, discount: { percentage: 6 }, shipping: { cost } }] }), a = await monta({ rec: rec(20) }).conferir(), b = await monta({ rec: rec(60) }).conferir()
   assert.equal(a.situacao, 'pode'); assert.equal(Math.round((a.lucro - b.lucro) * 100) / 100, 5); assert.equal((await monta({ rec: rec(400) }).conferir()).situacao, 'bloqueado')
+})
+test('atacado antigo em reais: só troca se pedirem, tirando o antigo; com prejuízo não troca', async () => {
+  const antigas = [{ id: '7', amount: 99.9, conditions: { min_purchase_unit: 3 } }], m = monta({ antigas })
+  await assert.rejects(m.aplicar(), /outro preço/); assert.equal(m.envios.length, 0)
+  const r = await m.aplicar({ substituir: true }); assert.equal(r.situacao, 'aplicado'); assert.equal(m.envios[0].tirar, true); assert.equal(r.faixas.length, 1); assert.equal(r.faixas[0].desconto_pct, 10)
+  const n = monta({ antigas, custo: 70 }); await assert.rejects(n.aplicar({ substituir: true }), /preju/); assert.equal(n.envios.length, 0)
+  const k = monta({ faixas: [{ id: '5', percentage: 5, conditions: { min_purchase_unit: 2 } }] }); await k.aplicar({ substituir: true }); assert.equal(k.envios[0].tirar, undefined)
 })
 test('variações: vale o maior custo; variação sem custo bloqueia', async () => {
   const v = (s) => ({ id: s, price: 100, attributes: [{ id: 'SELLER_SKU', value_name: s }] }), item = { variations: [v('A'), v('B')] }
