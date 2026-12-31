@@ -100,7 +100,9 @@ function criarServicoAnuncios({ sb, ml, mlPromo, apoio, log = console.log, agora
   }
   function permissoes(it) {
     const p = {}, vendeu = num(it.sold_quantity) > 0, catalogo = !!it.catalog_listing
-    if (!['active', 'paused'].includes(it.status)) for (const c of CAMPOS) p[c] = `o anúncio está "${it.status}" no Mercado Livre`
+    // 31/12/2026: em revisão "esperando correção", o Mercado Livre pede justamente para trocar título, fotos ou descrição
+    const corrigir = it.status === 'under_review' && (it.sub_status || []).includes('waiting_for_patch')
+    if (!['active', 'paused'].includes(it.status)) for (const c of CAMPOS) if (!(corrigir && ['titulo', 'fotos', 'descricao'].includes(c))) p[c] = `o anúncio está "${it.status}" no Mercado Livre`
     if (vendeu) p.titulo = p.titulo || 'o Mercado Livre trava o título depois da primeira venda'
     if (catalogo) for (const c of ['titulo', 'ficha', 'fotos']) p[c] = p[c] || 'anúncio de catálogo: quem define isto é o Mercado Livre'
     const precos = new Set((it.variations || []).map((v) => num(v.price)))
