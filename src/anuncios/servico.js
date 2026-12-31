@@ -21,6 +21,9 @@ const NOME = { titulo: 'Título', ficha: 'Ficha técnica', fotos: 'Fotos', descr
 const MAX_FOTOS = 12
 // atributos que não se mexe por aqui: identificação, estoque/envio e os que o ML calcula
 const FICHA_BLOQUEADA = /^(SELLER_SKU|GTIN|EMPTY_GTIN_REASON|ITEM_CONDITION|LISTING_|SELLER_PACKAGE_|PACKAGE_|SHIPMENT_|CATALOG|SYI_|PRODUCT_FEATURES)/
+// "não se aplica" da ficha: para o Mercado Livre é value_id -1 sem valor; aqui aparece e é pedido como texto
+const NAO_SE_APLICA = 'N/A'
+const naoSeAplica = (a) => String(a.value_id) === '-1' && (a.value_name === null || a.value_name === undefined || /^n\/a$/i.test(a.value_name))
 const num = (v) => (v === null || v === undefined || v === '' || typeof v === 'boolean' || !Number.isFinite(Number(v)) ? null : Number(v))
 const texto = (v) => String(v === null || v === undefined ? '' : v).replace(/\r\n?/g, '\n')
 function erro(msg, status = 400, extra = {}) { return Object.assign(new Error(msg), { status, ...extra }) }
@@ -61,7 +64,7 @@ function criarClienteAnuncios({ http, getToken, esperar = (ms) => new Promise((r
     alterar: (conta, id, corpo) => chamar(conta, 'PUT', `/items/${c(id)}`, corpo),
     // atacado (preço por quantidade) e objetivos do anúncio — atacado.js
     precos: (conta, id) => chamar(conta, 'GET', `/items/${c(id)}/prices?display_version=true`, null, { 'show-all-prices': 'true' }),
-    gravarAtacado: (conta, id, versao, faixas) => chamar(conta, 'POST', `/items/${c(id)}/prices/price-per-quantity`, { price_per_quantity: faixas }, { 'X-Version': String(versao) }),
+    gravarAtacado: (conta, id, versao, faixas, tirarAntigo) => chamar(conta, 'POST', `/items/${c(id)}/prices/price-per-quantity${tirarAntigo ? '?remove-absolute-pxq=true' : ''}`, { price_per_quantity: faixas }, { 'X-Version': String(versao) }),
     recomendacaoAtacado: (conta, id, minimo, preco) => chamar(conta, 'POST', '/prices-per-quantity/v1/recommendations', { item_id: id, range_item_quantities: [minimo], price: { standard_amount: preco, currency: 'BRL' } }),
     objetivos: (conta, id) => chamar(conta, 'GET', `/item/${c(id)}/performance`),
     alterarDescricao: (conta, id, existe, t) => chamar(conta, existe ? 'PUT' : 'POST', `/items/${c(id)}/description${existe ? '?api_version=2' : ''}`, { plain_text: t }),
@@ -98,7 +101,7 @@ function criarServicoAnuncios({ sb, ml, mlPromo, apoio, log = console.log, agora
     const vars = Array.isArray(it.variations) ? it.variations : []
     return {
       titulo: it.family_name || it.title || '', preco: num(it.price), situacao: it.status || null, descricao: desc.texto,
-      ficha: Object.fromEntries((it.attributes || []).filter((a) => a && a.id && a.value_name !== null && a.value_name !== undefined && !FICHA_BLOQUEADA.test(a.id)).map((a) => [a.id, String(a.value_name)]).sort((a, b) => (a[0] < b[0] ? -1 : 1))),
+      ficha: Object.fromEntries((it.attributes || []).filter((a) => a && a.id && (naoSeAplica(a) || (a.value_name !== null && a.value_name !== undefined)) && !FICHA_BLOQUEADA.test(a.id)).map((a) => [a.id, naoSeAplica(a) ? NAO_SE_APLICA : String(a.value_name)]).sort((a, b) => (a[0] < b[0] ? -1 : 1))),
       fotos: (it.pictures || []).map((p) => String(p.id)),
       variacoes: vars.map((v) => ({ id: v.id, preco: num(v.price), fotos: (v.picture_ids || []).map(String) }))
     }
@@ -241,7 +244,7 @@ function criarServicoAnuncios({ sb, ml, mlPromo, apoio, log = console.log, agora
     if (campo === 'titulo') return it.family_name ? { family_name: d.titulo } : { title: d.titulo }
     if (campo === 'preco') return vs.length ? { variations: vs.map((v) => ({ id: v.id, price: d.preco })) } : { price: d.preco }
     if (campo === 'situacao') return { status: d.situacao }
-    if (campo === 'ficha') return { attributes: Object.entries(d.ficha).map(([id, v]) => (v === null ? { id, value_id: null, value_name: null } : { id, value_name: v })) }
+    if (campo === 'ficha') return { attributes: Object.entries(d.ficha).map(([id, v]) => (v === null ? { id, value_id: null, value_name: null } : v === NAO_SE_APLICA ? { id, value_id: '-1', value_name: null } : { id, value_name: v })) }
     const novas = d.fotos.filter((x) => !estado.fotos.includes(x)), corpo = { pictures: d.fotos.map((id) => ({ id })) }
     if (vs.length) corpo.variations = vs.map((v) => ({ id: v.id, picture_ids: d.fotos.filter((x) => v.fotos.includes(x) || novas.includes(x)).slice(0, 10) }))
     return corpo

@@ -79,7 +79,8 @@ function criarAtacado({ sb, ml, mlPromo, apoio, explicarErro, log = console.log,
     Object.assign(volta, { menor_preco: menor, preco_atacado: k.preco, lucro: k.lucro, margem_pct: k.margem_pct, custo: k.custo })
     if (!k.aprovado || !(k.lucro > 0)) return { ...volta, situacao: 'bloqueado', motivo: k.motivo || 'Bloqueado: no atacado não sobra lucro.' }
     if (volta.igual) return { ...volta, situacao: 'ja_tem' }
-    if (faixas.length) return { ...volta, situacao: 'tem_outro', motivo: 'Já existe outro preço de atacado neste anúncio.' }
+    // outro atacado (inclusive o do modelo antigo, em reais) só é trocado se pedirem
+    if (faixas.length && !(p && p.substituir === true)) return { ...volta, situacao: 'tem_outro', motivo: 'Já existe outro preço de atacado neste anúncio.' }
     const rec = await ml.recomendacaoAtacado(conta, id, minimo, num(it.price)), x = ((rec && rec.recommendations) || []).find((y) => num(y.quantity) === minimo)
     if (x) {
       volta.minimo_ml_pct = num((x.discount || {}).percentage)
@@ -126,7 +127,7 @@ function criarAtacado({ sb, ml, mlPromo, apoio, explicarErro, log = console.log,
     const { id, conta, it } = await ler(empresaId, contaId, itemId)
     if (num(it.price) !== c.preco) throw erro('O preço mudou agora. Confira de novo. Nada foi enviado.', 409)
     const faixa = { type: 'discount_percentage', percentage: c.desconto_pct, conditions: { context_restrictions: CONTEXTO, min_purchase_unit: c.minimo, eligible: true } }
-    const faixas = await gravar(empresaId, usuario, contaId, id, conta, it, c.faixas, [{ minimo: c.minimo, desconto_pct: c.desconto_pct }], () => ml.gravarAtacado(conta, id, c.versao, [faixa]), (f) => f.some((y) => y.minimo === c.minimo && y.desconto_pct === c.desconto_pct))
+    const faixas = await gravar(empresaId, usuario, contaId, id, conta, it, c.faixas, [{ minimo: c.minimo, desconto_pct: c.desconto_pct }], () => ml.gravarAtacado(conta, id, c.versao, [faixa], c.antigas > 0), (f) => f.length === 1 && f[0].minimo === c.minimo && f[0].desconto_pct === c.desconto_pct)
     return { ...c, faixas, situacao: 'aplicado' }
   }
 
