@@ -289,6 +289,7 @@ function criarServicoAnuncios({ sb, ml, mlPromo, apoio, log = console.log, agora
     return { alteracoes: (data || []).map((x) => {
       if ((x.campos || []).includes('novo_anuncio')) return { id: x.id, campos: [`Anúncio novo criado a partir deste${x.resultado && x.resultado.novo_item ? `: ${x.resultado.novo_item}` : ''}`], estado: x.estado, resultado: x.resultado, criado_em: x.criado_em, voltar: null }
       if ((x.campos || []).includes('tipo')) return { id: x.id, campos: [x.depois.tipo === 'gold_special' ? 'Premium → Clássico' : 'Clássico → Premium'], estado: x.estado, resultado: x.resultado, criado_em: x.criado_em, voltar: null }
+      if ((x.campos || []).includes('sku')) return { id: x.id, campos: [`SKU: ${x.antes.sku} → ${x.depois.sku}`], estado: x.estado, resultado: x.resultado, criado_em: x.criado_em, voltar: null }
       const voltar = {} // o que reenviar para desfazer
       for (const c of x.campos || []) voltar[c] = c === 'ficha' ? Object.fromEntries(Object.keys(x.depois.ficha || {}).map((k) => [k, (x.antes.ficha || {})[k] || ''])) : x.antes[c]
       return { id: x.id, campos: (x.campos || []).map((c) => NOME[c]), estado: x.estado, resultado: x.resultado, criado_em: x.criado_em, voltar }
