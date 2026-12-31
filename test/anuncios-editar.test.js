@@ -112,3 +112,9 @@ test('anúncio de outra conta e outra empresa: recusado', async () => {
 test('foto: só JPG ou PNG de verdade', async () => {
   const m = montar(); await assert.rejects(m.s.enviarFoto(EMP, 'c1', Buffer.from('<svg>')), /JPG ou PNG/); assert.equal((await m.s.enviarFoto(EMP, 'c1', Buffer.from([0xff, 0xd8, 1]))).foto.id, 'FOTO-9')
 })
+test('em revisão esperando correção: deixa trocar fotos, título e descrição; preço e ficha continuam travados; outra revisão trava tudo', async () => {
+  const FOTOS = { fotos: ['FOTO-3', 'FOTO-1'] }, a = montar({ item: { status: 'under_review', sub_status: ['waiting_for_patch'] } })
+  const p = await a.s.preparar(EMP, 'c1', ID, FOTOS); await a.s.aplicar(EMP, ADM, 'c1', ID, { alteracoes: FOTOS, digital: p.digital, confirmar: true }); assert.deepEqual(a.puts, [{ pictures: [{ id: 'FOTO-3' }, { id: 'FOTO-1' }] }])
+  await assert.rejects(a.s.preparar(EMP, 'c1', ID, { preco: 50 }), /under_review/); await assert.rejects(a.s.preparar(EMP, 'c1', ID, { ficha: { LINE: 'Z' } }), /under_review/)
+  await assert.rejects(montar({ item: { status: 'under_review', sub_status: ['forbidden'] } }).s.preparar(EMP, 'c1', ID, FOTOS), /under_review/)
+})
