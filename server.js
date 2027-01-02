@@ -670,7 +670,10 @@ async function getShopeeEscrowDetail(account, orderSn, token, signal) {
     // Valor líquido que realmente cai na conta do vendedor
     const valorLiquido = inc.escrow_amount != null ? inc.escrow_amount : null
 
-    return { saleFee, freteVendedor, valorLiquido }
+    // frete que o comprador pagou (vai na nota e paga imposto — SQL 63)
+    const freteCliente = inc.buyer_paid_shipping_fee != null ? Number(inc.buyer_paid_shipping_fee) : null
+
+    return { saleFee, freteVendedor, valorLiquido, freteCliente }
   } catch (e) {
     console.error(`[Shopee] Erro get_escrow_detail (${orderSn}):`, e.response?.data || e.message)
     return null
@@ -3231,6 +3234,15 @@ const caixaLojas = criarRotasCaixa({ sb, http: axios, getToken, shopee: shopeeCl
 app.use(caixaLojas.router)
 if (String(process.env.CAIXA_LOJAS_HABILITADO || '1') !== '0') {
   cron.schedule('12,42 * * * *', rotinas.agendada('caixa-lojas', ({ signal }) => caixaLojas.atualizarTodas({ signal }), { limiteMs: 20 * 60 * 1000 }), { timezone: 'America/Sao_Paulo' })
+}
+
+// ── IMPOSTO DO FRETE PAGO PELO CLIENTE (src/financeiro/impostoFrete.js + SQL 63)
+// A cada 10 min completa as vendas novas com o frete que o cliente pagou (só leitura no ML e na Shopee). Desligar: IMPOSTO_FRETE_HABILITADO=0
+const { criarRotasImpostoFrete } = require('./src/financeiro/impostoFrete')
+const impostoFrete = criarRotasImpostoFrete({ sb, http: axios, getToken, escrowShopee: getShopeeEscrowDetail })
+app.use(impostoFrete.router)
+if (String(process.env.IMPOSTO_FRETE_HABILITADO || '1') !== '0') {
+  cron.schedule('3-59/10 * * * *', rotinas.agendada('frete-do-cliente', ({ signal }) => impostoFrete.completar({ signal }), { limiteMs: 8 * 60 * 1000 }), { timezone: 'America/Sao_Paulo' })
 }
 
 // ── DEVOLUÇÕES E CANCELAMENTOS DO MERCADO LIVRE — Etapa B (src/financeiro/devolucoesML.js + SQL 57)
