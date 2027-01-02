@@ -3221,6 +3221,11 @@ app.use(criarRotasFinanceiroDocumentos({ sb, http: axios, env: process.env }))
 const { criarRotasCobrancasML } = require('./src/financeiro/cobrancasML')
 app.use(criarRotasCobrancasML({ sb, http: axios, getToken, env: process.env }))
 
+// ── CAIXA DAS LOJAS — Etapa 1: teste de LEITURA do saldo das contas (src/financeiro/saldos.js). Não grava nem move dinheiro.
+// Só administrador. Desligar: CAIXA_LOJAS_HABILITADO=0
+const { criarRotasSaldos } = require('./src/financeiro/saldos')
+app.use(criarRotasSaldos({ sb, http: axios, getToken, shopee: shopeeCliente, env: process.env }))
+
 // ── DEVOLUÇÕES E CANCELAMENTOS DO MERCADO LIVRE — Etapa B (src/financeiro/devolucoesML.js + SQL 57)
 // Lê na API oficial (só GET) as reclamações/devoluções dos últimos 60 dias e grava 1 linha por pedido em ml_devolucoes,
 // marcando a venda como ANULADA quando o pedido foi cancelado ou o reembolso foi total. Não mexe em ml_orders, estoque,
