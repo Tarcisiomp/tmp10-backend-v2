@@ -3225,6 +3225,13 @@ app.use(criarRotasCobrancasML({ sb, http: axios, getToken, env: process.env }))
 // Só administrador. Desligar: CAIXA_LOJAS_HABILITADO=0
 const { criarRotasSaldos } = require('./src/financeiro/saldos')
 app.use(criarRotasSaldos({ sb, http: axios, getToken, shopee: shopeeCliente, env: process.env }))
+// Etapa 2: o caixa (src/financeiro/caixa.js + SQL 62). Lê o que cada loja liberou a cada 30 min; sai só com Paguei/Retirei.
+const { criarRotasCaixa } = require('./src/financeiro/caixa')
+const caixaLojas = criarRotasCaixa({ sb, http: axios, getToken, shopee: shopeeCliente, env: process.env })
+app.use(caixaLojas.router)
+if (String(process.env.CAIXA_LOJAS_HABILITADO || '1') !== '0') {
+  cron.schedule('12,42 * * * *', rotinas.agendada('caixa-lojas', ({ signal }) => caixaLojas.atualizarTodas({ signal }), { limiteMs: 20 * 60 * 1000 }), { timezone: 'America/Sao_Paulo' })
+}
 
 // ── DEVOLUÇÕES E CANCELAMENTOS DO MERCADO LIVRE — Etapa B (src/financeiro/devolucoesML.js + SQL 57)
 // Lê na API oficial (só GET) as reclamações/devoluções dos últimos 60 dias e grava 1 linha por pedido em ml_devolucoes,
