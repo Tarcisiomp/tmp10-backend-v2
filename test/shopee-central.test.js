@@ -143,3 +143,8 @@ test('troca só as fotos das opções: mesmos model_id, SKU, preço e estoque; o
     assert.deepEqual(i.tier_variation[0].option_list.map((o) => o.image.image_id), outras.map((o, n) => (n === ix ? 'br-foto-nova-1' : o))); assert.equal(JSON.stringify(i.model), antes); assert.equal(env('product/update_tier_variation').length, quebra ? 2 : 1); assert.equal(env('product/update_item').length, 0)
     await assert.rejects(s.editarConferir(EMP, C1, '1002', { alteracoes: { fotos_opcoes: { 999: 'br-foto-nova-1' } } }), /inválida/) }
 })
+
+test('promoções do anúncio: mostra a que não é desconto comum e não envia nada', async () => {
+  const m = await montar(), r = await m.s.promocoesDe(EMP, C1, { itens: ['1001'] })
+  assert.deepEqual(r.promocoes.map((x) => [x.item_id, x.model_id, x.tipo, x.preco]), [['1001', '5', 'In-Shop Flash Sale', 9.9]]); assert.ok(!m.sh.chamadas.some((c) => ESCRITA.test(c.p)))
+})
