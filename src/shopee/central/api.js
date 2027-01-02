@@ -59,6 +59,20 @@ function criarApi(shopee) {
     }
     return l
   }
+  // TODAS as promoções em que o anúncio está (desconto, relâmpago da loja, campanha da Shopee, combo…), só leitura.
+  // Usado para achar a promoção que segura o preço quando o anúncio já saiu do desconto comum.
+  async function promocoesDoItem(conta, ids) {
+    const l = []
+    for (const g of lotes([...new Set(ids.map(String))], 50)) {
+      const r = await get(conta, 'product/get_item_promotion', { item_id_list: g.join(',') })
+      for (const i of r.success_list || []) for (const p of i.promotion || []) {
+        const pr = Array.isArray(p.promotion_price_info) ? p.promotion_price_info[0] : p.promotion_price_info
+        l.push({ item_id: String(i.item_id), model_id: p.model_id ? String(p.model_id) : '0', tipo: p.promotion_type || null, id: p.promotion_id ? String(p.promotion_id) : null, fase: p.promotion_staging || null, preco: num(pr && pr.promotion_price), inicio: mil(p.start_time), fim: mil(p.end_time) })
+      }
+      for (const f of r.failure_list || []) l.push({ item_id: String(f.item_id), erro: f.failed_reason || 'não lido' })
+    }
+    return l
+  }
   // linhas [{item_id, model_id, preco}] → item_list da Shopee
   function itemList(linhas) {
     const m = new Map()
@@ -69,7 +83,7 @@ function criarApi(shopee) {
   async function porEmDesconto(conta, id, linhas) { const f = []; for (const l of lotes(itemList(linhas), 20)) f.push(...falhas(await post(conta, 'discount/add_discount_item', { discount_id: Number(id), item_list: l }))); return f }
   async function mudarDesconto(conta, id, linhas) { const f = []; for (const l of lotes(itemList(linhas), 20)) f.push(...falhas(await post(conta, 'discount/update_discount_item', { discount_id: Number(id), item_list: l }))); return f }
 
-  return { idsDaLoja, brutos, modelos, montar, nomeDoModelo, descontos, itensDoDesconto, porEmDesconto, mudarDesconto, lotes, falhas,
+  return { idsDaLoja, brutos, modelos, montar, nomeDoModelo, descontos, itensDoDesconto, promocoesDoItem, porEmDesconto, mudarDesconto, lotes, falhas,
     criarDesconto: async (c, nome, ini, fim) => String((await post(c, 'discount/add_discount', { discount_name: nome, start_time: ini, end_time: fim })).discount_id || ''),
     apagarDesconto: (c, id) => post(c, 'discount/delete_discount', { discount_id: Number(id) }),
     encerrarDesconto: (c, id) => post(c, 'discount/end_discount', { discount_id: Number(id) }),

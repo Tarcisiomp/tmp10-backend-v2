@@ -36,6 +36,7 @@ function criarRotasShopeeCentral({ sb, env = process.env, shopee, estoque, liber
   router.post(`${c}/anuncios/:item/conferir`, ...guarda, admin, r((q) => s.editarConferir(...v(q), q.params.item, b(q))))
   router.post(`${c}/anuncios/:item/aplicar`, ...guarda, admin, r((q) => s.editarAplicar(...u(q), q.params.item, b(q))))
   router.post(`${c}/anuncios/:item/sku`, ...guarda, admin, r((q) => s.trocarSku(...u(q), q.params.item, b(q))))
+  router.post(`${c}/promocoes-do-anuncio`, ...guarda, admin, r((q) => s.promocoesDe(...v(q), b(q))))
   router.post(`${c}/promocao/conferir`, ...guarda, r((q) => s.promoConferir(...v(q), b(q))))
   router.post(`${c}/promocao/aplicar`, ...guarda, admin, r((q) => s.promoAplicar(...u(q), b(q))))
   router.post(`${c}/promocao/tirar`, ...guarda, admin, r((q) => s.promoTirar(...u(q), b(q))))

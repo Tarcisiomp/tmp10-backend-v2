@@ -242,6 +242,9 @@ function criarServicoShopee({ sb, shopee, estoque, liberada = () => true, http, 
     for (const c of data || []) { if (signal && signal.aborted) return; try { await autoRodada(c.empresa_id, c.conta_id, { id: null }, signal) } catch (e) { log(`[SHOPEE-CENTRAL] promoção automática ${c.conta_id}: ${e.message}`) } }
   }
 
+  // ── PROMOÇÕES DO ANÚNCIO ── todas, inclusive as que não são desconto comum. Só leitura.
+  async function promocoesDe(empresaId, contaId, p) { const conta = await contaDe(empresaId, contaId); return { promocoes: await api.promocoesDoItem(conta, idsValidos(p.itens)) } }
+
   // ── PREÇO ──
   async function planoPreco(empresaId, contaId, p) {
     const conta = await contaDe(empresaId, contaId), ids = idsValidos(p.itens), porMargem = !p.precos, margem = num(p.margem) ?? 30
@@ -510,6 +513,6 @@ function criarServicoShopee({ sb, shopee, estoque, liberada = () => true, http, 
   async function promoItens(empresaId, contaId, id) { const conta = await contaDe(empresaId, contaId); if (!/^\d{1,20}$/.test(String(id))) throw erro('Promoção inválida.'); return { itens: await api.itensDoDesconto(conta, id) } }
   async function historico(empresaId, contaId) { const conta = await contaDe(empresaId, contaId); return { historico: await q(sb.from('shopee_alteracoes').select('id, tipo, item_id, resumo, estado, resultado, criado_em').eq('empresa_id', empresaId).eq('conta_id', conta.id).order('criado_em', { ascending: false }).limit(60), 'o histórico') } }
 
-  return { contas, lista, atualizar, abrir, promoConferir, promoAplicar, promoTirar, promoItens, autoLer, autoSalvar, autoIniciar, autoRodada, autoTodas, precoConferir, precoAplicar, editarConferir, editarAplicar, trocarSku, categorias, novoConferir, novoCriar, vincular, enviarFoto, historico, _memoria: memoria }
+  return { contas, lista, atualizar, abrir, promoConferir, promoAplicar, promoTirar, promoItens, promocoesDe, autoLer, autoSalvar, autoIniciar, autoRodada, autoTodas, precoConferir, precoAplicar, editarConferir, editarAplicar, trocarSku, categorias, novoConferir, novoCriar, vincular, enviarFoto, historico, _memoria: memoria }
 }
 module.exports = { criarServicoShopee, hostDaShopee }
