@@ -59,7 +59,7 @@ function criarServico({ sb, envioPush = null, log = console.log, agora = () => n
     const pedidos = todos.filter((o) => !ehAnulado(o))
     const anuladas = todos.filter(ehAnulado).map((o) => ({ pedido: String(o.ml_order_id), conta: o.account_nickname || null, data: o.created_at_ml, valor: Number(o.total_amount) || 0 }))
     const ext = externas ? await dados.vendasExternas(sb, empresaId, per) : null
-    const linhas = dre.calcularVendas({ pedidosMarketplace: pedidos, produtos, impostoGlobalPct: fin.impostoGlobalPct, externas: ext })
+    const linhas = dre.calcularVendas({ pedidosMarketplace: pedidos, produtos, impostoGlobalPct: fin.impostoGlobalPct, vigencias: fin.vigencias, externas: ext })
     return { linhas, produtos, fin, ext, gastosDia, anuladas, fretesDev: fretesDev || [] }
   }
   const resumoAnuladas = (lista) => ({ qtd: lista.length, valor: Math.round(lista.reduce((s, a) => s + a.valor, 0) * 100) / 100 })

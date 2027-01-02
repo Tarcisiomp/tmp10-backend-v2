@@ -5,7 +5,7 @@
 //   − comissão do marketplace (sale_fee)
 //   − frete pago pelo vendedor (shipping_cost_ml)
 //   − imposto informado pelo marketplace (taxes_amount)
-//   − imposto interno (config_financeiro.imposto_global % sobre o faturamento)
+//   − imposto interno (% do produto sobre o faturamento + % do frete sobre o frete que o CLIENTE pagou; SQL 63, com data de início)
 //   − custo do produto (products.custo_produto × quantidade)
 //   − embalagem (products.custo_embalagem + custo_saquinho) × quantidade
 //   − frete cadastrado no produto (products.custo_frete) × quantidade
@@ -35,23 +35,39 @@ function mapaProdutos(produtos) {
 }
 
 function zero() {
-  return { faturamento: 0, custo_produto: 0, embalagem: 0, frete_produto: 0, outros: 0, comissao: 0, frete_marketplace: 0, imposto_marketplace: 0, imposto_interno: 0, lucro: 0 }
+  return { faturamento: 0, custo_produto: 0, embalagem: 0, frete_produto: 0, outros: 0, comissao: 0, frete_marketplace: 0, imposto_marketplace: 0, imposto_interno: 0, imposto_frete: 0, frete_cliente: 0, lucro: 0 }
 }
 function somar(a, b, fator = 1) { for (const k of Object.keys(a)) a[k] += (b[k] || 0) * fator; return a }
 
+// % do imposto no dia da venda (dia de Brasília). Sem imposto com data cadastrado: a % geral, e nada no frete.
+function impostoNoDia(vigencias, dia, geral) {
+  let v = null
+  for (const x of vigencias || []) if (x.desde <= dia && (!v || x.desde > v.desde)) v = x
+  return v ? { produto_pct: v.produto_pct, frete_pct: v.frete_pct } : { produto_pct: geral, frete_pct: 0 }
+}
+
 // Uma venda de marketplace → linha do DRE (+ fatias por item, para lucro por produto/anúncio)
-function calcularPedidoMarketplace(o, prodMap, impostoGlobalPct) {
+function calcularPedidoMarketplace(o, prodMap, impostoGeral, vigencias = []) {
   const pend = []
   const fat = n(o.total_amount)
   if (fat === null) pend.push('valor da venda não informado')
   const v = zero()
-  v.faturamento = fat || 0
+  // frete que o cliente pagou: vai para o marketplace, não é venda nossa. A Shopee manda o total JÁ com esse frete; o Mercado Livre, sem.
+  const shopee = marketplaceDo(o) === 'shopee'
+  v.frete_cliente = Math.max(0, n(o.frete_cliente) || 0)
+  if (shopee) v.frete_cliente = Math.min(v.frete_cliente, fat || 0)
+  v.faturamento = (fat || 0) - (shopee ? v.frete_cliente : 0)
+  const dia = o.created_at_ml ? new Date(new Date(o.created_at_ml).getTime() - 3 * 3600 * 1000).toISOString().slice(0, 10) : '9999-12-31'
+  const pct = impostoNoDia(vigencias, dia, impostoGeral), impostoGlobalPct = pct.produto_pct
   v.comissao = n(o.sale_fee) || 0
   v.frete_marketplace = n(o.shipping_cost_ml) || 0
   v.imposto_marketplace = n(o.taxes_amount) || 0
   if (o.custos_confirmados === false) pend.push('taxas/frete do marketplace ainda provisórios')
   if (impostoGlobalPct === null) pend.push('imposto interno não configurado (Financeiro → Configurações)')
-  else v.imposto_interno = v.faturamento * impostoGlobalPct / 100
+  else {
+    v.imposto_frete = v.frete_cliente * (pct.frete_pct || 0) / 100
+    v.imposto_interno = v.faturamento * impostoGlobalPct / 100 + v.imposto_frete
+  }
 
   const itens = itensDo(o)
   if (!itens.length) pend.push('pedido sem itens')
@@ -83,6 +99,7 @@ function calcularPedidoMarketplace(o, prodMap, impostoGlobalPct) {
     const x = zero()
     x.faturamento = v.faturamento / partes; x.comissao = v.comissao / partes; x.frete_marketplace = v.frete_marketplace / partes
     x.imposto_marketplace = v.imposto_marketplace / partes; x.imposto_interno = v.imposto_interno / partes
+    x.imposto_frete = v.imposto_frete / partes; x.frete_cliente = v.frete_cliente / partes
     somar(x, f.custos)
     x.lucro = x.faturamento - x.comissao - x.frete_marketplace - x.imposto_marketplace - x.imposto_interno - x.custo_produto - x.embalagem - x.frete_produto - x.outros
     return { sku: f.sku, nome: f.nome, quantidade: f.quantidade, anuncio: f.anuncio, valores: x, pendencias: f.pendencias }
@@ -145,9 +162,9 @@ function prepararExternas(ext) {
 }
 
 // Todas as vendas do período, já calculadas
-function calcularVendas({ pedidosMarketplace = [], produtos = [], impostoGlobalPct = null, externas = null }) {
+function calcularVendas({ pedidosMarketplace = [], produtos = [], impostoGlobalPct = null, vigencias = [], externas = null }) {
   const prodMap = mapaProdutos(produtos)
-  const linhas = pedidosMarketplace.map((o) => calcularPedidoMarketplace(o, prodMap, impostoGlobalPct))
+  const linhas = pedidosMarketplace.map((o) => calcularPedidoMarketplace(o, prodMap, impostoGlobalPct, vigencias))
   if (externas) {
     const ctx = prepararExternas(externas)
     for (const p of externas.pedidos || []) linhas.push(calcularPedidoExterno(p, ctx))
@@ -175,7 +192,7 @@ function formatar(v, qtdPedidos) {
   return {
     faturamento: r2(v.faturamento), custo: r2(custo), custo_produto: r2(v.custo_produto), embalagem: r2(v.embalagem), frete_produto: r2(v.frete_produto), outros: r2(v.outros),
     taxas: r2(taxas), comissao: r2(v.comissao), frete_marketplace: r2(v.frete_marketplace), impostos: r2(v.imposto_marketplace + v.imposto_interno),
-    imposto_marketplace: r2(v.imposto_marketplace), imposto_interno: r2(v.imposto_interno),
+    imposto_marketplace: r2(v.imposto_marketplace), imposto_interno: r2(v.imposto_interno), imposto_frete: r2(v.imposto_frete), frete_cliente: r2(v.frete_cliente),
     publicidade: null, // Dado não disponível: nenhuma integração de publicidade ativa
     lucro: r2(v.lucro), margem: v.faturamento > 0 ? r2(v.lucro / v.faturamento * 100) : null,
     ticket_medio: qtdPedidos ? r2(v.faturamento / qtdPedidos) : null
@@ -261,4 +278,4 @@ function linhaPublica(l) {
   }
 }
 
-module.exports = { linhaPublica, calcularVendas, calcularPedidoMarketplace, filtrar, agrupar, resumo, formatar, marketplaceDo, itensDo, mapaProdutos, DIMENSOES, MARKETPLACES, r2 }
+module.exports = { impostoNoDia, linhaPublica, calcularVendas, calcularPedidoMarketplace, filtrar, agrupar, resumo, formatar, marketplaceDo, itensDo, mapaProdutos, DIMENSOES, MARKETPLACES, r2 }

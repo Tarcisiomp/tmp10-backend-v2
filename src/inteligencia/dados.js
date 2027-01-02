@@ -28,12 +28,14 @@ async function lerPorIds(montar, ids, tamanho = 150) {
 const num = (v) => (v === null || v === undefined || v === '' || isNaN(Number(v)) ? null : Number(v))
 
 async function pedidosMarketplace(sb, empresaId, ini, fim) {
-  return lerTudo(() => sb.from('ml_orders')
-    .select('id, ml_order_id, account_nickname, platform, order_type, status, total_amount, sale_fee, shipping_cost_ml, taxes_amount, created_at_ml, items, custos_confirmados')
+  const ler = (extra) => lerTudo(() => sb.from('ml_orders')
+    .select('id, ml_order_id, account_nickname, platform, order_type, status, total_amount, sale_fee, shipping_cost_ml, taxes_amount, created_at_ml, items, custos_confirmados' + extra)
     .eq('empresa_id', empresaId)
     .gte('created_at_ml', ini.toISOString())
     .lte('created_at_ml', fim.toISOString())
     .neq('status', 'cancelado')) // mesma regra das telas do ERP
+  // frete_cliente: SQL 63. Sem a coluna, o relatório segue como antes.
+  try { return await ler(', frete_cliente') } catch (e) { if (/frete_cliente/.test(String(e && e.message))) return ler(''); throw e }
 }
 
 async function produtos(sb, empresaId) {
@@ -42,12 +44,21 @@ async function produtos(sb, empresaId) {
     .eq('empresa_id', empresaId))
 }
 
+// Imposto com data de início (SQL 63). Sem a tabela → lista vazia: vale a % geral para tudo, como antes.
+async function vigenciasImposto(sb, empresaId) {
+  try {
+    const { data, error } = await sb.from('imposto_vigencias').select('desde, produto_pct, frete_pct').eq('empresa_id', empresaId).order('desde', { ascending: true })
+    if (error) { if (/42P01|PGRST205|does not exist|Could not find the table/i.test(String(error.code) + ' ' + String(error.message))) return []; throw new Error(error.message) }
+    return (data || []).map((v) => ({ desde: String(v.desde).slice(0, 10), produto_pct: num(v.produto_pct), frete_pct: num(v.frete_pct) || 0 }))
+  } catch (e) { if (/does not exist|Could not find the table/i.test(String(e && e.message))) return []; throw e }
+}
+
 async function configFinanceira(sb, empresaId) {
   const { data: cfg, error } = await sb.from('config_financeiro').select('imposto_global').eq('empresa_id', empresaId).limit(1).maybeSingle()
   if (error) throw new Error(error.message)
   const { data: desp, error: e2 } = await sb.from('despesas_fixas').select('id, nome, valor, categoria').eq('empresa_id', empresaId).eq('ativo', true)
   if (e2) throw new Error(e2.message)
-  return { impostoGlobalPct: num(cfg && cfg.imposto_global), configurado: !!cfg, despesasFixas: desp || [] }
+  return { impostoGlobalPct: num(cfg && cfg.imposto_global), vigencias: await vigenciasImposto(sb, empresaId), configurado: !!cfg, despesasFixas: desp || [] }
 }
 
 // Gastos do dia (SQL 56: despesas_avulsas) — cada gasto conta só na data em que aconteceu.
